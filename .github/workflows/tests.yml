@@ -36,3 +36,16 @@ jobs:
           set +e
           docker run --rm -e INTERVAL_MINUTES=0 fortinet-monitor
           test $? -eq 2
+
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements/fuzz.txt
+      - run: pip install --require-hashes -r requirements/fuzz.txt
+      - name: Fuzz the parsers for 60 seconds (Atheris)
+        run: python fuzz/fuzz_parsers.py -max_total_time=60
