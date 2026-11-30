@@ -41,8 +41,8 @@ Par défaut, il ne dit rien quand il n'y a rien de nouveau.
 1. Connectez-vous à GitHub et ouvrez le [dépôt](https://github.com/DerriereT0i/fortinet-security-monitor).
    Cliquez sur **Fork**, puis **Create fork**.
 2. Dans votre copie, ouvrez l'onglet **Actions** et cliquez sur **I understand my workflows, go ahead and enable them**.
-3. Ouvrez le fichier `seen_cves.json`, cliquez sur le crayon ✏️, remplacez tout son contenu par `{}` et validez (*Commit*).
-   Vous partez d'un historique vide (sinon vous héritez de la liste de l'auteur).
+3. Rien à réinitialiser : le bot garde la mémoire de ce qu'il a déjà envoyé sur une branche à part, `monitor-state`,
+   créée à sa première exécution. Votre copie démarre avec une mémoire vide.
 4. Allez dans **Settings → Secrets and variables → Actions**.
    - Onglet **Secrets** : les valeurs privées (adresses de webhook, jetons, numéros de téléphone). Voir la [section 4](#4-brancher-votre-messagerie).
    - Onglet **Variables** : les réglages (produits, versions, sévérité). Voir la [section 3](#3-choisir-ce-que-vous-surveillez).

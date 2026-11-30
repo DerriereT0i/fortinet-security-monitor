@@ -17,11 +17,20 @@ jobs:
   monitor:
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # needed to commit seen_cves.json
+      contents: write   # needed to save seen_cves.json on the monitor-state branch
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Load bot state
+        run: |
+          # The list of already notified advisories lives on the monitor-state branch, so main can stay protected.
+          if git fetch --depth=1 origin monitor-state; then
+            git show FETCH_HEAD:seen_cves.json > seen_cves.json
+          else
+            echo '{}' > seen_cves.json
+          fi
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -53,14 +62,24 @@ jobs:
           DIGEST_THRESHOLD: ${{ vars.DIGEST_THRESHOLD }}
         run: python monitor.py
 
-      - name: Commit seen_cves.json
+      - name: Save bot state
         if: always()
         run: |
-          git config user.name  "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add seen_cves.json
-          if ! git diff --cached --quiet; then
-            git commit -m "chore: update seen_cves.json [skip ci]"
-            git pull --rebase
-            git push
+          [ -f seen_cves.json ] || exit 0
+          git config --global user.name  "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          state="$RUNNER_TEMP/state"
+          if git fetch --depth=1 origin monitor-state; then
+            git worktree add --detach "$state" FETCH_HEAD
+          else
+            git worktree add --detach "$state" HEAD
+            git -C "$state" checkout --orphan monitor-state
+            git -C "$state" rm -rq --cached .
+            git -C "$state" clean -fdq
+          fi
+          cp seen_cves.json "$state/seen_cves.json"
+          git -C "$state" add seen_cves.json
+          if ! git -C "$state" diff --cached --quiet; then
+            git -C "$state" commit -m "chore: update seen_cves.json"
+            git -C "$state" push origin HEAD:refs/heads/monitor-state
           fi

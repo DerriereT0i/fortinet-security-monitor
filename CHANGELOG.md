@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+- The scheduled bot stores `seen_cves.json` on a dedicated `monitor-state` branch instead of committing to `main`,
+  so `main` can require pull requests and passing checks. Forks start with an empty memory automatically.
+
 ### Added
 - OpenSSF Best Practices badge (passing level) in the README.
 
