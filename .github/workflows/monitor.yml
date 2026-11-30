@@ -6,6 +6,9 @@ on:
     - cron: "0 11 * * *"  # 11:00 UTC
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: monitor
   cancel-in-progress: false
