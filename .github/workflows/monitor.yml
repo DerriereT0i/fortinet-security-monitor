@@ -18,24 +18,27 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: pip
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt "apprise>=1.7"
 
       - name: Run monitor
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+          NOTIFY_URLS: ${{ secrets.NOTIFY_URLS }}
           # Optional settings, set as repository variables (Settings > Secrets and variables > Actions > Variables)
           WATCHED_PRODUCTS: ${{ vars.WATCHED_PRODUCTS }}
           MIN_SEVERITY: ${{ vars.MIN_SEVERITY }}
+          INSTALLED_VERSIONS: ${{ vars.INSTALLED_VERSIONS }}
+          EPSS: ${{ vars.EPSS }}
           DAYS_BACK: ${{ vars.DAYS_BACK }}
           NOTIFY_UNSCORED: ${{ vars.NOTIFY_UNSCORED }}
           SEND_OK_MESSAGE: ${{ vars.SEND_OK_MESSAGE }}
