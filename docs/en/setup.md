@@ -82,7 +82,12 @@ Set these as **Variables** on GitHub, or in your `.env` file.
 | `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Products you care about. Default: the main Fortinet products. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,FortiClient=7.2.4` | Your versions. An advisory that does not affect them is skipped. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Exploited vulnerabilities (KEV) are always sent. |
+| `ALERT_LANGUAGE` | `fr` | Language of the alerts: `en` (default) or `fr`. |
+| `DIGEST_THRESHOLD` | `5` | Above this many new advisories at once, one summary message instead of one per advisory (`0` = never). |
 | `SEND_OK_MESSAGE` | `false` | `true` adds a "scan OK" message when nothing is new (a heartbeat). |
+
+Each alert tells you **what to do**: with your version set, it gives the exact fixed version for your
+branch (for example *Upgrade FortiOS 7.4.3 → 7.4.13 or later*).
 
 **Finding your version.** On a FortiGate, the version is on the dashboard (*System Information → Firmware*),
 or in the CLI with `get system status`. A FortiGate runs **FortiOS**: write `FortiOS=7.4.3`

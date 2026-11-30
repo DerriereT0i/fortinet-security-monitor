@@ -158,6 +158,8 @@ class Config:
     nvd_api_key: str = ""
     dry_run: bool = False
     interval_minutes: int = 0
+    language: str = "en"
+    digest_threshold: int = 5
 
     @classmethod
     def from_env(cls, env: dict | None = None) -> Config:
@@ -205,6 +207,11 @@ class Config:
         cfg.epss = _env_bool(env, "EPSS", True)
         cfg.seen_file = env.get("SEEN_FILE", "seen_cves.json").strip() or "seen_cves.json"
         cfg.nvd_api_key = env.get("NVD_API_KEY", "").strip()
+        lang = env.get("ALERT_LANGUAGE", "en").strip().lower() or "en"
+        if lang not in TEXTS:
+            raise ConfigError(f"ALERT_LANGUAGE must be one of {', '.join(TEXTS)}, got '{lang}'")
+        cfg.language = lang
+        cfg.digest_threshold = _env_int(env, "DIGEST_THRESHOLD", 5, 0, 1000)
         return cfg
 
 
@@ -247,6 +254,7 @@ class Vuln:
     advisory: tuple[str, str] | None = None
     kev: dict | None = None
     source: str = ""
+    fixes: list[dict] = field(default_factory=list)  # {product, name, branch, fixed, upcoming, text}
 
     @property
     def keys(self) -> list[str]:
@@ -416,10 +424,51 @@ def vuln_from_csaf(doc: dict) -> Vuln:
                 v.description = ref["summary"].strip()
             if ref.get("url") and ref["url"] not in v.references:
                 v.references.append(ref["url"])
+        for rem in item.get("remediations", []):
+            for fix in parse_remediation(rem.get("details", "")):
+                if fix not in v.fixes:
+                    v.fixes.append(fix)
     v.products = list(products)
     release = ((doc.get("document") or {}).get("tracking") or {}).get("initial_release_date", "")
     v.published = release[:10]
     return v
+
+
+REMEDIATION_RE = re.compile(
+    r"^\s*(?P<name>[A-Za-z][\w\- ]*?)\s+(?P<branch>[0-9]+(?:\.[0-9]+)*)\s*:\s*(?P<text>.+?)\s*$")
+
+
+def parse_remediation(details: str) -> list[dict]:
+    """Parse Fortinet remediation lines such as 'FortiOS 7.4: Upgrade to 7.4.4 or above'."""
+    fixes = []
+    for line in (details or "").splitlines():
+        m = REMEDIATION_RE.match(line)
+        if not m:
+            continue
+        text = m.group("text")
+        version = re.search(r"([0-9]+\.[0-9]+(?:\.[0-9]+)*)", text)
+        fixes.append({
+            "product": norm_product(m.group("name")),
+            "name": m.group("name").strip(),
+            "branch": m.group("branch"),
+            "fixed": version.group(1) if version else None,
+            "upcoming": "upcoming" in text.lower(),
+            "text": re.sub(r"\s+", " ", text),
+        })
+    return fixes
+
+
+def fixes_from_ranges(vuln: Vuln) -> list[dict]:
+    """Derive fixed versions from 'affected before X' ranges (CVE.org, NVD)."""
+    fixes = []
+    names = {norm_product(n): n for n in vuln.products}
+    for product, rng in vuln.affected:
+        fixed = rng.get("end_excl")
+        if fixed:
+            branch = ".".join(fixed.split(".")[:2])
+            fixes.append({"product": product, "name": names.get(product, product), "branch": branch,
+                          "fixed": fixed, "upcoming": False, "text": ""})
+    return fixes
 
 
 def fetch_fortiguard(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
@@ -711,10 +760,65 @@ def fetch_epss(cve_ids: list[str], session=requests) -> dict[str, tuple[float, f
 
 
 # ── Alerts ────────────────────────────────────────────────────────────────────
+TEXTS = {
+    "en": {
+        "sev": {"CRITICAL": "CRITICAL", "HIGH": "HIGH", "MEDIUM": "MEDIUM", "LOW": "LOW", "UNKNOWN": "NOT SCORED"},
+        "exploited": "ACTIVELY EXPLOITED (CISA KEV)",
+        "now_exploited": "NOW EXPLOITED",
+        "fix_due": "CISA fix deadline {due}",
+        "what": "What to do",
+        "upgrade": "Upgrade {name} {installed} → **{fixed}** or later",
+        "upcoming": "Fix announced in {name} {fixed} (not released yet): apply the workaround from the advisory",
+        "other_branch": "No fix listed for your branch {name} {installed}: move to {fixes}",
+        "fix_line": "{name} {branch} → {fixed}",
+        "fix_line_upcoming": "{name} {branch} → {fixed} (upcoming)",
+        "see_advisory": "Read the advisory for fixes and workarounds",
+        "affected": "{name} {installed} affected",
+        "published": "Published",
+        "products": "Products",
+        "your_version": "Your version",
+        "links": "Links",
+        "advisory": "FortiGuard advisory",
+        "scan_ok": "✅ Fortinet scan OK: nothing new in the last {days} day(s) ({tracked} IDs tracked).",
+        "digest_title": "📋 {n} new Fortinet advisories",
+        "digest_more": "… and {n} more",
+        "no_desc": "No description available.",
+        "colon": ":",
+    },
+    "fr": {
+        "sev": {"CRITICAL": "CRITIQUE", "HIGH": "ÉLEVÉE", "MEDIUM": "MOYENNE", "LOW": "FAIBLE", "UNKNOWN": "NON NOTÉE"},
+        "exploited": "EXPLOITÉE ACTIVEMENT (CISA KEV)",
+        "now_exploited": "DÉSORMAIS EXPLOITÉE",
+        "fix_due": "à corriger avant le {due} selon la CISA",
+        "what": "Que faire",
+        "upgrade": "Mettre à jour {name} {installed} → **{fixed}** ou plus récent",
+        "upcoming": "Correctif annoncé en {name} {fixed} (pas encore sorti) : appliquer le contournement de l'avis",
+        "other_branch": "Pas de correctif listé pour votre branche {name} {installed} : passer en {fixes}",
+        "fix_line": "{name} {branch} → {fixed}",
+        "fix_line_upcoming": "{name} {branch} → {fixed} (à venir)",
+        "see_advisory": "Lire l'avis pour les correctifs et contournements",
+        "affected": "{name} {installed} touchée",
+        "published": "Publié le",
+        "products": "Produits",
+        "your_version": "Votre version",
+        "links": "Liens",
+        "advisory": "Avis FortiGuard",
+        "scan_ok": "✅ Analyse Fortinet OK : rien de nouveau ces {days} dernier(s) jour(s) "
+                   "({tracked} identifiants suivis).",
+        "digest_title": "📋 {n} nouveaux avis Fortinet",
+        "digest_more": "… et {n} autres",
+        "no_desc": "Pas de description disponible.",
+        "colon": " :",
+    },
+}
+
+SOURCE_NAMES = {"fortiguard": "FortiGuard PSIRT", "nvd": "NVD", "cisa-kev": "CISA KEV", "cve.org": "CVE.org"}
+
+
 @dataclass
 class Alert:
     title: str
-    body: str
+    body: str  # Markdown (**bold**, [text](url)), adapted to each channel
     embed: dict | None = None
 
 
@@ -722,49 +826,151 @@ def _truncate(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
+def _display_name(vuln: Vuln, product: str) -> str:
+    for name in vuln.products:
+        if norm_product(name) == product:
+            return name
+    for fix in vuln.fixes:
+        if fix["product"] == product:
+            return fix["name"]
+    return product
+
+
+def advice(vuln: Vuln, installed: dict[str, str] | None = None, lang: str = "en") -> str:
+    """The 'what to do' line: the fixed version for the installed branch when it is known."""
+    t = TEXTS[lang]
+    fixes = vuln.fixes or fixes_from_ranges(vuln)
+    for product, version in (installed or {}).items():
+        mine = [f for f in fixes if f["product"] == product]
+        if not mine:
+            continue
+        name = _display_name(vuln, product)
+        same_branch = [f for f in mine if _vtuple(version)[: len(_vtuple(f["branch"]))] == _vtuple(f["branch"])]
+        if same_branch:
+            f = same_branch[0]
+            if f["fixed"] and not f["upcoming"]:
+                return t["upgrade"].format(name=name, installed=version, fixed=f["fixed"])
+            if f["fixed"]:
+                return t["upcoming"].format(name=name, fixed=f["fixed"])
+        elif any(p == product and in_range(version, rng) for p, rng in vuln.affected):
+            listed = ", ".join(f["fixed"] for f in mine if f["fixed"] and not f["upcoming"])
+            if listed:
+                return t["other_branch"].format(name=name, installed=version, fixes=listed)
+    lines = [t["fix_line_upcoming" if f["upcoming"] else "fix_line"].format(**f) for f in fixes if f["fixed"]]
+    if lines:
+        more = f" (+{len(lines) - 4})" if len(lines) > 4 else ""
+        return "; ".join(lines[:4]) + more
+    return t["see_advisory"]
+
+
+def affected_label(vuln: Vuln, installed: dict[str, str] | None, lang: str = "en") -> str:
+    for product, version in (installed or {}).items():
+        if any(p == product and in_range(version, rng) for p, rng in vuln.affected):
+            return TEXTS[lang]["affected"].format(name=_display_name(vuln, product), installed=version)
+    return ""
+
+
+def alert_url(vuln: Vuln) -> str:
+    if vuln.advisory:
+        return vuln.advisory[1]
+    return f"https://nvd.nist.gov/vuln/detail/{vuln.cves[0] if vuln.cves else vuln.id}"
+
+
 def build_alert(vuln: Vuln, epss: tuple[float, float] | None = None, version: str = "unknown",
-                kev_update: bool = False, now: datetime | None = None) -> Alert:
+                kev_update: bool = False, now: datetime | None = None, lang: str = "en",
+                installed: dict[str, str] | None = None) -> Alert:
+    """Build the message for one advisory, in English or French."""
     now = now or datetime.now(timezone.utc)
-    prefix = f"{WARNING} NOW EXPLOITED " if kev_update else ""
-    title = f"{prefix}{SEVERITY_EMOJI.get(vuln.severity, chr(0x26AA))} [{vuln.severity}] {vuln.id}"
-    if vuln.title and vuln.title not in vuln.id:
-        title += f" — {vuln.title}"
+    t = TEXTS[lang]
+    emoji = SEVERITY_EMOJI.get(vuln.severity, chr(0x26AA))
+    sev = t["sev"].get(vuln.severity, vuln.severity)
+    product = vuln.products[0] if vuln.products else ""
+    head = f"{WARNING} {t['now_exploited']} · " if kev_update else ""
+    title = f"{head}{emoji} {sev}" + (f" · {product}" if product else "") + f" — {vuln.title or vuln.id}"
     title = _truncate(title, 256)
+    url = alert_url(vuln)
+
+    banner = ""
+    if vuln.kev:
+        due = vuln.kev.get("due")
+        banner = f"{WARNING} **{t['exploited']}**" + (f" — {t['fix_due'].format(due=due)}" if due else "")
+    what = f"👉 **{t['what']}**{t['colon']} {advice(vuln, installed, lang)}"
+    desc = _truncate(vuln.description or t["no_desc"], 300)
+    mine = affected_label(vuln, installed, lang) if version == "affected" else ""
+    cves = ", ".join(vuln.cves[:8]) + (" …" if len(vuln.cves) > 8 else "")
 
     fields = [
-        ("CVSS", str(vuln.score) if vuln.score else "not scored yet", True),
-        ("EPSS", f"{epss[0]:.1%} (top {100 - epss[1] * 100:.1f}%)" if epss else "N/A", True),
-        ("Published", vuln.published or "N/A", True),
+        {"name": "CVSS", "value": f"**{vuln.score}** / 10" if vuln.score else "—", "inline": True},
+        {"name": "EPSS", "value": f"**{epss[0]:.1%}**" if epss else "—", "inline": True},
+        {"name": t["published"], "value": vuln.published or "—", "inline": True},
     ]
+    if mine:
+        fields.append({"name": t["your_version"], "value": f"{WARNING} {mine}", "inline": False})
+    if vuln.products:
+        fields.append({"name": t["products"], "value": _truncate(", ".join(vuln.products[:8]), 1024),
+                       "inline": False})
     if vuln.cves and vuln.cves != [vuln.id]:
-        fields.append(("CVE", ", ".join(vuln.cves[:10]) + (" ..." if len(vuln.cves) > 10 else ""), False))
-    if vuln.kev:
-        fields.append(("CISA KEV", f"{WARNING} Known exploited, added {vuln.kev.get('added')}, "
-                                   f"fix due {vuln.kev.get('due') or 'N/A'}", False))
-    if version != "unknown":
-        fields.append(("Your version", "AFFECTED" if version == "affected" else "not affected", True))
-    if vuln.advisory:
-        fields.append(("FortiGuard", f"[{vuln.advisory[0]}]({vuln.advisory[1]})", True))
-    fields.append(("Products", ", ".join(vuln.products[:8]) or "N/A", False))
-    refs = [u for u in vuln.references if not vuln.advisory or u != vuln.advisory[1]][:3]
-    if refs:
-        fields.append(("References", "\n".join(f"- {u}" for u in refs), False))
+        fields.append({"name": "CVE", "value": _truncate(cves, 1024), "inline": False})
+    links = [f"[{t['advisory']}]({url})" if vuln.advisory else f"[NVD]({url})"]
+    if vuln.advisory and vuln.cves:
+        links.append(f"[NVD](https://nvd.nist.gov/vuln/detail/{vuln.cves[0]})")
+    fields.append({"name": t["links"], "value": " · ".join(links), "inline": False})
 
-    if vuln.advisory:
-        url = vuln.advisory[1]
-    else:
-        url = f"https://nvd.nist.gov/vuln/detail/{vuln.cves[0] if vuln.cves else vuln.id}"
-    desc = _truncate(vuln.description or "No description available.", 350)
     embed = {
+        "author": {"name": f"{SOURCE_NAMES.get(vuln.source, vuln.source or 'Fortinet')} · {vuln.id}", "url": url},
         "title": title,
         "url": url,
-        "description": desc,
+        "description": _truncate("\n\n".join(x for x in (banner, desc, what) if x), 4096),
         "color": 0x8B0000 if vuln.kev else SEVERITY_COLOR.get(vuln.severity, 0x808080),
-        "fields": [{"name": n, "value": _truncate(v, 1024), "inline": i} for n, v, i in fields],
-        "footer": {"text": f"{vuln.source} • {now.strftime('%Y-%m-%d %H:%M UTC')}"},
+        "fields": fields,
+        "footer": {"text": "Fortinet Security Monitor"},
+        "timestamp": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-    body = desc + "\n" + "\n".join(f"{n}: {v}" for n, v, _ in fields if n != "References") + f"\n{url}"
-    return Alert(title=title, body=body, embed=embed)
+
+    scores = [f"CVSS **{vuln.score}**" if vuln.score else f"CVSS {t['sev']['UNKNOWN'].lower()}"]
+    if epss:
+        scores.append(f"EPSS **{epss[0]:.1%}**")
+    if vuln.published:
+        scores.append(f"{t['published']} {vuln.published}")
+    lines = [x for x in (banner, desc) if x] + ["", what, " · ".join(scores)]
+    if mine:
+        lines.append(f"{t['your_version']}{t['colon']} {WARNING} {mine}")
+    if vuln.products:
+        lines.append(f"{t['products']}{t['colon']} {', '.join(vuln.products[:8])}")
+    if vuln.cves and vuln.cves != [vuln.id]:
+        lines.append(f"CVE{t['colon']} {cves}")
+    lines.append(f"🔗 {vuln.id}: {url}")
+    return Alert(title=title, body="\n".join(lines).strip(), embed=embed)
+
+
+def build_digest(items: list[tuple[Vuln, str]], lang: str = "en", now: datetime | None = None,
+                 installed: dict[str, str] | None = None, limit: int = 20) -> Alert:
+    """One summary message for many advisories at once (e.g. Fortinet's monthly release)."""
+    now = now or datetime.now(timezone.utc)
+    t = TEXTS[lang]
+    order = sorted(items, key=lambda x: (-SEVERITY_ORDER.get(x[0].severity, 0), -x[0].score))
+    lines = []
+    for vuln, version in order[:limit]:
+        sev = t["sev"].get(vuln.severity, vuln.severity)
+        product = f" · {vuln.products[0]}" if vuln.products else ""
+        line = f"{SEVERITY_EMOJI.get(vuln.severity, chr(0x26AA))} **{sev}**{product} — [{vuln.id}]({alert_url(vuln)})"
+        if vuln.title:
+            line += f" {_truncate(vuln.title, 70)}"
+        if version == "affected":
+            line += f" — {WARNING} **{affected_label(vuln, installed, lang) or t['your_version']}**"
+        lines.append(line)
+    if len(order) > limit:
+        lines.append(t["digest_more"].format(n=len(order) - limit))
+    title = t["digest_title"].format(n=len(items))
+    worst = order[0][0].severity if order else "UNKNOWN"
+    embed = {
+        "title": title,
+        "description": _truncate("\n".join(lines), 4096),
+        "color": SEVERITY_COLOR.get(worst, 0x808080),
+        "footer": {"text": "Fortinet Security Monitor"},
+        "timestamp": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    return Alert(title=title, body="\n".join(lines), embed=embed)
 
 
 def post_discord(cfg: Config, payload: dict, session=requests, sleep=time.sleep) -> None:
@@ -795,13 +1001,14 @@ def post_apprise(cfg: Config, alert: Alert) -> None:
     apobj = apprise.Apprise()
     for url in cfg.notify_urls:
         apobj.add(url)
-    if not apobj.notify(title=alert.title, body=alert.body):
+    if not apobj.notify(title=alert.title, body=alert.body, body_format=apprise.NotifyFormat.MARKDOWN):
         raise requests.RequestException("Apprise could not deliver the notification to every service")
 
 
 def whatsapp_text(alert: Alert) -> str:
     """WhatsApp message: bold title, then the plain-text body, within CallMeBot's practical limit."""
-    text = f"*{alert.title}*\n{alert.body}" if alert.body != alert.title else alert.title
+    body = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1: \2", alert.body).replace("**", "*")
+    text = f"*{alert.title}*\n\n{body}" if alert.body != alert.title else alert.title
     return _truncate(text, WHATSAPP_MAX_CHARS)
 
 
@@ -892,18 +1099,38 @@ def run(cfg: Config, session=requests, now: datetime | None = None) -> int:
 
     new_count = errors = 0
     today = now.strftime("%Y-%m-%d")
+
+    def remember(v: Vuln) -> None:
+        for k in v.keys:
+            seen.setdefault(k, {"notified": today})["kev"] = bool(v.kev)
+
+    # Many advisories at once (Fortinet's monthly release): one summary message,
+    # but exploited (KEV) ones always get their own alert.
+    batch = [(v, version) for v, version, kev_update in to_send if not v.kev and not kev_update]
+    if cfg.digest_threshold and len(batch) > cfg.digest_threshold:
+        to_send = [x for x in to_send if x[0].kev or x[2]]
+        digest = build_digest(batch, lang=cfg.language, now=now, installed=cfg.installed_versions)
+        try:
+            send_alert(cfg, digest, session=session)
+            for v, _ in batch:
+                remember(v)
+            new_count += len(batch)
+            print(f"[OK] Summary message for {len(batch)} advisories")
+        except requests.RequestException as exc:
+            print(f"[ERROR] summary message: {exc}")
+            errors += 1
+
     for v, version, kev_update in to_send:
         scores = [epss[c] for c in v.cves if c in epss]
-        alert = build_alert(v, max(scores) if scores else None, version, kev_update, now=now)
+        alert = build_alert(v, max(scores) if scores else None, version, kev_update, now=now,
+                            lang=cfg.language, installed=cfg.installed_versions)
         try:
             send_alert(cfg, alert, session=session)
         except requests.RequestException as exc:
             print(f"[ERROR] notification for {v.id}: {exc}")
             errors += 1
             continue
-        for k in v.keys:
-            entry = seen.setdefault(k, {"notified": today})
-            entry["kev"] = bool(v.kev)
+        remember(v)
         new_count += 1
         print(f"[OK] Notified {v.id}{' (now in KEV)' if kev_update else ''}")
         time.sleep(0 if cfg.dry_run else 1)
@@ -912,7 +1139,7 @@ def run(cfg: Config, session=requests, now: datetime | None = None) -> int:
     print(f"\nSummary: {new_count} notified, {skipped} skipped, {errors} error(s).")
 
     if new_count == 0 and errors == 0 and cfg.send_ok_message:
-        title = f"✅ Fortinet scan OK: nothing new in the last {cfg.days_back} day(s) ({len(seen)} IDs tracked)."
+        title = TEXTS[cfg.language]["scan_ok"].format(days=cfg.days_back, tracked=len(seen))
         try:
             send_alert(cfg, Alert(title=title, body=title), session=session)
         except requests.RequestException as exc:

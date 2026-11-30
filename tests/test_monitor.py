@@ -338,22 +338,94 @@ def test_collect_deduplicates_nvd_against_fortiguard(cfg):
 
 
 # ── Alerts ────────────────────────────────────────────────────────────────────
-def test_build_alert_fields():
-    v = monitor.vuln_from_csaf(CSAF)
-    v.id, v.advisory = "FG-IR-99-001", ("FG-IR-99-001", "https://fortiguard.fortinet.com/psirt/FG-IR-99-001")
+def advisory_vuln():
+    v = monitor.vuln_from_csaf(CSAF_WITH_FIX)
+    v.id, v.source = "FG-IR-99-001", "fortiguard"
+    v.advisory = ("FG-IR-99-001", "https://fortiguard.fortinet.com/psirt/FG-IR-99-001")
+    return v
+
+
+CSAF_WITH_FIX = json.loads(json.dumps(CSAF))
+CSAF_WITH_FIX["vulnerabilities"][0]["remediations"] = [{
+    "category": "vendor_fix",
+    "details": "FortiOS 7.4: Upgrade to 7.4.3 or above\nFortiOS 7.2: Upgrade to upcoming  7.2.6 or above\n"
+               "FortiSASE 25.3: Fixed by Fortinet",
+}]
+
+
+def test_parse_remediation():
+    fixes = monitor.vuln_from_csaf(CSAF_WITH_FIX).fixes
+    assert fixes[0] == {"product": "fortios", "name": "FortiOS", "branch": "7.4", "fixed": "7.4.3",
+                        "upcoming": False, "text": "Upgrade to 7.4.3 or above"}
+    assert fixes[1]["upcoming"] is True and fixes[1]["fixed"] == "7.2.6"
+    assert fixes[2]["fixed"] is None
+
+
+@pytest.mark.parametrize("installed,lang,expected", [
+    ({"fortios": "7.4.1"}, "en", "Upgrade FortiOS 7.4.1 → **7.4.3** or later"),
+    ({"fortios": "7.4.1"}, "fr", "Mettre à jour FortiOS 7.4.1 → **7.4.3** ou plus récent"),
+    ({"fortios": "7.2.5"}, "en", "Fix announced in FortiOS 7.2.6 (not released yet)"),
+    ({}, "en", "FortiOS 7.4 → 7.4.3; FortiOS 7.2 → 7.2.6 (upcoming)"),
+])
+def test_advice(installed, lang, expected):
+    assert monitor.advice(advisory_vuln(), installed, lang).startswith(expected)
+
+
+def test_advice_other_branch_and_fallbacks():
+    v = advisory_vuln()
+    v.affected.append(("fortios", {"exact": "7.0.9"}))
+    expected = "No fix listed for your branch FortiOS 7.0.9: move to 7.4.3"
+    assert monitor.advice(v, {"fortios": "7.0.9"}).startswith(expected)
+    assert monitor.advice(Vuln(id="X")) == "Read the advisory for fixes and workarounds"
+    nvd = monitor.vuln_from_cve5(CVE5)  # fixed version derived from "lessThan"
+    assert monitor.advice(nvd, {"fortiproxy": "7.2.3"}).startswith("Upgrade FortiProxy 7.2.3 → **7.2.9**")
+
+
+def test_build_alert_layout():
+    v = advisory_vuln()
     v.kev = {"added": "2099-01-09", "due": "2099-01-30"}
-    alert = monitor.build_alert(v, epss=(0.5, 0.99), version="affected", now=NOW)
-    fields = {f["name"]: f["value"] for f in alert.embed["fields"]}
-    assert alert.title.startswith("\U0001f534 [CRITICAL] FG-IR-99-001")
-    assert fields["CVE"] == "CVE-2099-0001" and fields["Your version"] == "AFFECTED"
-    assert "2099-01-09" in fields["CISA KEV"] and fields["EPSS"].startswith("50.0%")
-    assert alert.embed["url"].endswith("FG-IR-99-001")
+    alert = monitor.build_alert(v, epss=(0.5, 0.99), version="affected", now=NOW, installed={"fortios": "7.4.1"})
+    embed = alert.embed
+    fields = {f["name"]: f["value"] for f in embed["fields"]}
+    assert alert.title == "\U0001f534 CRITICAL · FortiOS — Heap overflow in sslvpn"
+    assert embed["author"]["name"] == "FortiGuard PSIRT · FG-IR-99-001"
+    assert embed["description"].startswith(f"{monitor.WARNING} **ACTIVELY EXPLOITED (CISA KEV)**")
+    assert "👉 **What to do**: Upgrade FortiOS 7.4.1 → **7.4.3** or later" in embed["description"]
+    assert fields["EPSS"] == "**50.0%**" and fields["CVE"] == "CVE-2099-0001"
+    assert "FortiOS 7.4.1 affected" in fields["Your version"]
+    assert embed["color"] == 0x8B0000 and embed["timestamp"] == "2099-01-10T12:00:00Z"
+    assert "[FortiGuard advisory](https://fortiguard.fortinet.com/psirt/FG-IR-99-001)" in fields["Links"]
 
 
-def test_build_alert_truncates_description():
-    alert = monitor.build_alert(Vuln(id="CVE-2099-0001", cves=["CVE-2099-0001"], description="x" * 2000), now=NOW)
-    assert len(alert.embed["description"]) == 350
+def test_build_alert_in_french():
+    alert = monitor.build_alert(advisory_vuln(), now=NOW, lang="fr", installed={"fortios": "7.4.1"})
+    assert alert.title.startswith("\U0001f534 CRITIQUE · FortiOS")
+    assert "**Que faire** : Mettre à jour" in alert.body
+    assert "Publié le 2099-01-08" in alert.body
+
+
+def test_build_alert_kev_update_and_truncation():
+    v = Vuln(id="CVE-2099-0001", cves=["CVE-2099-0001"], description="x" * 2000, severity="HIGH", score=7.5)
+    alert = monitor.build_alert(v, kev_update=True, now=NOW)
+    assert alert.title.startswith(f"{monitor.WARNING} NOW EXPLOITED · \U0001f7e0 HIGH")
+    assert "x" * 297 + "..." in alert.embed["description"] and "x" * 301 not in alert.embed["description"]
     assert alert.embed["url"] == "https://nvd.nist.gov/vuln/detail/CVE-2099-0001"
+
+
+def test_whatsapp_text_uses_whatsapp_markup():
+    text = monitor.whatsapp_text(monitor.build_alert(advisory_vuln(), now=NOW, installed={"fortios": "7.4.1"}))
+    assert text.startswith("*\U0001f534 CRITICAL · FortiOS")
+    assert "*7.4.3*" in text and "**" not in text and "](" not in text
+
+
+def test_build_digest_sorted_and_limited():
+    items = [(Vuln(id=f"FG-IR-99-{i:03d}", severity=sev, score=score, title="t", products=["FortiOS"]), "unknown")
+             for i, (sev, score) in enumerate([("LOW", 3.1), ("CRITICAL", 9.8), ("HIGH", 7.5)] * 9)]
+    alert = monitor.build_digest(items, now=NOW, limit=20)
+    lines = alert.embed["description"].split("\n")
+    assert alert.title == "📋 27 new Fortinet advisories"
+    assert "CRITICAL" in lines[0] and lines[-1] == "… and 7 more"
+    assert monitor.build_digest(items, lang="fr", now=NOW).title == "📋 27 nouveaux avis Fortinet"
 
 
 def test_post_discord_retries_on_rate_limit(cfg):
@@ -423,7 +495,7 @@ def test_run_filters_products_severity_and_versions(cfg):
     cfg.installed_versions = {"fortios": "7.4.1"}
     session = FakeSession(routes())
     monitor.run(cfg, session=session, now=NOW)
-    titles = [p["embeds"][0]["title"] for p in session.posts]
+    titles = [json.dumps(p["embeds"][0], ensure_ascii=False) for p in session.posts]
     assert len(titles) == 1 and "FG-IR-99-001" in titles[0]
 
 
@@ -432,7 +504,7 @@ def test_run_kev_recent_addition_is_alerted_even_when_old(cfg):
     kev = kev_feed(("CVE-2099-0009", "Fortinet", "2099-01-09"), ("CVE-2099-0777", "Other", "2099-01-09"))
     session = FakeSession(routes(kev=kev, cve5=CVE5, rss_content=rss([])))
     assert monitor.run(cfg, session=session, now=NOW) == 0
-    titles = [p["embeds"][0]["title"] for p in session.posts]
+    titles = [json.dumps(p["embeds"][0], ensure_ascii=False) for p in session.posts]
     assert len(titles) == 1 and "CVE-2099-0009" in titles[0]
     assert monitor.load_seen(cfg.seen_file)["CVE-2099-0009"]["kev"] is True
 
@@ -441,7 +513,7 @@ def test_run_realerts_when_seen_cve_becomes_kev(cfg):
     monitor.save_seen(cfg.seen_file, {"CVE-2099-0001": {"notified": "2099-01-01", "kev": False}})
     session = FakeSession(routes(kev=kev_feed(("CVE-2099-0001", "Fortinet", "2099-01-09"))))
     monitor.run(cfg, session=session, now=NOW)
-    titles = [p["embeds"][0]["title"] for p in session.posts]
+    titles = [json.dumps(p["embeds"][0], ensure_ascii=False) for p in session.posts]
     assert any("NOW EXPLOITED" in t and "FG-IR-99-001" in t for t in titles)
 
 
@@ -449,7 +521,7 @@ def test_run_old_kev_entry_is_recorded_silently(cfg):
     monitor.save_seen(cfg.seen_file, {"CVE-2099-0001": {"notified": None, "kev": False}})
     session = FakeSession(routes(kev=kev_feed(("CVE-2099-0001", "Fortinet", "2090-01-01"))))
     monitor.run(cfg, session=session, now=NOW)
-    assert not any("FG-IR-99-001" in p["embeds"][0]["title"] for p in session.posts)
+    assert not any("FG-IR-99-001" in json.dumps(p["embeds"][0], ensure_ascii=False) for p in session.posts)
     assert monitor.load_seen(cfg.seen_file)["CVE-2099-0001"]["kev"] is True
 
 
@@ -457,9 +529,9 @@ def test_run_adds_epss(cfg):
     cfg.epss = True
     session = FakeSession(routes(epss={"data": [{"cve": "CVE-2099-0001", "epss": "0.9", "percentile": "0.999"}]}))
     monitor.run(cfg, session=session, now=NOW)
-    post = next(p for p in session.posts if "FG-IR-99-001" in p["embeds"][0]["title"])
+    post = next(p for p in session.posts if "FG-IR-99-001" in json.dumps(p["embeds"][0], ensure_ascii=False))
     fields = {f["name"]: f["value"] for f in post["embeds"][0]["fields"]}
-    assert fields["EPSS"].startswith("90.0%")
+    assert "90.0%" in fields["EPSS"]
 
 
 def test_run_seen_file_is_valid_json(cfg):
@@ -498,3 +570,27 @@ def test_whatsapp_error_hides_phone_and_key(cfg):
     with pytest.raises(requests.HTTPError) as exc:
         monitor.post_callmebot(cfg, monitor.Alert(title="T", body="B"), session=session)
     assert "33639980000" not in str(exc.value) and "123456" not in str(exc.value)
+
+
+def test_config_language_and_digest():
+    cfg = Config.from_env({"DRY_RUN": "true", "ALERT_LANGUAGE": "FR", "DIGEST_THRESHOLD": "0"})
+    assert cfg.language == "fr" and cfg.digest_threshold == 0
+    with pytest.raises(ConfigError):
+        Config.from_env({"DRY_RUN": "true", "ALERT_LANGUAGE": "de"})
+
+
+def test_run_sends_one_digest_but_keeps_kev_alerts_separate(cfg):
+    cfg.digest_threshold = 1
+    kev = kev_feed(("CVE-2099-0003", "Fortinet", "2099-01-09"))
+    extra = rss([
+        ("FG-IR-99-001", "Heap overflow in sslvpn", "A heap overflow in FortiOS ...", "Thu, 08 Jan 2099 00:00:00 -0700",
+         CSAF_URL),
+        ("FG-IR-99-004", "Path traversal", "CVE-2099-0004 in FortiOS", "Fri, 09 Jan 2099 00:00:00 -0700", None),
+        ("FG-IR-99-003", "XSS in FortiMail", "CVE-2099-0003 in FortiMail", "Fri, 09 Jan 2099 00:00:00 -0700", None),
+    ])
+    session = FakeSession(routes(kev=kev, rss_content=extra))
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    titles = [p["embeds"][0]["title"] for p in session.posts]
+    assert titles[0] == "📋 2 new Fortinet advisories"
+    assert len(titles) == 2 and "XSS in FortiMail" in titles[1]  # the KEV one has its own alert
+    assert {"FG-IR-99-001", "FG-IR-99-004", "FG-IR-99-003"} <= set(monitor.load_seen(cfg.seen_file))

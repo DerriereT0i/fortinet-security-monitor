@@ -48,6 +48,8 @@ jobs:
           DAYS_BACK: ${{ vars.DAYS_BACK }}
           NOTIFY_UNSCORED: ${{ vars.NOTIFY_UNSCORED }}
           SEND_OK_MESSAGE: ${{ vars.SEND_OK_MESSAGE }}
+          ALERT_LANGUAGE: ${{ vars.ALERT_LANGUAGE }}
+          DIGEST_THRESHOLD: ${{ vars.DIGEST_THRESHOLD }}
         run: python monitor.py
 
       - name: Commit seen_cves.json

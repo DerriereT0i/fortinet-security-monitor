@@ -115,6 +115,16 @@ footer { color: var(--muted); font-size: .85rem; text-align: center; padding: 1r
           </select>
         </div>
       </div>
+      <div class="grid">
+        <div>
+          <label for="alert-lang" data-i18n="alertLang">Language of the alerts</label>
+          <select id="alert-lang"><option value="en">English</option><option value="fr">Français</option></select>
+        </div>
+        <div>
+          <label for="digest" data-i18n="digest">Summary message above (advisories at once, 0 = never)</label>
+          <input id="digest" type="number" min="0" max="1000" value="5">
+        </div>
+      </div>
       <label class="inline"><input type="checkbox" id="heartbeat"> <span data-i18n="heartbeat">Also send "scan OK" when nothing is new</span></label>
       <label class="inline"><input type="checkbox" id="unscored"> <span data-i18n="unscored">Also send vulnerabilities not scored yet</span></label>
       <label class="inline"><input type="checkbox" id="epss" checked> <span data-i18n="epss">Show the EPSS exploitation probability</span></label>
@@ -230,7 +240,7 @@ footer { color: var(--muted); font-size: .85rem; text-align: center; padding: 1r
   </section>
 </main>
 
-<footer>Configurator v1.0 — 2026-12-01 · MIT License · Not affiliated with Fortinet, Inc.</footer>
+<footer>Configurator v1.1 — 2026-12-01 · MIT License · Not affiliated with Fortinet, Inc.</footer>
 
 <script>
 "use strict";
@@ -253,6 +263,7 @@ const I18N = {
     filtersTitle: "3. Ce que vous voulez recevoir", severity: "Sévérité minimale",
     severityHint: "Les vulnérabilités exploitées (KEV de la CISA) sont toujours envoyées.",
     sources: "Sources", srcFg: "FortiGuard (conseillé, NVD en secours)", srcBoth: "FortiGuard + NVD", srcNvd: "NVD seulement",
+    alertLang: "Langue des alertes", digest: "Message récapitulatif au-delà de (avis d'un coup, 0 = jamais)",
     heartbeat: "Envoyer aussi « scan OK » quand il n'y a rien de nouveau",
     unscored: "Envoyer aussi les vulnérabilités pas encore notées",
     epss: "Afficher la probabilité d'exploitation EPSS",
@@ -370,6 +381,8 @@ function build() {
 
   vars.push(["MIN_SEVERITY", $("severity").value]);
   if ($("sources").value !== "fortiguard") vars.push(["SOURCES", $("sources").value]);
+  if ($("alert-lang").value !== "en") vars.push(["ALERT_LANGUAGE", $("alert-lang").value]);
+  if (val("digest") !== "" && val("digest") !== "5") vars.push(["DIGEST_THRESHOLD", val("digest")]);
   if ($("heartbeat").checked) vars.push(["SEND_OK_MESSAGE", "true"]);
   if ($("unscored").checked) vars.push(["NOTIFY_UNSCORED", "true"]);
   if (!$("epss").checked) vars.push(["EPSS", "false"]);
@@ -479,6 +492,7 @@ $("form").addEventListener("input", render);
 $("form").addEventListener("change", render);
 lang.addEventListener("change", applyLanguage);
 lang.value = (navigator.language || "en").toLowerCase().startsWith("fr") ? "fr" : "en";
+$("alert-lang").value = lang.value;
 applyLanguage();
 </script>
 </body>

@@ -21,3 +21,6 @@ DECISIONS.md
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local previews
+.preview/

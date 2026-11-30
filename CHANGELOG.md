@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- New alert layout: readable title (severity, product, advisory title), **"What to do"** line with the fixed
+  version for your branch (from Fortinet's remediation data), exploited banner, one-line scores, links.
+- Alerts in English or French (`ALERT_LANGUAGE`).
+- One summary message when many advisories arrive at once (`DIGEST_THRESHOLD`, default 5); KEV alerts stay separate.
+- Markdown formatting for Apprise channels (HTML e-mail, Telegram, ntfy…) and WhatsApp bold text.
 - FortiGuard PSIRT RSS + CSAF advisories as the main source: alerts the day Fortinet publishes, one alert per
   advisory with all its CVEs, exact affected version ranges (`SOURCES`, NVD as automatic fallback).
 - CISA KEV read directly from CISA; Fortinet CVEs newly added to KEV are alerted even if old (details from CVE.org).

@@ -35,13 +35,20 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
 Example alert (fictitious data):
 
 ```
-⚠️ 🔴 [CRITICAL] CVE-2099-0001
-A flaw in FortiOS allows a remote unauthenticated attacker to ...
-CVSS: 9.8          EPSS: 50.0% (top 1.0%)        Published: 2099-01-01
-CISA KEV: ⚠️ Known exploited, added 2099-01-05, fix due 2099-01-26
-Your version: AFFECTED      FortiGuard: FG-IR-99-001
-Products: Fortios
+FortiGuard PSIRT · FG-IR-99-001
+🔴 CRITICAL · FortiOS — Heap overflow in sslvpn
+⚠️ ACTIVELY EXPLOITED (CISA KEV) — CISA fix deadline 2099-01-30
+
+A heap-based buffer overflow in FortiOS SSL-VPN may allow ...
+
+👉 What to do: Upgrade FortiOS 7.4.1 → 7.4.3 or later
+CVSS 9.8 / 10      EPSS 50.0%      Published 2099-01-08
+Your version: ⚠️ FortiOS 7.4.1 affected
+Links: FortiGuard advisory · NVD
 ```
+
+Alerts can be in English or French (`ALERT_LANGUAGE=fr`). When Fortinet publishes many advisories at once
+(its monthly release), you get **one summary message** instead of a flood; exploited ones still get their own alert.
 
 ## Quick start with GitHub Actions
 
@@ -98,6 +105,8 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 | `DAYS_BACK` | `3` | Look-back window in days (1 to 120). |
 | `NOTIFY_UNSCORED` | `false` | Also notify CVEs not scored yet. When `false`, they are retried on later runs. |
 | `EPSS` | `true` | Add the EPSS score to alerts. |
+| `ALERT_LANGUAGE` | `en` | Language of the alerts: `en` or `fr` (advisory descriptions stay as Fortinet wrote them). |
+| `DIGEST_THRESHOLD` | `5` | Above this number of new advisories in one run, send one summary message. `0` = always one message per advisory. |
 | `SEND_OK_MESSAGE` | `false` | Also send a "scan OK" message when nothing new is found (a heartbeat). By default you only get a message when a vulnerability is detected. |
 | `SEEN_FILE` | `seen_cves.json` | File that stores notified CVEs. |
 | `INTERVAL_MINUTES` | `0` | `0` runs once; any other value scans in a loop (Docker default: 360). |
