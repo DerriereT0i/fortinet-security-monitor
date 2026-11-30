@@ -27,7 +27,7 @@ __version__ = "1.1.0"
 
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 EPSS_URL = "https://api.first.org/data/v1/epss"
-USER_AGENT = f"fortinet-security-monitor/{__version__} (+https://github.com/guillaumemen/fortinet-security-monitor)"
+USER_AGENT = f"fortinet-security-monitor/{__version__} (+https://github.com/DerriereT0i/fortinet-security-monitor)"
 
 DEFAULT_PRODUCTS = [
     "FortiOS", "FortiGate", "FortiManager", "FortiAnalyzer",
@@ -53,6 +53,10 @@ SEVERITY_COLOR = {
 
 WARNING = "⚠️"
 NVD_PAGE_SIZE = 200
+NVD_TIMEOUT = 60
+NVD_ATTEMPTS = 3
+NVD_BACKOFF_SECONDS = 15
+NVD_RETRY_STATUS = {403, 429, 500, 502, 503, 504}  # NVD answers 403 when rate-limited
 EPSS_BATCH = 100
 DISCORD_MAX_RETRIES = 3
 FORTIGUARD_RE = re.compile(r"https?://(?:www\.)?fortiguard\.com/psirt/(FG-IR-[0-9]{2}-[0-9]+)", re.IGNORECASE)
@@ -178,13 +182,45 @@ def save_seen(path: str, seen: dict[str, dict]) -> None:
 
 
 # ── NVD API ───────────────────────────────────────────────────────────────────
-def fetch_fortinet_cves(cfg: Config, now: datetime | None = None, session=requests) -> list[dict]:
+def _nvd_get(session, params: dict, headers: dict, sleep=None) -> dict:
+    """GET one NVD page, retrying on timeouts, connection errors, rate limits and 5xx errors.
+
+    The NVD API is often slow or briefly unavailable. Raises NvdError after the last attempt.
+    """
+    sleep = sleep or time.sleep
+    last_error = ""
+    for attempt in range(NVD_ATTEMPTS):
+        if attempt:
+            wait = NVD_BACKOFF_SECONDS * attempt
+            print(f"[WARN] NVD attempt {attempt}/{NVD_ATTEMPTS} failed ({last_error}), retrying in {wait}s")
+            sleep(wait)
+        try:
+            r = session.get(NVD_URL, params=params, headers=headers, timeout=NVD_TIMEOUT)
+        except (requests.Timeout, requests.ConnectionError) as exc:
+            last_error = type(exc).__name__
+            continue
+        except requests.RequestException as exc:
+            raise NvdError(f"NVD request failed: {exc}") from exc
+        if r.status_code in NVD_RETRY_STATUS:
+            last_error = f"HTTP {r.status_code}"
+            continue
+        try:
+            r.raise_for_status()
+            return r.json()
+        except (requests.RequestException, ValueError) as exc:
+            raise NvdError(f"NVD request failed: {exc}") from exc
+    raise NvdError(f"NVD request failed after {NVD_ATTEMPTS} attempts: {last_error}")
+
+
+def fetch_fortinet_cves(cfg: Config, now: datetime | None = None, session=requests,
+                        sleep=None) -> list[dict]:
     """Return Fortinet CVEs modified during the last `cfg.days_back` days.
 
     The search uses the last-modified date, not the publication date, so a CVE
     that NVD scores (or that CISA adds to KEV) after publication is still picked up.
     Raises NvdError if the API cannot be queried.
     """
+    sleep = sleep or time.sleep
     now = now or datetime.now(timezone.utc)
     start = now - timedelta(days=cfg.days_back)
     headers = {"User-Agent": USER_AGENT}
@@ -201,20 +237,14 @@ def fetch_fortinet_cves(cfg: Config, now: datetime | None = None, session=reques
             "resultsPerPage": NVD_PAGE_SIZE,
             "startIndex": start_index,
         }
-        try:
-            r = session.get(NVD_URL, params=params, headers=headers, timeout=30)
-            r.raise_for_status()
-            data = r.json()
-        except (requests.RequestException, ValueError) as exc:
-            raise NvdError(f"NVD request failed: {exc}") from exc
-
+        data = _nvd_get(session, params, headers, sleep)
         page = data.get("vulnerabilities", [])
         results.extend(page)
         total = int(data.get("totalResults", len(results)))
         start_index += len(page)
         if not page or start_index >= total:
             return results
-        time.sleep(6 if not cfg.nvd_api_key else 1)  # NVD public rate limit
+        sleep(6 if not cfg.nvd_api_key else 1)  # NVD public rate limit
 
 
 def parse_severity(cve_item: dict) -> tuple[str, float]:

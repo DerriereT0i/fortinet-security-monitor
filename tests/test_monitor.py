@@ -59,6 +59,12 @@ class FakeSession:
         return self.post_responses.pop(0) if self.post_responses else FakeResponse(204)
 
 
+@pytest.fixture(autouse=True)
+def no_sleep(monkeypatch):
+    """Never really wait in tests (NVD back-off, rate limits)."""
+    monkeypatch.setattr(monitor.time, "sleep", lambda s: None)
+
+
 @pytest.fixture
 def cfg(tmp_path):
     return Config(webhook_url="https://discord.invalid/webhook", seen_file=str(tmp_path / "seen.json"), epss=False)
@@ -147,7 +153,7 @@ def test_fetch_uses_last_modified_and_paginates(cfg, monkeypatch):
 
 
 def test_fetch_error_raises(cfg):
-    session = FakeSession(get_responses=[requests.ConnectionError("down")])
+    session = FakeSession(get_responses=[requests.ConnectionError("down")] * monitor.NVD_ATTEMPTS)
     with pytest.raises(monitor.NvdError):
         monitor.fetch_fortinet_cves(cfg, session=session)
 
@@ -163,7 +169,7 @@ def test_post_retries_on_rate_limit(cfg):
 
 # ── run() ─────────────────────────────────────────────────────────────────────
 def test_run_nvd_failure_sends_no_ok_message(cfg):
-    session = FakeSession(get_responses=[requests.ConnectionError("down")])
+    session = FakeSession(get_responses=[requests.ConnectionError("down")] * monitor.NVD_ATTEMPTS)
     assert monitor.run(cfg, session=session) == 1
     assert session.posts == []
 
@@ -305,3 +311,29 @@ def test_run_adds_epss_to_alert(cfg, monkeypatch):
     assert monitor.run(cfg, session=session) == 0
     fields = {f["name"]: f["value"] for f in session.posts[0]["embeds"][0]["fields"]}
     assert fields["EPSS"].startswith("90.0%")
+
+
+# ── NVD retries ───────────────────────────────────────────────────────────────
+def test_fetch_retries_on_timeout_then_succeeds(cfg):
+    waits = []
+    session = FakeSession(get_responses=[
+        requests.Timeout("slow"),
+        FakeResponse(503),
+        FakeResponse(payload={"totalResults": 1, "vulnerabilities": [make_item()]}),
+    ])
+    items = monitor.fetch_fortinet_cves(cfg, session=session, sleep=waits.append)
+    assert len(items) == 1
+    assert waits == [monitor.NVD_BACKOFF_SECONDS, 2 * monitor.NVD_BACKOFF_SECONDS]
+
+
+def test_fetch_gives_up_after_all_attempts(cfg):
+    session = FakeSession(get_responses=[requests.Timeout("slow")] * monitor.NVD_ATTEMPTS)
+    with pytest.raises(monitor.NvdError, match="after 3 attempts"):
+        monitor.fetch_fortinet_cves(cfg, session=session, sleep=lambda s: None)
+
+
+def test_fetch_does_not_retry_client_errors(cfg):
+    session = FakeSession(get_responses=[FakeResponse(404)])
+    with pytest.raises(monitor.NvdError):
+        monitor.fetch_fortinet_cves(cfg, session=session, sleep=lambda s: None)
+    assert len(session.gets) == 1
