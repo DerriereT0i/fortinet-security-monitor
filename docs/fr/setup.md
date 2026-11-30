@@ -1,0 +1,189 @@
+---
+layout: default
+lang: fr
+title: Guide d'installation
+description: Installer Fortinet Security Monitor pas à pas (GitHub Actions, Docker ou Python) et le brancher sur chaque messagerie.
+---
+
+# Guide d'installation
+
+Ce guide vous mène de zéro à votre première alerte. Comptez 10 à 15 minutes.
+Vous préférez remplir un formulaire ? Le [configurateur](../configurator.html) écrit les réglages pour vous.
+*[English version](../en/setup.html)*
+
+* TOC
+{:toc}
+
+## 1. Comment ça marche
+
+Deux fois par jour (ou à l'intervalle choisi), le bot :
+
+1. lit **les avis de sécurité de Fortinet** (flux PSIRT de FortiGuard et ses fichiers CSAF lisibles par machine) ;
+   si FortiGuard ne répond pas, il passe par la base NVD ;
+2. ne garde que les avis qui concernent **vos produits**, **vos versions** et la **sévérité** choisie ;
+3. ajoute deux indicateurs : **vulnérabilité exploitée** (catalogue KEV de la CISA) et **EPSS**, la probabilité d'exploitation dans les 30 jours ;
+4. envoie **un message par nouvel avis** sur vos applications, et s'en souvient pour ne jamais l'envoyer deux fois ;
+5. renvoie une alerte si un avis déjà reçu est ensuite signalé comme exploité.
+
+Par défaut, il ne dit rien quand il n'y a rien de nouveau.
+
+## 2. Choisir où le faire tourner
+
+| Option | Pour qui | Coût | Atteint les services de votre réseau local (Home Assistant, serveur Signal) ? |
+|---|---|---|---|
+| **A. GitHub Actions** (conseillé) | Toute personne avec un compte GitHub | Gratuit | Non, seulement les services sur Internet |
+| **B. Docker** | Vous avez un NAS, un Raspberry Pi ou un serveur | Gratuit | Oui |
+| **C. Python** | Pour tester ou développer | Gratuit | Oui |
+
+### A. GitHub Actions
+
+1. Connectez-vous à GitHub et ouvrez le [dépôt](https://github.com/DerriereT0i/fortinet-security-monitor).
+   Cliquez sur **Fork**, puis **Create fork**.
+2. Dans votre copie, ouvrez l'onglet **Actions** et cliquez sur **I understand my workflows, go ahead and enable them**.
+3. Ouvrez le fichier `seen_cves.json`, cliquez sur le crayon ✏️, remplacez tout son contenu par `{}` et validez (*Commit*).
+   Vous partez d'un historique vide (sinon vous héritez de la liste de l'auteur).
+4. Allez dans **Settings → Secrets and variables → Actions**.
+   - Onglet **Secrets** : les valeurs privées (adresses de webhook, jetons, numéros de téléphone). Voir la [section 4](#4-brancher-votre-messagerie).
+   - Onglet **Variables** : les réglages (produits, versions, sévérité). Voir la [section 3](#3-choisir-ce-que-vous-surveillez).
+5. Revenez dans **Actions**, choisissez **Fortinet CVE monitor** → **Run workflow**. Ouvrez l'exécution pour lire son journal.
+6. C'est prêt : le workflow tourne chaque jour à 06:00 et 11:00 UTC (GitHub peut le lancer avec quelques minutes de retard).
+
+> Un secret n'est plus jamais affiché une fois enregistré, et GitHub le masque dans les journaux.
+
+### B. Docker
+
+```bash
+git clone https://github.com/DerriereT0i/fortinet-security-monitor.git
+cd fortinet-security-monitor
+cp .env.example .env          # puis remplissez .env avec les valeurs des sections 3 et 4
+docker compose up -d          # analyse toutes les 6 heures ; l'état est gardé dans un volume Docker
+docker compose logs -f        # lire le journal
+```
+
+Changez l'intervalle avec `INTERVAL_MINUTES` dans `docker-compose.yml`.
+
+### C. Python
+
+```bash
+pip install "fortinet-security-monitor[apprise] @ git+https://github.com/DerriereT0i/fortinet-security-monitor"
+export DISCORD_WEBHOOK="https://discord.com/api/webhooks/..."   # ou une autre messagerie, voir section 4
+fortinet-monitor
+```
+
+Sous Windows PowerShell, écrivez `$env:DISCORD_WEBHOOK="..."` au lieu de `export`.
+
+## 3. Choisir ce que vous surveillez
+
+Créez ces réglages comme **Variables** sur GitHub, ou dans votre fichier `.env`.
+
+| Réglage | Exemple | Effet |
+|---|---|---|
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet. |
+| `INSTALLED_VERSIONS` | `FortiOS=7.4.3,FortiClient=7.2.4` | Vos versions. Un avis qui ne les touche pas est ignoré. |
+| `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` ou `CRITICAL`. Les vulnérabilités exploitées (KEV) sont toujours envoyées. |
+| `SEND_OK_MESSAGE` | `false` | `true` ajoute un message « scan OK » quand il n'y a rien de nouveau (signe de vie). |
+
+**Trouver votre version.** Sur un FortiGate, la version est sur le tableau de bord (*System Information → Firmware*),
+ou en ligne de commande avec `get system status`. Un FortiGate fonctionne sous **FortiOS** : écrivez `FortiOS=7.4.3`
+(`FortiGate=7.4.3` est aussi accepté). Même principe pour FortiManager, FortiAnalyzer, FortiProxy, FortiWeb…
+
+> Si un avis ne donne aucune information de version, il est quand même envoyé (mieux vaut un message de trop qu'une faille manquée).
+
+## 4. Brancher votre messagerie
+
+Mettez chaque valeur dans un **Secret** GitHub (ou dans `.env`). Vous pouvez combiner plusieurs applications :
+`NOTIFY_URLS` accepte plusieurs adresses séparées par un espace.
+
+### WhatsApp
+
+**Méthode simple : CallMeBot** (gratuit, usage personnel).
+
+1. Ouvrez la [page WhatsApp de CallMeBot](https://www.callmebot.com/blog/free-api-whatsapp-messages/) et
+   ajoutez à vos contacts le numéro de téléphone indiqué.
+2. Envoyez-lui le message WhatsApp indiqué sur cette page (une demande « I allow callmebot to send me messages »).
+3. Vous recevez une **clé d'API** par WhatsApp.
+4. Créez deux secrets : `CALLMEBOT_PHONE` = votre numéro au format international (`+33…`), et `CALLMEBOT_APIKEY` = la clé.
+
+> CallMeBot est un service tiers, pas WhatsApp : votre numéro et le texte des alertes passent par lui,
+> et la livraison n'est pas garantie. Pour des alertes importantes, ajoutez une deuxième application (ntfy ou Telegram).
+
+**Méthode officielle : WhatsApp Cloud API (Meta).** Fiable mais lourde : un compte Meta Business, une application
+développeur, un numéro dédié et un modèle de message validé. Une fois tout cela en main :
+`NOTIFY_URLS=whatsapp://JETON_ACCES@ID_NUMERO/+33XXXXXXXXX`
+(voir la [page WhatsApp d'Apprise](https://appriseit.com/services/whatsapp/)).
+
+### Telegram
+
+1. Dans Telegram, écrivez à **@BotFather**, envoyez `/newbot`, choisissez un nom : vous obtenez un **jeton** du type `123456789:AA...`.
+2. Envoyez un message à votre nouveau bot, puis ouvrez `https://api.telegram.org/bot<JETON>/getUpdates` dans un navigateur
+   et notez le nombre après `"chat":{"id":` : c'est votre **chat id**.
+3. Secret `NOTIFY_URLS` = `tgram://<JETON>/<CHAT_ID>`
+
+### ntfy (notifications push, sans compte)
+
+1. Installez l'application **ntfy** (Android, iOS) ou utilisez [ntfy.sh](https://ntfy.sh) dans un navigateur.
+2. Choisissez un **nom de sujet long et difficile à deviner** (quiconque le connaît peut le lire), par exemple `alertes-forti-8f3k2q9z`, et abonnez-vous.
+3. Secret `NOTIFY_URLS` = `ntfys://ntfy.sh/alertes-forti-8f3k2q9z`
+
+### E-mail
+
+- **Gmail** : activez la validation en deux étapes, créez un [mot de passe d'application](https://myaccount.google.com/apppasswords), puis
+  `NOTIFY_URLS` = `mailtos://votre.nom:MOT_DE_PASSE_APPLI@gmail.com`
+- **Autre fournisseur** : `mailtos://utilisateur:motdepasse@example.com?smtp=smtp.example.com&from=alertes@example.com&to=vous@example.com`
+
+### Discord
+
+1. *Paramètres du serveur → Intégrations → Webhooks → Nouveau webhook*, choisissez le salon, **Copier l'URL du webhook**.
+2. Secret `DISCORD_WEBHOOK` = cette URL. Discord reçoit des cartes avec couleurs et liens.
+
+### Slack
+
+1. Ajoutez l'application **Incoming Webhooks** à votre espace et choisissez un canal.
+2. Secret `NOTIFY_URLS` = l'URL donnée (`https://hooks.slack.com/services/...`).
+
+### Microsoft Teams
+
+1. Dans le canal, ouvrez **Workflows** et choisissez le modèle *Post to a channel when a webhook request is received*.
+2. Copiez l'URL obtenue et mettez-la dans `NOTIFY_URLS`.
+
+### Home Assistant
+
+Nécessite l'option B ou C (GitHub n'atteint pas votre réseau local).
+
+1. Dans Home Assistant : *Profil → Sécurité → Jetons d'accès longue durée → Créer un jeton*.
+2. `NOTIFY_URLS` = `hassio://homeassistant.local:8123/<JETON>` (ou `hassios://` en HTTPS).
+   Les alertes apparaissent dans les notifications de Home Assistant.
+
+### Signal
+
+Nécessite l'option B ou C et un serveur [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api)
+relié à un numéro de téléphone.
+`NOTIFY_URLS` = `signal://localhost:8080/+33EXPEDITEUR/+33DESTINATAIRE`
+
+### Autres applications
+
+Pushover, Gotify, Matrix, Mattermost, Rocket.Chat, SMS par Twilio et une centaine d'autres passent par
+[Apprise](https://appriseit.com/) : mettez leur adresse Apprise dans `NOTIFY_URLS`.
+
+## 5. Tester votre installation
+
+- **Sur GitHub** : ajoutez la variable `SEND_OK_MESSAGE` = `true`, lancez le workflow à la main (*Actions → Run workflow*).
+  Vous devez recevoir « Fortinet scan OK » (ou de vraies alertes). Remettez ensuite `false` ou supprimez la variable.
+- **En local, sans rien envoyer** :
+  `DRY_RUN=true DAYS_BACK=30 SEEN_FILE=/tmp/seen.json fortinet-monitor` affiche les alertes qui seraient envoyées.
+
+## 6. En cas de problème
+
+| Ce que vous voyez | Signification | Que faire |
+|---|---|---|
+| `[CONFIG] ...` et code de sortie 2 | Un réglage manque ou est faux | Lisez le message, corrigez la variable ou le secret. |
+| `[ERROR] every source failed` | FortiGuard et NVD injoignables | En général passager ; l'exécution suivante rattrape (fenêtre de 3 jours). |
+| `[ERROR] notification for ...` | Votre application a refusé le message | Vérifiez le webhook, le jeton ou la clé ; recréez-le en cas de doute. |
+| Aucun message | Rien de nouveau, ou tout est filtré | Normal en mode silencieux. Testez avec la section 5. |
+| `[SKIP] ... product not watched` | Avis sur un autre produit | Ajoutez le produit à `WATCHED_PRODUCTS` si vous le voulez. |
+
+## 7. Sécurité
+
+- Adresses de webhook, jetons, numéros de téléphone et clés d'API vont dans les **Secrets** ou dans `.env` (ignoré par git), jamais dans un commit.
+- Si l'un d'eux fuite, supprimez-le sur le service et créez-en un nouveau.
+- Un problème de sécurité dans ce projet ? Utilisez le [signalement privé](https://github.com/DerriereT0i/fortinet-security-monitor/security/advisories/new).

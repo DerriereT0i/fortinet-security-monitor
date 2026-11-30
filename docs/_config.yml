@@ -1,0 +1,8 @@
+title: Fortinet Security Monitor
+description: Alerts for new Fortinet vulnerabilities, on Discord, WhatsApp, Telegram, ntfy, e-mail and more.
+markdown: kramdown
+kramdown:
+  input: GFM
+  auto_ids: true
+exclude:
+  - README.md

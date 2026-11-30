@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configurator · Fortinet Security Monitor</title>
+<meta name="description" content="Build the settings of Fortinet Security Monitor in your browser. Works offline; nothing you type is stored or sent.">
+<style>
+:root {
+  --bg: #ffffff; --fg: #1d232a; --muted: #5a6470; --accent: #c8102e; --line: #d9dde2;
+  --panel: #f6f7f9; --ok: #1f7a3a; --err: #b3261e; --code-bg: #f1f3f5;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #14181d; --fg: #e6e9ed; --muted: #9aa4af; --accent: #ff5a6e; --line: #313942;
+          --panel: #1b2027; --ok: #5cc27b; --err: #ff7b72; --code-bg: #1d232a; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); line-height: 1.5; font-size: 16px; }
+header { display: flex; flex-wrap: wrap; gap: .5rem 1rem; justify-content: space-between; align-items: center;
+         padding: .9rem 1rem; border-bottom: 1px solid var(--line); }
+header a { color: var(--accent); }
+main { max-width: 60rem; margin: 0 auto; padding: 1rem 1rem 4rem; }
+h1 { font-size: 1.8rem; margin: .5rem 0; }
+h2 { font-size: 1.25rem; margin: 0 0 .6rem; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 1rem; margin: 1.2rem 0; background: var(--panel); }
+legend { font-weight: 700; padding: 0 .4rem; }
+label { display: block; margin: .5rem 0 .2rem; font-weight: 600; }
+.inline { display: inline-flex; align-items: center; gap: .4rem; font-weight: 400; margin: .25rem 1rem .25rem 0; }
+input[type=text], input[type=password], input[type=number], input[type=url], input[type=tel], select {
+  width: 100%; max-width: 32rem; padding: .5rem .6rem; font: inherit; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.hint { color: var(--muted); font-size: .9rem; margin: .2rem 0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0 1rem; }
+button { font: inherit; padding: .45rem .9rem; border-radius: 6px; border: 1px solid var(--accent);
+         background: var(--accent); color: #fff; cursor: pointer; }
+button.secondary { background: transparent; color: var(--accent); }
+details.channel { border: 1px solid var(--line); border-radius: 6px; padding: .4rem .8rem; margin: .5rem 0; background: var(--bg); }
+details.channel[open] { padding-bottom: .8rem; }
+summary { cursor: pointer; font-weight: 600; }
+.row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin: .4rem 0; }
+.row select, .row input { width: auto; flex: 1 1 10rem; }
+.errors { color: var(--err); font-weight: 600; }
+.ok { color: var(--ok); }
+table { border-collapse: collapse; width: 100%; margin: .5rem 0 1rem; }
+th, td { border: 1px solid var(--line); padding: .4rem .5rem; text-align: left; vertical-align: top; }
+td code { word-break: break-all; }
+code, textarea { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .9rem; }
+textarea { width: 100%; min-height: 14rem; padding: .6rem; background: var(--code-bg); color: var(--fg);
+           border: 1px solid var(--line); border-radius: 6px; }
+.privacy { border-left: 4px solid var(--ok); padding: .5rem .8rem; background: var(--panel); border-radius: 0 6px 6px 0; }
+footer { color: var(--muted); font-size: .85rem; text-align: center; padding: 1rem; border-top: 1px solid var(--line); }
+@media print { header, button, .privacy { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <strong>🛡️ Fortinet Security Monitor</strong>
+  <nav>
+    <a href="./" data-i18n="home">Home</a> ·
+    <a id="guide-link" href="en/setup.html" data-i18n="guide">Setup guide</a> ·
+    <label class="inline" for="lang"><span data-i18n="language">Language</span>
+      <select id="lang"><option value="en">English</option><option value="fr">Français</option></select>
+    </label>
+  </nav>
+</header>
+
+<main>
+  <h1 data-i18n="title">Configurator</h1>
+  <p data-i18n="intro">Fill in the form: the settings to paste into GitHub, or into your .env file, appear at the bottom.</p>
+  <p class="privacy" data-i18n="privacy">This page works offline. Nothing you type is saved or sent anywhere: it stays in this browser tab and disappears when you close it.</p>
+
+  <form id="form" novalidate>
+    <fieldset>
+      <legend data-i18n="runTitle">1. Where does it run?</legend>
+      <label class="inline"><input type="radio" name="mode" value="github" checked> <span data-i18n="runGithub">GitHub Actions (free, recommended)</span></label>
+      <label class="inline"><input type="radio" name="mode" value="env"> <span data-i18n="runEnv">Docker or Python (.env file)</span></label>
+      <div id="interval-box" hidden>
+        <label for="interval" data-i18n="interval">Scan interval (minutes, Docker)</label>
+        <input id="interval" type="number" min="0" max="10080" value="360">
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend data-i18n="productsTitle">2. Products and versions</legend>
+      <p class="hint" data-i18n="productsHint">Tick the products you use.</p>
+      <div id="products" class="grid"></div>
+      <label for="extra-products" data-i18n="extraProducts">Other products (comma-separated)</label>
+      <input id="extra-products" type="text" placeholder="FortiNAC, FortiEDR">
+
+      <h2 style="margin-top:1rem" data-i18n="versionsTitle">Your installed versions (optional)</h2>
+      <p class="hint" data-i18n="versionsHint">Only advisories that affect these versions will be sent. On a FortiGate, the version is under System Information → Firmware, or with "get system status". A FortiGate runs FortiOS.</p>
+      <div id="versions"></div>
+      <button type="button" class="secondary" id="add-version" data-i18n="addVersion">+ Add a version</button>
+    </fieldset>
+
+    <fieldset>
+      <legend data-i18n="filtersTitle">3. What to receive</legend>
+      <div class="grid">
+        <div>
+          <label for="severity" data-i18n="severity">Minimum severity</label>
+          <select id="severity">
+            <option value="LOW">LOW</option><option value="MEDIUM">MEDIUM</option>
+            <option value="HIGH" selected>HIGH</option><option value="CRITICAL">CRITICAL</option>
+          </select>
+          <p class="hint" data-i18n="severityHint">Exploited vulnerabilities (CISA KEV) are always sent.</p>
+        </div>
+        <div>
+          <label for="sources" data-i18n="sources">Sources</label>
+          <select id="sources">
+            <option value="fortiguard" data-i18n="srcFg">FortiGuard (recommended, NVD as fallback)</option>
+            <option value="fortiguard,nvd" data-i18n="srcBoth">FortiGuard + NVD</option>
+            <option value="nvd" data-i18n="srcNvd">NVD only</option>
+          </select>
+        </div>
+      </div>
+      <label class="inline"><input type="checkbox" id="heartbeat"> <span data-i18n="heartbeat">Also send "scan OK" when nothing is new</span></label>
+      <label class="inline"><input type="checkbox" id="unscored"> <span data-i18n="unscored">Also send vulnerabilities not scored yet</span></label>
+      <label class="inline"><input type="checkbox" id="epss" checked> <span data-i18n="epss">Show the EPSS exploitation probability</span></label>
+    </fieldset>
+
+    <fieldset>
+      <legend data-i18n="channelsTitle">4. Where to receive alerts</legend>
+      <p class="hint" data-i18n="channelsHint">Open one or more apps and fill in their fields. The setup guide explains how to get each value.</p>
+
+      <details class="channel" id="ch-whatsapp"><summary>WhatsApp (CallMeBot)</summary>
+        <label for="cmb-phone" data-i18n="phone">Your phone number (international format)</label>
+        <input id="cmb-phone" type="tel" placeholder="+33639980000" autocomplete="off">
+        <label for="cmb-key" data-i18n="apikey">API key sent by CallMeBot</label>
+        <input id="cmb-key" type="password" autocomplete="off">
+        <p class="hint" data-i18n="cmbHint">CallMeBot is a free third-party gateway, not WhatsApp itself.</p>
+      </details>
+
+      <details class="channel" id="ch-telegram"><summary>Telegram</summary>
+        <label for="tg-token" data-i18n="tgToken">Bot token (from @BotFather)</label>
+        <input id="tg-token" type="password" placeholder="123456789:AA..." autocomplete="off">
+        <label for="tg-chat" data-i18n="tgChat">Chat id</label>
+        <input id="tg-chat" type="text" placeholder="123456789" autocomplete="off">
+      </details>
+
+      <details class="channel" id="ch-ntfy"><summary>ntfy</summary>
+        <label for="ntfy-server" data-i18n="ntfyServer">Server</label>
+        <input id="ntfy-server" type="text" value="ntfy.sh">
+        <label for="ntfy-topic" data-i18n="ntfyTopic">Topic (long and hard to guess)</label>
+        <div class="row"><input id="ntfy-topic" type="text" autocomplete="off">
+          <button type="button" class="secondary" id="ntfy-random" data-i18n="random">Generate</button></div>
+      </details>
+
+      <details class="channel" id="ch-email"><summary>E-mail</summary>
+        <label class="inline"><input type="radio" name="mail-kind" value="gmail" checked> Gmail</label>
+        <label class="inline"><input type="radio" name="mail-kind" value="smtp" data-i18n-label="otherSmtp"> <span data-i18n="otherSmtp">Other provider (SMTP)</span></label>
+        <label for="mail-user" data-i18n="mailUser">Login (for Gmail: the part before @gmail.com)</label>
+        <input id="mail-user" type="text" autocomplete="off">
+        <label for="mail-pass" data-i18n="mailPass">Password (for Gmail: an app password)</label>
+        <input id="mail-pass" type="password" autocomplete="off">
+        <div id="smtp-box" hidden>
+          <label for="mail-domain" data-i18n="mailDomain">Mail domain</label>
+          <input id="mail-domain" type="text" placeholder="example.com">
+          <label for="mail-smtp" data-i18n="mailSmtp">SMTP server</label>
+          <input id="mail-smtp" type="text" placeholder="smtp.example.com">
+          <label for="mail-from" data-i18n="mailFrom">Sender address</label>
+          <input id="mail-from" type="text" placeholder="alerts@example.com">
+        </div>
+        <label for="mail-to" data-i18n="mailTo">Recipient address (optional for Gmail: yourself)</label>
+        <input id="mail-to" type="text" placeholder="you@example.com">
+      </details>
+
+      <details class="channel" id="ch-discord"><summary>Discord</summary>
+        <label for="discord" data-i18n="webhook">Webhook URL</label>
+        <input id="discord" type="url" placeholder="https://discord.com/api/webhooks/..." autocomplete="off">
+      </details>
+
+      <details class="channel" id="ch-slack"><summary>Slack</summary>
+        <label for="slack" data-i18n="webhook">Webhook URL</label>
+        <input id="slack" type="url" placeholder="https://hooks.slack.com/services/..." autocomplete="off">
+      </details>
+
+      <details class="channel" id="ch-teams"><summary>Microsoft Teams</summary>
+        <label for="teams" data-i18n="teamsUrl">Workflow URL ("Post to a channel when a webhook request is received")</label>
+        <input id="teams" type="url" autocomplete="off">
+      </details>
+
+      <details class="channel" id="ch-hass"><summary>Home Assistant</summary>
+        <p class="hint" data-i18n="localOnly">Docker or Python only: GitHub cannot reach your home network.</p>
+        <label for="hass-host" data-i18n="hassHost">Address and port</label>
+        <input id="hass-host" type="text" placeholder="homeassistant.local:8123">
+        <label for="hass-token" data-i18n="hassToken">Long-lived access token</label>
+        <input id="hass-token" type="password" autocomplete="off">
+        <label class="inline"><input type="checkbox" id="hass-https"> HTTPS</label>
+      </details>
+
+      <details class="channel" id="ch-signal"><summary>Signal</summary>
+        <p class="hint" data-i18n="localOnly">Docker or Python only: GitHub cannot reach your home network.</p>
+        <label for="sig-host" data-i18n="sigHost">signal-cli-rest-api address and port</label>
+        <input id="sig-host" type="text" value="localhost:8080">
+        <label for="sig-from" data-i18n="sigFrom">Sender number</label>
+        <input id="sig-from" type="tel" placeholder="+33639980000">
+        <label for="sig-to" data-i18n="sigTo">Recipient number</label>
+        <input id="sig-to" type="tel" placeholder="+33639980001">
+      </details>
+
+      <details class="channel" id="ch-custom"><summary data-i18n="custom">Other app (Apprise address)</summary>
+        <label for="custom" data-i18n="customUrl">Apprise address(es), separated by a space</label>
+        <input id="custom" type="text" placeholder="pover://user@token" autocomplete="off">
+      </details>
+    </fieldset>
+  </form>
+
+  <section aria-live="polite">
+    <h2 data-i18n="resultTitle">Your settings</h2>
+    <p id="errors" class="errors"></p>
+    <div id="out-github">
+      <h3 data-i18n="secretsTitle">Secrets</h3>
+      <p class="hint" data-i18n="secretsHint">GitHub → your fork → Settings → Secrets and variables → Actions → Secrets → New repository secret.</p>
+      <table><thead><tr><th data-i18n="name">Name</th><th data-i18n="value">Value</th><th></th></tr></thead><tbody id="secrets"></tbody></table>
+      <h3 data-i18n="varsTitle">Variables</h3>
+      <p class="hint" data-i18n="varsHint">Same page, Variables tab → New repository variable.</p>
+      <table><thead><tr><th data-i18n="name">Name</th><th data-i18n="value">Value</th><th></th></tr></thead><tbody id="vars"></tbody></table>
+    </div>
+    <div id="out-env" hidden>
+      <p class="hint" data-i18n="envHint">Save this as a file named .env next to docker-compose.yml (never commit it).</p>
+      <textarea id="env" readonly aria-label=".env"></textarea>
+      <div class="row">
+        <button type="button" id="copy-env" data-i18n="copy">Copy</button>
+        <button type="button" class="secondary" id="download-env" data-i18n="download">Download .env</button>
+      </div>
+    </div>
+    <p id="status" class="ok"></p>
+  </section>
+</main>
+
+<footer>Configurator v1.0 — 2026-12-01 · MIT License · Not affiliated with Fortinet, Inc.</footer>
+
+<script>
+"use strict";
+const PRODUCTS = ["FortiOS", "FortiGate", "FortiManager", "FortiAnalyzer", "FortiSwitch", "FortiProxy",
+                  "FortiAP", "FortiClient", "FortiWeb", "FortiMail", "FortiSIEM"];
+const DEFAULT_PRODUCTS = PRODUCTS.join(",");
+
+const I18N = {
+  fr: {
+    home: "Accueil", guide: "Guide d'installation", language: "Langue", title: "Configurateur",
+    intro: "Remplissez le formulaire : les réglages à coller dans GitHub, ou dans votre fichier .env, apparaissent en bas.",
+    privacy: "Cette page fonctionne hors ligne. Rien de ce que vous tapez n'est enregistré ni envoyé : tout reste dans cet onglet et disparaît à sa fermeture.",
+    runTitle: "1. Où tourne-t-il ?", runGithub: "GitHub Actions (gratuit, conseillé)", runEnv: "Docker ou Python (fichier .env)",
+    interval: "Intervalle d'analyse (minutes, Docker)",
+    productsTitle: "2. Produits et versions", productsHint: "Cochez les produits que vous utilisez.",
+    extraProducts: "Autres produits (séparés par des virgules)",
+    versionsTitle: "Vos versions installées (facultatif)",
+    versionsHint: "Seuls les avis qui touchent ces versions seront envoyés. Sur un FortiGate, la version est dans System Information → Firmware, ou avec « get system status ». Un FortiGate fonctionne sous FortiOS.",
+    addVersion: "+ Ajouter une version", remove: "Retirer", version: "Version",
+    filtersTitle: "3. Ce que vous voulez recevoir", severity: "Sévérité minimale",
+    severityHint: "Les vulnérabilités exploitées (KEV de la CISA) sont toujours envoyées.",
+    sources: "Sources", srcFg: "FortiGuard (conseillé, NVD en secours)", srcBoth: "FortiGuard + NVD", srcNvd: "NVD seulement",
+    heartbeat: "Envoyer aussi « scan OK » quand il n'y a rien de nouveau",
+    unscored: "Envoyer aussi les vulnérabilités pas encore notées",
+    epss: "Afficher la probabilité d'exploitation EPSS",
+    channelsTitle: "4. Où recevoir les alertes",
+    channelsHint: "Ouvrez une ou plusieurs applications et remplissez leurs champs. Le guide d'installation explique comment obtenir chaque valeur.",
+    phone: "Votre numéro (format international)", apikey: "Clé d'API envoyée par CallMeBot",
+    cmbHint: "CallMeBot est une passerelle tierce gratuite, pas WhatsApp lui-même.",
+    tgToken: "Jeton du bot (donné par @BotFather)", tgChat: "Chat id",
+    ntfyServer: "Serveur", ntfyTopic: "Sujet (long et difficile à deviner)", random: "Générer",
+    otherSmtp: "Autre fournisseur (SMTP)", mailUser: "Identifiant (pour Gmail : la partie avant @gmail.com)",
+    mailPass: "Mot de passe (pour Gmail : un mot de passe d'application)", mailDomain: "Domaine de messagerie",
+    mailSmtp: "Serveur SMTP", mailFrom: "Adresse d'expédition", mailTo: "Adresse du destinataire (facultatif pour Gmail : vous-même)",
+    webhook: "URL du webhook", teamsUrl: "URL du workflow (« Post to a channel when a webhook request is received »)",
+    localOnly: "Docker ou Python seulement : GitHub n'atteint pas votre réseau local.",
+    hassHost: "Adresse et port", hassToken: "Jeton d'accès longue durée",
+    sigHost: "Adresse et port de signal-cli-rest-api", sigFrom: "Numéro expéditeur", sigTo: "Numéro destinataire",
+    custom: "Autre application (adresse Apprise)", customUrl: "Adresse(s) Apprise, séparées par un espace",
+    resultTitle: "Vos réglages", secretsTitle: "Secrets",
+    secretsHint: "GitHub → votre fork → Settings → Secrets and variables → Actions → Secrets → New repository secret.",
+    varsTitle: "Variables", varsHint: "Même page, onglet Variables → New repository variable.",
+    name: "Nom", value: "Valeur", copy: "Copier", download: "Télécharger .env",
+    envHint: "Enregistrez ceci dans un fichier nommé .env à côté de docker-compose.yml (ne le commitez jamais).",
+    copied: "Copié dans le presse-papiers.", copyFailed: "Copie impossible : sélectionnez le texte et copiez-le à la main.",
+    none: "(rien)",
+    errNoChannel: "Choisissez au moins une application à l'étape 4.",
+    errVersion: "Version invalide : utilisez des chiffres et des points, par exemple 7.4.3.",
+    errPhone: "Numéro invalide : format international, par exemple +33639980000.",
+    errCmb: "WhatsApp : il faut le numéro ET la clé.",
+    errTelegram: "Telegram : il faut le jeton ET le chat id.",
+    errLocal: "Home Assistant et Signal ne fonctionnent qu'avec Docker ou Python.",
+    errMail: "E-mail : identifiant et mot de passe requis.",
+  },
+};
+
+const lang = document.getElementById("lang");
+const $ = (id) => document.getElementById(id);
+const t = (key) => (I18N[lang.value] && I18N[lang.value][key]) || EN[key] || key;
+const EN = {};
+document.querySelectorAll("[data-i18n]").forEach((el) => { EN[el.dataset.i18n] = el.textContent.trim(); });
+Object.assign(EN, {
+  remove: "Remove", version: "Version", copied: "Copied to the clipboard.",
+  copyFailed: "Copy failed: select the text and copy it by hand.", none: "(none)",
+  errNoChannel: "Choose at least one app in step 4.",
+  errVersion: "Invalid version: use digits and dots, e.g. 7.4.3.",
+  errPhone: "Invalid number: international format, e.g. +33639980000.",
+  errCmb: "WhatsApp: both the number AND the key are needed.",
+  errTelegram: "Telegram: both the token AND the chat id are needed.",
+  errLocal: "Home Assistant and Signal only work with Docker or Python.",
+  errMail: "E-mail: login and password are required.",
+});
+
+function applyLanguage() {
+  document.documentElement.lang = lang.value;
+  document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
+  $("guide-link").href = lang.value === "fr" ? "fr/setup.html" : "en/setup.html";
+  document.querySelectorAll(".version-row button").forEach((b) => { b.textContent = t("remove"); });
+  render();
+}
+
+// Products
+PRODUCTS.forEach((p) => {
+  const l = document.createElement("label");
+  l.className = "inline";
+  l.innerHTML = `<input type="checkbox" name="product" value="${p}" checked> ${p}`;
+  $("products").appendChild(l);
+});
+
+// Installed versions
+function addVersionRow(product = "FortiOS", version = "") {
+  const row = document.createElement("div");
+  row.className = "row version-row";
+  const sel = document.createElement("select");
+  sel.setAttribute("aria-label", "Product");
+  PRODUCTS.filter((p) => p !== "FortiGate").forEach((p) => sel.add(new Option(p, p, false, p === product)));
+  const inp = document.createElement("input");
+  inp.type = "text"; inp.placeholder = "7.4.3"; inp.value = version; inp.setAttribute("aria-label", t("version"));
+  const btn = document.createElement("button");
+  btn.type = "button"; btn.className = "secondary"; btn.textContent = t("remove");
+  btn.addEventListener("click", () => { row.remove(); render(); });
+  row.append(sel, inp, btn);
+  $("versions").appendChild(row);
+}
+$("add-version").addEventListener("click", () => { addVersionRow(); render(); });
+
+$("ntfy-random").addEventListener("click", () => {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  $("ntfy-topic").value = "forti-alerts-" + Array.from(bytes, (b) => (b % 36).toString(36)).join("");
+  render();
+});
+
+const val = (id) => $(id).value.trim();
+const enc = encodeURIComponent;
+
+function build() {
+  const mode = document.querySelector("input[name=mode]:checked").value;
+  const errors = [];
+  const secrets = [];
+  const vars = [];
+  const urls = [];
+
+  // Products and versions
+  const checked = Array.from(document.querySelectorAll("input[name=product]:checked")).map((c) => c.value);
+  const extra = val("extra-products").split(",").map((s) => s.trim()).filter(Boolean);
+  const products = checked.concat(extra).join(",");
+  if (products && products !== DEFAULT_PRODUCTS) vars.push(["WATCHED_PRODUCTS", products]);
+  const versions = [];
+  document.querySelectorAll(".version-row").forEach((row) => {
+    const v = row.querySelector("input").value.trim();
+    if (!v) return;
+    if (!/^[0-9]+(\.[0-9]+)*$/.test(v)) errors.push(t("errVersion"));
+    versions.push(`${row.querySelector("select").value}=${v}`);
+  });
+  if (versions.length) vars.push(["INSTALLED_VERSIONS", versions.join(",")]);
+
+  vars.push(["MIN_SEVERITY", $("severity").value]);
+  if ($("sources").value !== "fortiguard") vars.push(["SOURCES", $("sources").value]);
+  if ($("heartbeat").checked) vars.push(["SEND_OK_MESSAGE", "true"]);
+  if ($("unscored").checked) vars.push(["NOTIFY_UNSCORED", "true"]);
+  if (!$("epss").checked) vars.push(["EPSS", "false"]);
+
+  // Channels
+  const phoneOk = (p) => /^\+?[0-9]{6,15}$/.test(p.replace(/\s/g, ""));
+  if (val("cmb-phone") || val("cmb-key")) {
+    if (!val("cmb-phone") || !val("cmb-key")) errors.push(t("errCmb"));
+    else if (!phoneOk(val("cmb-phone"))) errors.push(t("errPhone"));
+    else secrets.push(["CALLMEBOT_PHONE", val("cmb-phone").replace(/\s/g, "")], ["CALLMEBOT_APIKEY", val("cmb-key")]);
+  }
+  if (val("tg-token") || val("tg-chat")) {
+    if (!val("tg-token") || !val("tg-chat")) errors.push(t("errTelegram"));
+    else urls.push(`tgram://${val("tg-token")}/${val("tg-chat")}`);
+  }
+  if (val("ntfy-topic")) {
+    const server = val("ntfy-server") || "ntfy.sh";
+    urls.push(`ntfys://${server}/${enc(val("ntfy-topic"))}`);
+  }
+  if (val("mail-user") || val("mail-pass")) {
+    if (!val("mail-user") || !val("mail-pass")) errors.push(t("errMail"));
+    else if (document.querySelector("input[name=mail-kind]:checked").value === "gmail") {
+      const to = val("mail-to") ? `?to=${enc(val("mail-to"))}` : "";
+      urls.push(`mailtos://${enc(val("mail-user"))}:${enc(val("mail-pass"))}@gmail.com${to}`);
+    } else {
+      const q = [["smtp", val("mail-smtp")], ["from", val("mail-from")], ["to", val("mail-to")]]
+        .filter(([, v]) => v).map(([k, v]) => `${k}=${enc(v)}`).join("&");
+      urls.push(`mailtos://${enc(val("mail-user"))}:${enc(val("mail-pass"))}@${val("mail-domain") || "example.com"}${q ? "?" + q : ""}`);
+    }
+  }
+  if (val("discord")) secrets.push(["DISCORD_WEBHOOK", val("discord")]);
+  if (val("slack")) urls.push(val("slack"));
+  if (val("teams")) urls.push(val("teams"));
+  const local = [];
+  if (val("hass-host") && val("hass-token")) {
+    local.push(`${$("hass-https").checked ? "hassios" : "hassio"}://${val("hass-host")}/${val("hass-token")}`);
+  }
+  if (val("sig-from") && val("sig-to")) {
+    local.push(`signal://${val("sig-host") || "localhost:8080"}/${val("sig-from")}/${val("sig-to")}`);
+  }
+  if (local.length && mode === "github") errors.push(t("errLocal"));
+  urls.push(...local);
+  if (val("custom")) urls.push(...val("custom").split(/\s+/));
+  if (urls.length) secrets.push(["NOTIFY_URLS", urls.join(" ")]);
+  if (!secrets.length) errors.push(t("errNoChannel"));
+  if (mode === "env" && val("interval") !== "") vars.push(["INTERVAL_MINUTES", val("interval")]);
+  return { mode, errors: [...new Set(errors)], secrets, vars };
+}
+
+function rows(tbody, list) {
+  tbody.replaceChildren();
+  if (!list.length) {
+    const tr = tbody.insertRow();
+    const td = tr.insertCell(); td.colSpan = 3; td.textContent = t("none");
+    return;
+  }
+  for (const [name, value] of list) {
+    const tr = tbody.insertRow();
+    const n = document.createElement("code"); n.textContent = name; tr.insertCell().appendChild(n);
+    const v = document.createElement("code"); v.textContent = value; tr.insertCell().appendChild(v);
+    const b = document.createElement("button"); b.type = "button"; b.className = "secondary"; b.textContent = t("copy");
+    b.addEventListener("click", () => copy(value));
+    tr.insertCell().appendChild(b);
+  }
+}
+
+function envText(r) {
+  const quote = (v) => (/[\s#"'$]/.test(v) ? `"${v.replace(/(["\\$])/g, "\\$1")}"` : v);
+  return ["# Fortinet Security Monitor — generated by the configurator. Never commit this file.",
+          ...r.secrets.map(([k, v]) => `${k}=${quote(v)}`),
+          ...r.vars.map(([k, v]) => `${k}=${quote(v)}`)].join("\n") + "\n";
+}
+
+function render() {
+  const r = build();
+  $("errors").textContent = r.errors.join(" ");
+  $("interval-box").hidden = r.mode !== "env";
+  $("out-github").hidden = r.mode !== "github";
+  $("out-env").hidden = r.mode !== "env";
+  rows($("secrets"), r.secrets);
+  rows($("vars"), r.vars);
+  $("env").value = envText(r);
+  $("status").textContent = "";
+}
+
+async function copy(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    $("status").textContent = t("copied");
+  } catch (e) {
+    $("status").textContent = t("copyFailed");
+  }
+}
+
+$("copy-env").addEventListener("click", () => copy($("env").value));
+$("download-env").addEventListener("click", () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([$("env").value], { type: "text/plain" }));
+  a.download = ".env";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
+document.querySelectorAll("input[name=mail-kind]").forEach((r) =>
+  r.addEventListener("change", () => { $("smtp-box").hidden = r.value !== "smtp" || !r.checked; render(); }));
+$("form").addEventListener("input", render);
+$("form").addEventListener("change", render);
+lang.addEventListener("change", applyLanguage);
+lang.value = (navigator.language || "en").toLowerCase().startsWith("fr") ? "fr" : "en";
+applyLanguage();
+</script>
+</body>
+</html>

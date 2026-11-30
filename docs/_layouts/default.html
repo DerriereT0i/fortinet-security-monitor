@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="{{ page.lang | default: 'en' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if page.title %}{{ page.title }} · {% endif %}{{ site.title }}</title>
+  <meta name="description" content="{{ page.description | default: site.description }}">
+  <link rel="stylesheet" href="{{ '/assets/style.css' | relative_url }}">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="{{ '/' | relative_url }}">🛡️ {{ site.title }}</a>
+    <nav aria-label="Main">
+      <a href="{{ '/en/setup.html' | relative_url }}">Setup guide</a>
+      <a href="{{ '/fr/setup.html' | relative_url }}">Guide (FR)</a>
+      <a href="{{ '/configurator.html' | relative_url }}">Configurator</a>
+      <a href="https://github.com/DerriereT0i/fortinet-security-monitor">GitHub</a>
+    </nav>
+  </header>
+  <main class="content">
+    {{ content }}
+  </main>
+  <footer class="site-footer">
+    <p>MIT License · Not affiliated with Fortinet, Inc. · <a href="https://github.com/DerriereT0i/fortinet-security-monitor">Source code</a></p>
+  </footer>
+</body>
+</html>

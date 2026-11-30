@@ -10,6 +10,10 @@ new vulnerabilities in FortiOS, FortiGate, FortiProxy, FortiWeb… and sends an 
 **Discord**, **WhatsApp**, e-mail, Telegram, ntfy, Slack, Teams, Home Assistant and many more.
 It runs for free on a GitHub Actions schedule, in Docker, or as a Python command.
 
+**📘 [Step-by-step setup guide](https://derrieret0i.github.io/fortinet-security-monitor/en/setup.html)
+· [Guide en français](https://derrieret0i.github.io/fortinet-security-monitor/fr/setup.html)
+· [Configurator](https://derrieret0i.github.io/fortinet-security-monitor/configurator.html)** (fill in a form, copy the settings)
+
 > **Not affiliated with Fortinet.** This is an independent community project. Fortinet,
 > FortiGate, FortiOS and other product names are trademarks of Fortinet, Inc. Always check
 > the official [FortiGuard PSIRT advisories](https://www.fortiguard.com/psirt) before acting.

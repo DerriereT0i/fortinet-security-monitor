@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - FortiGuard PSIRT RSS + CSAF advisories as the main source: alerts the day Fortinet publishes, one alert per
   advisory with all its CVEs, exact affected version ranges (`SOURCES`, NVD as automatic fallback).
 - CISA KEV read directly from CISA; Fortinet CVEs newly added to KEV are alerted even if old (details from CVE.org).
+- Documentation site (GitHub Pages): step-by-step setup guides in English and French for every app
+  (WhatsApp, Telegram, ntfy, e-mail, Discord, Slack, Teams, Home Assistant, Signal) and an offline configurator.
 - WhatsApp notifications through the CallMeBot gateway (`CALLMEBOT_PHONE`, `CALLMEBOT_APIKEY`).
 - `FortiGate` accepted as an alias of FortiOS in `INSTALLED_VERSIONS`.
 
