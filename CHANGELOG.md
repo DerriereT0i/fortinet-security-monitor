@@ -3,6 +3,14 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- NVD requests are retried up to 3 times (timeouts, connection errors, HTTP 403/429/5xx) with a longer 60 s timeout.
+
+### Changed
+- Repository links now point to `DerriereT0i/fortinet-security-monitor` (the account was renamed).
+
 ## [1.1.0] - 2026-11-30
 
 ### Added

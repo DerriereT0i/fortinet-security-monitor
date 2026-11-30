@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: Report a security vulnerability in this project
-    url: https://github.com/guillaumemen/fortinet-security-monitor/security/advisories/new
+    url: https://github.com/DerriereT0i/fortinet-security-monitor/security/advisories/new
     about: Please report vulnerabilities privately.
   - name: Vulnerability in a Fortinet product
     url: https://www.fortiguard.com/psirt

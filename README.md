@@ -1,8 +1,8 @@
 # Fortinet Security Monitor
 
-[![Tests](https://github.com/guillaumemen/fortinet-security-monitor/actions/workflows/tests.yml/badge.svg)](https://github.com/guillaumemen/fortinet-security-monitor/actions/workflows/tests.yml)
-[![CodeQL](https://github.com/guillaumemen/fortinet-security-monitor/actions/workflows/codeql.yml/badge.svg)](https://github.com/guillaumemen/fortinet-security-monitor/actions/workflows/codeql.yml)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/guillaumemen/fortinet-security-monitor/badge)](https://scorecard.dev/viewer/?uri=github.com/guillaumemen/fortinet-security-monitor)
+[![Tests](https://github.com/DerriereT0i/fortinet-security-monitor/actions/workflows/tests.yml/badge.svg)](https://github.com/DerriereT0i/fortinet-security-monitor/actions/workflows/tests.yml)
+[![CodeQL](https://github.com/DerriereT0i/fortinet-security-monitor/actions/workflows/codeql.yml/badge.svg)](https://github.com/DerriereT0i/fortinet-security-monitor/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/DerriereT0i/fortinet-security-monitor/badge)](https://scorecard.dev/viewer/?uri=github.com/DerriereT0i/fortinet-security-monitor)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 A small Python bot that watches the public [NVD](https://nvd.nist.gov/) database for new
@@ -64,7 +64,7 @@ docker compose logs -f
 Requires Python 3.10 or newer.
 
 ```bash
-pip install "fortinet-security-monitor[apprise] @ git+https://github.com/guillaumemen/fortinet-security-monitor"
+pip install "fortinet-security-monitor[apprise] @ git+https://github.com/DerriereT0i/fortinet-security-monitor"
 export DISCORD_WEBHOOK="https://discord.com/api/webhooks/..."   # your own webhook
 fortinet-monitor
 ```
@@ -101,7 +101,7 @@ Exit codes: `0` success, `1` NVD or notification error, `2` invalid configuratio
 ## Development
 
 ```bash
-git clone https://github.com/guillaumemen/fortinet-security-monitor.git
+git clone https://github.com/DerriereT0i/fortinet-security-monitor.git
 cd fortinet-security-monitor
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt

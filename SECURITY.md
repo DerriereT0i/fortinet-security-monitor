@@ -3,7 +3,7 @@
 ## Reporting a vulnerability in this project
 
 Please do **not** open a public issue. Use GitHub's private
-[vulnerability reporting](https://github.com/guillaumemen/fortinet-security-monitor/security/advisories/new)
+[vulnerability reporting](https://github.com/DerriereT0i/fortinet-security-monitor/security/advisories/new)
 instead. You should get a first answer within 7 days.
 
 Only the latest version on the `main` branch is supported.

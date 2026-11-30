@@ -6,5 +6,5 @@ In short: be respectful and welcoming, criticise ideas rather than people, and a
 Harassment, insults and personal attacks are not tolerated.
 
 To report unacceptable behaviour, contact the maintainer privately through the
-[security advisory form](https://github.com/guillaumemen/fortinet-security-monitor/security/advisories/new)
+[security advisory form](https://github.com/DerriereT0i/fortinet-security-monitor/security/advisories/new)
 or by opening a minimal issue asking to be contacted. Reports are handled confidentially.
