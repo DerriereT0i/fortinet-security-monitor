@@ -6,6 +6,7 @@ description: Step-by-step setup of Fortinet Security Monitor on GitHub Actions, 
 ---
 
 # Setup guide
+{:.no_toc}
 
 This guide takes you from zero to your first alert. Count 10 to 15 minutes.
 Prefer filling in a form? The [configurator](../configurator.html) writes the settings for you.

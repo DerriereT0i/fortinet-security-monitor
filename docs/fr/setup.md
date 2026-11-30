@@ -6,6 +6,7 @@ description: Installer Fortinet Security Monitor pas à pas (GitHub Actions, Doc
 ---
 
 # Guide d'installation
+{:.no_toc}
 
 Ce guide vous mène de zéro à votre première alerte. Comptez 10 à 15 minutes.
 Vous préférez remplir un formulaire ? Le [configurateur](../configurator.html) écrit les réglages pour vous.
