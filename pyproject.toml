@@ -9,7 +9,7 @@ description = "Watches the NVD for new Fortinet CVEs (with CISA KEV and EPSS) an
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
-dependencies = ["requests>=2.31.0", "defusedxml>=0.7.1"]
+dependencies = ["requests>=2.33.0", "defusedxml>=0.7.1"]
 keywords = ["fortinet", "fortigate", "fortios", "cve", "nvd", "vulnerability", "security", "discord", "kev", "epss"]
 classifiers = [
     "Programming Language :: Python :: 3",
