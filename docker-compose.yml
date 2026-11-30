@@ -1,0 +1,12 @@
+services:
+  fortinet-monitor:
+    build: .
+    restart: unless-stopped
+    env_file: .env          # copy .env.example to .env first
+    environment:
+      INTERVAL_MINUTES: "360"   # scan every 6 hours
+    volumes:
+      - monitor-data:/data
+
+volumes:
+  monitor-data:

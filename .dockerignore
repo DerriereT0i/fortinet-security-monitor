@@ -1,0 +1,13 @@
+.git
+.github
+.venv
+.env
+.env.*
+tests
+__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+seen_cves.json
+HANDOFF.md
+DECISIONS.md

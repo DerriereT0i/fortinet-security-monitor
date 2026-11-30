@@ -1,10 +1,38 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "fortinet-security-monitor"
-version = "1.0.0"
-description = "Watches the NVD for new Fortinet CVEs and posts alerts to a Discord webhook."
+dynamic = ["version"]
+description = "Watches the NVD for new Fortinet CVEs (with CISA KEV and EPSS) and sends alerts to Discord, e-mail, Slack, Teams and more."
+readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
 dependencies = ["requests>=2.31.0"]
+keywords = ["fortinet", "fortigate", "fortios", "cve", "nvd", "vulnerability", "security", "discord", "kev", "epss"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Security",
+    "Topic :: System :: Monitoring",
+]
+
+[project.optional-dependencies]
+apprise = ["apprise>=1.7"]
+
+[project.urls]
+Homepage = "https://github.com/guillaumemen/fortinet-security-monitor"
+Issues = "https://github.com/guillaumemen/fortinet-security-monitor/issues"
+
+[project.scripts]
+fortinet-monitor = "monitor:main"
+
+[tool.setuptools]
+py-modules = ["monitor"]
+
+[tool.setuptools.dynamic]
+version = { attr = "monitor.__version__" }
 
 [tool.ruff]
 line-length = 120
