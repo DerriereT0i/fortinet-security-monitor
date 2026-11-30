@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- FortiGuard PSIRT RSS + CSAF advisories as the main source: alerts the day Fortinet publishes, one alert per
+  advisory with all its CVEs, exact affected version ranges (`SOURCES`, NVD as automatic fallback).
+- CISA KEV read directly from CISA; Fortinet CVEs newly added to KEV are alerted even if old (details from CVE.org).
+- `FortiGate` accepted as an alias of FortiOS in `INSTALLED_VERSIONS`.
+
+### Changed
+- Known exploited (KEV) vulnerabilities bypass `MIN_SEVERITY`.
+- Error messages never include the Discord webhook URL.
+- New dependency: `defusedxml` (safe XML parsing).
+
 ### Fixed
 - NVD requests are retried up to 3 times (timeouts, connection errors, HTTP 403/429/5xx) with a longer 60 s timeout.
 

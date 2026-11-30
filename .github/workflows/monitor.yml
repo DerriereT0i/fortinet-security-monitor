@@ -35,6 +35,7 @@ jobs:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
           NOTIFY_URLS: ${{ secrets.NOTIFY_URLS }}
           # Optional settings, set as repository variables (Settings > Secrets and variables > Actions > Variables)
+          SOURCES: ${{ vars.SOURCES }}
           WATCHED_PRODUCTS: ${{ vars.WATCHED_PRODUCTS }}
           MIN_SEVERITY: ${{ vars.MIN_SEVERITY }}
           INSTALLED_VERSIONS: ${{ vars.INSTALLED_VERSIONS }}

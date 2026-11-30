@@ -5,8 +5,8 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/DerriereT0i/fortinet-security-monitor/badge)](https://scorecard.dev/viewer/?uri=github.com/DerriereT0i/fortinet-security-monitor)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A small Python bot that watches the public [NVD](https://nvd.nist.gov/) database for new
-**Fortinet CVEs** (FortiOS, FortiGate, FortiProxy, FortiWeb…) and sends an alert to
+A small Python bot that watches **Fortinet's own security advisories** (FortiGuard PSIRT) for
+new vulnerabilities in FortiOS, FortiGate, FortiProxy, FortiWeb… and sends an alert to
 **Discord**, or to e-mail, Slack, Teams, Telegram, ntfy, Home Assistant and many more.
 It runs for free on a GitHub Actions schedule, in Docker, or as a Python command.
 
@@ -16,10 +16,12 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
 
 ## Features
 
-- Fortinet CVEs **updated** in the last days, so a CVE scored by NVD after publication is not missed.
-- Filters by product, minimum severity and, optionally, **your installed versions**.
-- **CISA KEV** flag (known exploited vulnerability), and a new alert when an already notified CVE
-  is later added to the KEV catalog.
+- Reads the **FortiGuard PSIRT feed** and its machine-readable **CSAF** advisories: alerts arrive the day
+  Fortinet publishes, with the CVSS score and the exact affected versions. No waiting for NVD.
+- Falls back to the [NVD](https://nvd.nist.gov/) API if FortiGuard is unreachable (or use both with `SOURCES`).
+- Filters by product, minimum severity and **your installed versions** (e.g. only alerts that affect FortiOS 7.4.3).
+- **CISA KEV** flag (known exploited vulnerability), read directly from CISA: a new alert when an already
+  notified CVE is later added to the catalog, and an alert for any Fortinet CVE newly added to it.
 - **EPSS** score: the probability that the CVE is exploited in the next 30 days ([FIRST](https://www.first.org/epss/)).
 - Direct link to the **FortiGuard** advisory when NVD references it.
 - Discord embeds, plus any of the [100+ services supported by Apprise](https://github.com/caronc/apprise/wiki).
@@ -83,10 +85,11 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 |---|---|---|
 | `DISCORD_WEBHOOK` | *(empty)* | Discord webhook URL. |
 | `NOTIFY_URLS` | *(empty)* | Space or comma separated [Apprise URLs](https://github.com/caronc/apprise/wiki), e.g. `mailtos://user:pass@example.com` or `ntfy://my-topic`. Needs the `apprise` extra (included in Docker and GitHub Actions). |
+| `SOURCES` | `fortiguard` | `fortiguard`, `nvd`, or `fortiguard,nvd`. NVD is used automatically if FortiGuard fails. |
 | `NVD_API_KEY` | *(empty)* | Optional NVD API key (higher rate limit). |
 | `WATCHED_PRODUCTS` | main Fortinet products | Comma-separated names matched against the CVE description and CPE data. |
-| `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,FortiProxy=7.2.1`. CVEs whose CPE ranges exclude these versions are skipped; CVEs without CPE data are still notified. |
-| `MIN_SEVERITY` | `LOW` | Lowest severity to notify: `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. |
+| `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,FortiProxy=7.2.1` (`FortiGate` is accepted as FortiOS). Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
+| `MIN_SEVERITY` | `LOW` | Lowest severity to notify: `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Known exploited (KEV) vulnerabilities are always notified. |
 | `DAYS_BACK` | `3` | Look-back window in days (1 to 120). |
 | `NOTIFY_UNSCORED` | `false` | Also notify CVEs not scored yet. When `false`, they are retried on later runs. |
 | `EPSS` | `true` | Add the EPSS score to alerts. |
@@ -113,10 +116,10 @@ Tests use fake NVD, EPSS and Discord responses; they never call the network.
 
 ## Limits
 
-- NVD is the main source. Its analysis can lag behind Fortinet's own advisories by several days,
-  and CPE data (affected products and versions) is often missing on recent CVEs: the version
+- FortiGuard advisories about third-party components (Java, NGINX…) often list no affected Fortinet
+  product yet: they are skipped unless you add the component name to `WATCHED_PRODUCTS`.
+- When the NVD fallback is used, version data (CPE) is often missing on recent CVEs: the version
   filter then cannot decide and the CVE is notified anyway.
-- The product filter is a simple text match: a CVE that only names an unlisted product is skipped.
 - EPSS and KEV are informative signals, not a risk assessment of your own network.
 - Without an API key the NVD allows about 5 requests per 30 seconds; the script waits between pages.
 
