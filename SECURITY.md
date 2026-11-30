@@ -10,10 +10,12 @@ Only the latest version on the `main` branch is supported.
 
 ## Vulnerabilities in Fortinet products
 
-This project only relays public NVD data and is not affiliated with Fortinet.
+This project is not affiliated with Fortinet. It only relays public information: Fortinet's own
+FortiGuard PSIRT advisories (RSS feed and CSAF files) as its main source, the NVD as a fallback, the CISA KEV
+catalog, CVE.org records and FIRST EPSS scores.
 Report vulnerabilities in Fortinet products to Fortinet's PSIRT: <https://www.fortiguard.com/psirt>.
 
 ## Keeping your secrets safe
 
-Store `DISCORD_WEBHOOK`, `NOTIFY_URLS` and `NVD_API_KEY` as GitHub Actions secrets or in a local `.env`
+Store `DISCORD_WEBHOOK`, `NOTIFY_URLS`, `CALLMEBOT_PHONE`, `CALLMEBOT_APIKEY` and `NVD_API_KEY` as GitHub Actions secrets or in a local `.env`
 file (ignored by git). If a webhook URL leaks, delete it in Discord and create a new one.

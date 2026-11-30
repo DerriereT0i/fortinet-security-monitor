@@ -5,31 +5,46 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-01
+
 ### Added
-- New alert layout: readable title (severity, product, advisory title), **"What to do"** line with the fixed
-  version for your branch (from Fortinet's remediation data), exploited banner, one-line scores, links.
-- Alerts in English or French (`ALERT_LANGUAGE`).
-- One summary message when many advisories arrive at once (`DIGEST_THRESHOLD`, default 5); KEV alerts stay separate.
+- **FortiGuard PSIRT as the main source**: Fortinet's RSS feed and machine-readable CSAF advisories. Alerts arrive
+  the day Fortinet publishes, one alert per advisory with all its CVEs, CVSS and exact affected version ranges.
+- **NVD as a fallback**: used automatically when FortiGuard is unreachable, or alongside it with `SOURCES=fortiguard,nvd`.
+- **CISA KEV read directly from CISA**: exploited vulnerabilities are flagged, bypass `MIN_SEVERITY`, and Fortinet
+  CVEs newly added to the catalog are alerted even if they are old (details from CVE.org).
+- **New alert layout**: readable title (severity, product, advisory title), a **"What to do"** line with the fixed
+  version for your branch (from Fortinet's remediation data), exploited banner, one-line scores and links.
+- Alerts in English or French (`ALERT_LANGUAGE`), and one summary message when many advisories arrive at once
+  (`DIGEST_THRESHOLD`, default 5); exploited ones keep their own alert.
+- **WhatsApp** notifications through the CallMeBot gateway (`CALLMEBOT_PHONE`, `CALLMEBOT_APIKEY`).
 - Markdown formatting for Apprise channels (HTML e-mail, Telegram, ntfy…) and WhatsApp bold text.
-- FortiGuard PSIRT RSS + CSAF advisories as the main source: alerts the day Fortinet publishes, one alert per
-  advisory with all its CVEs, exact affected version ranges (`SOURCES`, NVD as automatic fallback).
-- CISA KEV read directly from CISA; Fortinet CVEs newly added to KEV are alerted even if old (details from CVE.org).
-- Documentation site (GitHub Pages): step-by-step setup guides in English and French for every app
-  (WhatsApp, Telegram, ntfy, e-mail, Discord, Slack, Teams, Home Assistant, Signal) and an offline configurator.
-- WhatsApp notifications through the CallMeBot gateway (`CALLMEBOT_PHONE`, `CALLMEBOT_APIKEY`).
+- **Help site** on GitHub Pages: step-by-step installation and usage guides in English and French for every
+  channel (WhatsApp, Telegram, ntfy, e-mail, Discord, Slack, Teams, Home Assistant, Signal) and an offline configurator.
 - `FortiGate` accepted as an alias of FortiOS in `INSTALLED_VERSIONS`.
+- Fuzzing of the version-range and text parsers with Atheris, run in CI (PR #4).
 
 ### Changed
-- Quiet by default: `SEND_OK_MESSAGE` now defaults to `false`, so a message is sent only when a vulnerability is detected.
-- Known exploited (KEV) vulnerabilities bypass `MIN_SEVERITY`.
-- Error messages never include the Discord webhook URL.
-- New dependency: `defusedxml` (safe XML parsing).
+- **Quiet by default**: `SEND_OK_MESSAGE` now defaults to `false`; a message is sent only when a vulnerability is detected.
+- New dependency: `defusedxml` (safe XML parsing of the RSS feed).
+- Repository links point to `DerriereT0i/fortinet-security-monitor` (the account was renamed).
 
 ### Fixed
-- NVD requests are retried up to 3 times (timeouts, connection errors, HTTP 403/429/5xx) with a longer 60 s timeout.
+- HTTP requests (FortiGuard, NVD, CVE.org, CISA) are retried up to 3 times on timeouts, connection errors and
+  HTTP 403/429/5xx, with a 60 s timeout.
+- A malformed advisory with a huge version number no longer stops the whole run (PR #4).
 
-### Changed
-- Repository links now point to `DerriereT0i/fortinet-security-monitor` (the account was renamed).
+### Security
+- Minimum `requests` version raised to 2.33.0 (PR #3) to exclude releases affected by CVE-2024-47081,
+  CVE-2024-35195 and CVE-2026-25645. The affected code paths are not used by this project (it never disables
+  certificate verification and does not rely on `.netrc` credentials); the floor makes sure vulnerable
+  releases cannot be installed.
+- Dependencies installed from hash-pinned requirement files (`--require-hashes`) in CI, the monitor workflow
+  and the Docker image (PR #4).
+- Workflow token read-only by default (`permissions: contents: read`); only the monitor job may write, to commit
+  `seen_cves.json` (PR #3).
+- Docker base image pinned by digest (PR #3).
+- Error messages never include the Discord webhook URL, the WhatsApp number or the CallMeBot key.
 
 ## [1.1.0] - 2026-11-30
 
