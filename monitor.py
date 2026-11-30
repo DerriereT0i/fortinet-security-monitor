@@ -271,8 +271,14 @@ def _severity(score: float, label: str | None) -> str:
 
 
 # ── Version ranges ────────────────────────────────────────────────────────────
+_VERSION_PART_CAP = 10**18
+
+
 def _vtuple(version: str) -> tuple[int, ...]:
-    return tuple(int(x) for x in re.findall(r"[0-9]+", version))
+    """'7.4.3' -> (7, 4, 3). Absurdly long numbers (a malformed feed) are capped instead of
+    raising ValueError on Python's integer string conversion limit."""
+    parts = (x.lstrip("0") or "0" for x in re.findall(r"[0-9]+", version))
+    return tuple(int(x) if len(x) <= 18 else _VERSION_PART_CAP for x in parts)
 
 
 def _cmp(a: tuple[int, ...], b: tuple[int, ...]) -> int:

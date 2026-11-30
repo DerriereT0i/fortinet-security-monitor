@@ -226,6 +226,15 @@ def test_version_compare_pads_components():
     assert monitor.in_range("7.4", {"exact": "7.4.0"})
 
 
+def test_huge_version_numbers_do_not_raise():
+    # More than 4300 digits used to raise ValueError and stop the whole run.
+    huge = "9" * 5000
+    rng = monitor.parse_csaf_range(f">=7.4.0|<={huge}")
+    assert monitor.in_range("7.4.1", rng)
+    assert not monitor.in_range(huge, {"end_incl": "7.4.2"})
+    assert monitor.in_range("0" * 5000 + "7.4", {"exact": "7.4"})
+
+
 def test_version_status():
     v = Vuln(id="X", affected=[("fortios", {"start_incl": "7.4.0", "end_incl": "7.4.2"})])
     assert monitor.version_status(v, {"fortios": "7.4.1"}) == "affected"
