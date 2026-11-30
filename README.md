@@ -7,7 +7,7 @@
 
 A small Python bot that watches **Fortinet's own security advisories** (FortiGuard PSIRT) for
 new vulnerabilities in FortiOS, FortiGate, FortiProxy, FortiWeb… and sends an alert to
-**Discord**, or to e-mail, Slack, Teams, Telegram, ntfy, Home Assistant and many more.
+**Discord**, **WhatsApp**, e-mail, Telegram, ntfy, Slack, Teams, Home Assistant and many more.
 It runs for free on a GitHub Actions schedule, in Docker, or as a Python command.
 
 > **Not affiliated with Fortinet.** This is an independent community project. Fortinet,
@@ -86,6 +86,7 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 | `DISCORD_WEBHOOK` | *(empty)* | Discord webhook URL. |
 | `NOTIFY_URLS` | *(empty)* | Space or comma separated [Apprise URLs](https://github.com/caronc/apprise/wiki), e.g. `mailtos://user:pass@example.com` or `ntfy://my-topic`. Needs the `apprise` extra (included in Docker and GitHub Actions). |
 | `SOURCES` | `fortiguard` | `fortiguard`, `nvd`, or `fortiguard,nvd`. NVD is used automatically if FortiGuard fails. |
+| `CALLMEBOT_PHONE` / `CALLMEBOT_APIKEY` | *(empty)* | WhatsApp through the free [CallMeBot](https://www.callmebot.com/blog/free-api-whatsapp-messages/) gateway: your number in international format and the key CallMeBot sent you. |
 | `NVD_API_KEY` | *(empty)* | Optional NVD API key (higher rate limit). |
 | `WATCHED_PRODUCTS` | main Fortinet products | Comma-separated names matched against the CVE description and CPE data. |
 | `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,FortiProxy=7.2.1` (`FortiGate` is accepted as FortiOS). Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
@@ -98,7 +99,7 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 | `INTERVAL_MINUTES` | `0` | `0` runs once; any other value scans in a loop (Docker default: 360). |
 | `DRY_RUN` | `false` | Print alerts instead of sending them. |
 
-At least one of `DISCORD_WEBHOOK` or `NOTIFY_URLS` is required, unless `DRY_RUN=true`.
+At least one channel (`DISCORD_WEBHOOK`, `NOTIFY_URLS` or CallMeBot) is required, unless `DRY_RUN=true`.
 Exit codes: `0` success, `1` NVD or notification error, `2` invalid configuration.
 
 ## Development

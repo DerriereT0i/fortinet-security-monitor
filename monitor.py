@@ -34,6 +34,8 @@ __version__ = "1.2.0"
 FORTIGUARD_RSS_URL = "https://filestore.fortinet.com/fortiguard/rss/ir.xml"
 CSAF_LINK_TAG = "{https://fortiguard.fortinet.com/rss/ns/csaf}link"
 CVE_ORG_URL = "https://cveawg.mitre.org/api/cve/{}"
+CALLMEBOT_URL = "https://api.callmebot.com/whatsapp.php"
+WHATSAPP_MAX_CHARS = 1500
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 EPSS_URL = "https://api.first.org/data/v1/epss"
@@ -141,6 +143,8 @@ def parse_installed_versions(raw: str) -> dict[str, str]:
 @dataclass
 class Config:
     webhook_url: str = ""
+    callmebot_phone: str = ""
+    callmebot_apikey: str = ""
     notify_urls: list[str] = field(default_factory=list)
     sources: list[str] = field(default_factory=lambda: ["fortiguard"])
     products: list[str] = field(default_factory=lambda: list(DEFAULT_PRODUCTS))
@@ -162,8 +166,15 @@ class Config:
         cfg.dry_run = _env_bool(env, "DRY_RUN", False)
         cfg.webhook_url = env.get("DISCORD_WEBHOOK", "").strip()
         cfg.notify_urls = [u for u in re.split(r"[\s,]+", env.get("NOTIFY_URLS", "").strip()) if u]
-        if not cfg.webhook_url and not cfg.notify_urls and not cfg.dry_run:
-            raise ConfigError("set DISCORD_WEBHOOK and/or NOTIFY_URLS (or DRY_RUN=true to print alerts instead)")
+        cfg.callmebot_phone = env.get("CALLMEBOT_PHONE", "").strip().replace(" ", "")
+        cfg.callmebot_apikey = env.get("CALLMEBOT_APIKEY", "").strip()
+        if bool(cfg.callmebot_phone) != bool(cfg.callmebot_apikey):
+            raise ConfigError("WhatsApp (CallMeBot) needs both CALLMEBOT_PHONE and CALLMEBOT_APIKEY")
+        if cfg.callmebot_phone and not re.fullmatch(r"\+?[0-9]{6,15}", cfg.callmebot_phone):
+            raise ConfigError("CALLMEBOT_PHONE must be an international number, e.g. +33639980000")
+        if not (cfg.webhook_url or cfg.notify_urls or cfg.callmebot_phone or cfg.dry_run):
+            raise ConfigError("set at least one channel: DISCORD_WEBHOOK, NOTIFY_URLS or "
+                              "CALLMEBOT_PHONE/CALLMEBOT_APIKEY (or DRY_RUN=true to print alerts instead)")
         if cfg.notify_urls and not cfg.dry_run:
             try:
                 import apprise  # noqa: F401
@@ -788,6 +799,25 @@ def post_apprise(cfg: Config, alert: Alert) -> None:
         raise requests.RequestException("Apprise could not deliver the notification to every service")
 
 
+def whatsapp_text(alert: Alert) -> str:
+    """WhatsApp message: bold title, then the plain-text body, within CallMeBot's practical limit."""
+    text = f"*{alert.title}*\n{alert.body}" if alert.body != alert.title else alert.title
+    return _truncate(text, WHATSAPP_MAX_CHARS)
+
+
+def post_callmebot(cfg: Config, alert: Alert, session=requests) -> None:
+    """Send a WhatsApp message through CallMeBot. Errors never include the phone number or API key."""
+    params = {"phone": cfg.callmebot_phone, "apikey": cfg.callmebot_apikey, "text": whatsapp_text(alert)}
+    try:
+        r = session.get(CALLMEBOT_URL, params=params, headers={"User-Agent": USER_AGENT}, timeout=30)
+    except requests.RequestException as exc:
+        raise requests.RequestException(f"CallMeBot request failed: {type(exc).__name__}") from None
+    if r.status_code >= 400:
+        raise requests.HTTPError(f"CallMeBot returned HTTP {r.status_code}")
+    if re.search(r"apikey is invalid|error", r.text or "", re.IGNORECASE):
+        raise requests.HTTPError("CallMeBot refused the message (check the phone number and API key)")
+
+
 def send_alert(cfg: Config, alert: Alert, session=requests) -> None:
     """Send an alert to every configured channel. Raises requests.RequestException on failure."""
     if cfg.dry_run:
@@ -798,6 +828,8 @@ def send_alert(cfg: Config, alert: Alert, session=requests) -> None:
         post_discord(cfg, payload, session=session)
     if cfg.notify_urls:
         post_apprise(cfg, alert)
+    if cfg.callmebot_phone:
+        post_callmebot(cfg, alert, session=session)
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────

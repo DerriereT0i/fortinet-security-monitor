@@ -471,3 +471,30 @@ def test_run_seen_file_is_valid_json(cfg):
 def test_quiet_by_default():
     assert Config.from_env({"DRY_RUN": "true"}).send_ok_message is False
     assert Config().send_ok_message is False
+
+
+# ── WhatsApp (CallMeBot) ──────────────────────────────────────────────────────
+def test_config_callmebot_needs_both_values_and_valid_number():
+    cfg = Config.from_env({"CALLMEBOT_PHONE": "+33 639980000", "CALLMEBOT_APIKEY": "000000"})
+    assert cfg.callmebot_phone == "+33639980000"
+    with pytest.raises(ConfigError):
+        Config.from_env({"CALLMEBOT_PHONE": "+33639980000"})
+    with pytest.raises(ConfigError):
+        Config.from_env({"CALLMEBOT_PHONE": "not-a-number", "CALLMEBOT_APIKEY": "000000"})
+
+
+def test_send_alert_whatsapp(cfg):
+    cfg.webhook_url, cfg.callmebot_phone, cfg.callmebot_apikey = "", "+33639980000", "000000"
+    session = FakeSession({monitor.CALLMEBOT_URL: FakeResponse(content=b"Message queued. You will receive it soon.")})
+    monitor.send_alert(cfg, monitor.Alert(title="T", body="B" * 3000), session=session)
+    url, params = session.gets[0]
+    assert params["phone"] == "+33639980000" and params["text"].startswith("*T*")
+    assert len(params["text"]) == monitor.WHATSAPP_MAX_CHARS
+
+
+def test_whatsapp_error_hides_phone_and_key(cfg):
+    cfg.callmebot_phone, cfg.callmebot_apikey = "+33639980000", "123456"
+    session = FakeSession({monitor.CALLMEBOT_URL: FakeResponse(content=b"APIKey is invalid")})
+    with pytest.raises(requests.HTTPError) as exc:
+        monitor.post_callmebot(cfg, monitor.Alert(title="T", body="B"), session=session)
+    assert "33639980000" not in str(exc.value) and "123456" not in str(exc.value)

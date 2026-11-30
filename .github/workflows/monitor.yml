@@ -34,6 +34,8 @@ jobs:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
           NOTIFY_URLS: ${{ secrets.NOTIFY_URLS }}
+          CALLMEBOT_PHONE: ${{ secrets.CALLMEBOT_PHONE }}
+          CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
           # Optional settings, set as repository variables (Settings > Secrets and variables > Actions > Variables)
           SOURCES: ${{ vars.SOURCES }}
           WATCHED_PRODUCTS: ${{ vars.WATCHED_PRODUCTS }}
