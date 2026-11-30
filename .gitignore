@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Local project notes (not published)
+HANDOFF.md
+DECISIONS.md
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
