@@ -24,3 +24,6 @@ Thumbs.db
 
 # Local previews
 .preview/
+
+# Bot state (kept on the monitor-state branch, or local when run with Docker/pip)
+seen_cves.json

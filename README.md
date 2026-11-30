@@ -59,11 +59,12 @@ Alerts can be in English or French (`ALERT_LANGUAGE=fr`). When Fortinet publishe
    - secret `DISCORD_WEBHOOK`: the webhook URL, and/or secret `NOTIFY_URLS` for other services;
    - secret `NVD_API_KEY`: a free [NVD API key](https://nvd.nist.gov/developers/request-an-api-key) (optional);
    - variables (optional) from the table below, for example `MIN_SEVERITY=HIGH` or `INSTALLED_VERSIONS=FortiOS=7.4.3`.
-4. Replace the content of `seen_cves.json` with `{}` to start from a clean state.
+4. Nothing to reset: the bot keeps its memory of notified advisories on a separate `monitor-state` branch,
+   created on the first run (your fork starts empty).
 5. Open the *Actions* tab, enable workflows, and run **Fortinet CVE monitor** once by hand.
 
 The workflow then runs twice a day (06:00 and 11:00 UTC; GitHub may start scheduled jobs late)
-and commits the updated `seen_cves.json`.
+and saves its memory (`seen_cves.json`) on the `monitor-state` branch, so `main` stays protected.
 
 ## Running with Docker
 

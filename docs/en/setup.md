@@ -41,8 +41,8 @@ By default it stays silent when there is nothing new.
 1. Sign in to GitHub and open the [repository](https://github.com/DerriereT0i/fortinet-security-monitor).
    Click **Fork**, then **Create fork**.
 2. In your fork, open the **Actions** tab and click **I understand my workflows, go ahead and enable them**.
-3. Open the file `seen_cves.json`, click the pencil ✏️, replace its whole content with `{}` and commit.
-   You start with a clean history (otherwise you inherit the original author's list).
+3. Nothing to reset: the bot remembers what it already sent on a separate `monitor-state` branch,
+   created on its first run. Your fork starts with an empty memory.
 4. Go to **Settings → Secrets and variables → Actions**.
    - **Secrets** tab: the private values (webhook URLs, tokens, phone numbers). See [section 4](#4-connect-your-notification-app).
    - **Variables** tab: the settings (products, versions, severity). See [section 3](#3-choose-what-you-watch).
