@@ -1,6 +1,7 @@
 # Contributing
 
 Thanks for your interest! Bug reports, ideas and pull requests are welcome.
+New here? Look for issues labelled *good first issue*, and read the [code of conduct](CODE_OF_CONDUCT.md).
 
 - **Issues**: describe what you expected, what happened, and the relevant log lines.
   Never paste a webhook URL, API key or anything from your own network configuration.

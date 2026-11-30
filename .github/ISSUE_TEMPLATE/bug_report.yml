@@ -1,0 +1,30 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Never paste a webhook URL, API key, notification URL or your own network details."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you expected, what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log output
+      description: The relevant lines printed by the monitor (secrets removed).
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: "1.1.0 or a commit SHA"
+  - type: dropdown
+    id: run
+    attributes:
+      label: How do you run it?
+      options: [GitHub Actions, Docker, pip / local Python]

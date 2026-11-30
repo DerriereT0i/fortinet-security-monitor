@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to this project are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/).
+
+## [1.1.0] - 2026-11-30
+
+### Added
+- CISA KEV flag in alerts, and a second alert when an already notified CVE becomes known exploited.
+- FIRST EPSS exploitation probability in alerts (`EPSS=false` to disable).
+- Direct link to the FortiGuard PSIRT advisory when NVD references it.
+- Notifications to e-mail, Slack, Teams, Telegram, ntfy, Matrix, Home Assistant and more through Apprise (`NOTIFY_URLS`).
+- Installed-version filter (`INSTALLED_VERSIONS=FortiOS=7.4.3`) based on NVD CPE version ranges.
+- pip package with the `fortinet-monitor` command, Docker image, docker-compose file and loop mode (`INTERVAL_MINUTES`).
+- Dependabot, CodeQL, OpenSSF Scorecard, actions pinned by commit SHA, Docker build in CI.
+- Issue and pull request templates, code of conduct, this changelog.
+
+### Changed
+- `seen_cves.json` now stores the notification date and KEV status of each CVE (the old list format is still read).
+
+## [1.0.0] - 2026-11-30
+
+### Added
+- MIT license, README, contributing and security policies, example configuration.
+- Configuration through environment variables, `DRY_RUN` mode, optional NVD API key.
+- pytest suite and GitHub Actions CI (ruff + pytest).
+
+### Fixed
+- Affected products were never read (NVD 2.0 CPE structure).
+- CVEs scored by NVD more than 3 days after publication were never notified (search now uses the last-modified date, with pagination).
+- "Scan OK" was posted even when the NVD request failed.
+- Discord rate limits (HTTP 429) are now retried; a missing webhook gives a clear error.

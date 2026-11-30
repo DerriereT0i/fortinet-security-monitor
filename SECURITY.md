@@ -15,5 +15,5 @@ Report vulnerabilities in Fortinet products to Fortinet's PSIRT: <https://www.fo
 
 ## Keeping your secrets safe
 
-Store `DISCORD_WEBHOOK` and `NVD_API_KEY` as GitHub Actions secrets or in a local `.env`
+Store `DISCORD_WEBHOOK`, `NOTIFY_URLS` and `NVD_API_KEY` as GitHub Actions secrets or in a local `.env`
 file (ignored by git). If a webhook URL leaks, delete it in Discord and create a new one.
