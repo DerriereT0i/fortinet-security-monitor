@@ -6,11 +6,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     INTERVAL_MINUTES=360
 
 WORKDIR /app
-COPY pyproject.toml README.md LICENSE monitor.py ./
-RUN pip install --no-cache-dir ".[apprise]" \
+# Dependencies are pinned by hash (requirements/ci.txt, generated from requirements/ci.in).
+COPY requirements/ci.txt ./requirements.txt
+RUN pip install --no-cache-dir --require-hashes -r requirements.txt \
     && useradd --create-home --uid 10001 monitor \
     && mkdir /data && chown monitor /data
+COPY LICENSE monitor.py ./
 
 USER monitor
 VOLUME ["/data"]
-ENTRYPOINT ["fortinet-monitor"]
+ENTRYPOINT ["python", "/app/monitor.py"]

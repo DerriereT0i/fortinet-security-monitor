@@ -21,7 +21,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - run: pip install -r requirements-dev.txt
+          cache-dependency-path: requirements/dev.txt
+      - run: pip install --require-hashes -r requirements/dev.txt
       - run: ruff check .
       - run: pytest -q
 
