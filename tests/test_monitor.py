@@ -466,3 +466,8 @@ def test_run_seen_file_is_valid_json(cfg):
     monitor.run(cfg, session=FakeSession(routes()), now=NOW)
     with open(cfg.seen_file, encoding="utf-8") as f:
         assert isinstance(json.load(f), dict)
+
+
+def test_quiet_by_default():
+    assert Config.from_env({"DRY_RUN": "true"}).send_ok_message is False
+    assert Config().send_ok_message is False

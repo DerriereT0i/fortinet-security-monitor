@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `FortiGate` accepted as an alias of FortiOS in `INSTALLED_VERSIONS`.
 
 ### Changed
+- Quiet by default: `SEND_OK_MESSAGE` now defaults to `false`, so a message is sent only when a vulnerability is detected.
 - Known exploited (KEV) vulnerabilities bypass `MIN_SEVERITY`.
 - Error messages never include the Discord webhook URL.
 - New dependency: `defusedxml` (safe XML parsing).

@@ -26,7 +26,7 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
 - Direct link to the **FortiGuard** advisory when NVD references it.
 - Discord embeds, plus any of the [100+ services supported by Apprise](https://github.com/caronc/apprise/wiki).
 - Each CVE is announced once; notified CVEs are stored in `seen_cves.json`.
-- Optional "scan OK" heartbeat, so you know the bot is alive.
+- Quiet by default: you only get a message when a vulnerability is detected (optional "scan OK" heartbeat).
 
 Example alert (fictitious data):
 
@@ -93,7 +93,7 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 | `DAYS_BACK` | `3` | Look-back window in days (1 to 120). |
 | `NOTIFY_UNSCORED` | `false` | Also notify CVEs not scored yet. When `false`, they are retried on later runs. |
 | `EPSS` | `true` | Add the EPSS score to alerts. |
-| `SEND_OK_MESSAGE` | `true` | Send a "scan OK" message when nothing new is found. |
+| `SEND_OK_MESSAGE` | `false` | Also send a "scan OK" message when nothing new is found (a heartbeat). By default you only get a message when a vulnerability is detected. |
 | `SEEN_FILE` | `seen_cves.json` | File that stores notified CVEs. |
 | `INTERVAL_MINUTES` | `0` | `0` runs once; any other value scans in a loop (Docker default: 360). |
 | `DRY_RUN` | `false` | Print alerts instead of sending them. |

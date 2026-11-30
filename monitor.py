@@ -148,7 +148,7 @@ class Config:
     min_severity: str = "LOW"
     days_back: int = 3
     notify_unscored: bool = False
-    send_ok_message: bool = True
+    send_ok_message: bool = False
     epss: bool = True
     seen_file: str = "seen_cves.json"
     nvd_api_key: str = ""
@@ -190,7 +190,7 @@ class Config:
         cfg.days_back = _env_int(env, "DAYS_BACK", 3, 1, 120)
         cfg.interval_minutes = _env_int(env, "INTERVAL_MINUTES", 0, 0, 10080)
         cfg.notify_unscored = _env_bool(env, "NOTIFY_UNSCORED", False)
-        cfg.send_ok_message = _env_bool(env, "SEND_OK_MESSAGE", True)
+        cfg.send_ok_message = _env_bool(env, "SEND_OK_MESSAGE", False)
         cfg.epss = _env_bool(env, "EPSS", True)
         cfg.seen_file = env.get("SEEN_FILE", "seen_cves.json").strip() or "seen_cves.json"
         cfg.nvd_api_key = env.get("NVD_API_KEY", "").strip()
