@@ -1,0 +1,48 @@
+"""Atheris fuzz target for the text parsers that read data from remote feeds or settings.
+
+Run (Linux, Python 3.12+):
+    pip install --require-hashes -r requirements/fuzz.txt
+    python fuzz/fuzz_parsers.py -max_total_time=60
+"""
+
+import os
+import sys
+
+import atheris
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+with atheris.instrument_imports():
+    import monitor
+
+
+def TestOneInput(data: bytes) -> None:  # noqa: N802 (name required by Atheris)
+    fdp = atheris.FuzzedDataProvider(data)
+    range_text = fdp.ConsumeUnicodeNoSurrogates(256)
+    version = fdp.ConsumeUnicodeNoSurrogates(64)
+    rest = fdp.ConsumeUnicodeNoSurrogates(1024)
+
+    # Advisory version ranges (FortiGuard CSAF) compared with an installed version.
+    rng = monitor.parse_csaf_range(range_text)
+    if rng is not None:
+        assert isinstance(monitor.in_range(version, rng), bool)
+
+    # INSTALLED_VERSIONS setting: only ConfigError is an accepted failure.
+    try:
+        installed = monitor.parse_installed_versions(rest)
+    except monitor.ConfigError:
+        installed = {}
+    for value in installed.values():
+        monitor.in_range(value, {"start_incl": version})
+
+    # Advisory text cleanup.
+    assert isinstance(monitor._html_to_text(rest), str)
+
+
+def main() -> None:
+    atheris.Setup(sys.argv, TestOneInput)
+    atheris.Fuzz()
+
+
+if __name__ == "__main__":
+    main()

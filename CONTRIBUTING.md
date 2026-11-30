@@ -7,6 +7,10 @@ New here? Look for issues labelled *good first issue*, and read the [code of con
   Never paste a webhook URL, API key or anything from your own network configuration.
 - **Pull requests**: keep them small and focused, add or update a test in `tests/`,
   and make sure `ruff check .` and `pytest` pass (`pip install -r requirements-dev.txt`).
+- **Dependencies**: CI, the scheduled workflow and the Docker image install from the
+  hash-pinned files in `requirements/`. After changing `requirements.txt`, `requirements-dev.txt`
+  or a `requirements/*.in` file, regenerate the matching `.txt` with the command written at its top
+  (`uv pip compile ... --generate-hashes`).
 - **Test data** must be fictitious (for example `CVE-2099-0001`, `https://example.invalid`).
 
 By contributing, you agree that your contribution is licensed under the [MIT License](LICENSE).
