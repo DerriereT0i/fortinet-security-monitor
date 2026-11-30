@@ -3,6 +3,7 @@
 [![Tests](https://github.com/DerriereT0i/fortinet-security-monitor/actions/workflows/tests.yml/badge.svg)](https://github.com/DerriereT0i/fortinet-security-monitor/actions/workflows/tests.yml)
 [![CodeQL](https://github.com/DerriereT0i/fortinet-security-monitor/actions/workflows/codeql.yml/badge.svg)](https://github.com/DerriereT0i/fortinet-security-monitor/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/DerriereT0i/fortinet-security-monitor/badge)](https://scorecard.dev/viewer/?uri=github.com/DerriereT0i/fortinet-security-monitor)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17346/badge)](https://www.bestpractices.dev/projects/17346)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 A small Python bot that watches **Fortinet's own security advisories** (FortiGuard PSIRT) for
