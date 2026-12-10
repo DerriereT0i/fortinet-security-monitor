@@ -55,6 +55,10 @@
     "notified": "2026-12-10",
     "kev": false
   },
+  "CVE-2026-142384": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
   "CVE-2026-142385": {
     "notified": "2026-12-10",
     "kev": false
@@ -93,7 +97,7 @@
   },
   "CVE-2026-147577": {
     "notified": "2026-12-10",
-    "kev": false
+    "kev": true
   },
   "CVE-2026-149133": {
     "notified": "2026-12-10",
@@ -211,6 +215,10 @@
     "notified": "2026-12-10",
     "kev": false
   },
+  "FG-IR-26-281": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
   "FG-IR-26-282": {
     "notified": "2026-12-10",
     "kev": false
@@ -245,7 +253,7 @@
   },
   "FG-IR-26-290": {
     "notified": "2026-12-10",
-    "kev": false
+    "kev": true
   },
   "FG-IR-26-291": {
     "notified": "2026-12-10",
