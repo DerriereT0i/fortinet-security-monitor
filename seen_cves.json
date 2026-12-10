@@ -51,6 +51,70 @@
     "notified": "2026-11-30",
     "kev": false
   },
+  "CVE-2026-142383": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "CVE-2026-142385": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "CVE-2026-142386": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "CVE-2026-142387": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "CVE-2026-142388": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "CVE-2026-142389": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "CVE-2026-142390": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "CVE-2026-142391": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "CVE-2026-142392": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "CVE-2026-144390": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "CVE-2026-147577": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "CVE-2026-149133": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "CVE-2026-149134": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "CVE-2026-149135": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "CVE-2026-149136": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "CVE-2026-149137": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
   "CVE-2026-22575": {
     "notified": null,
     "kev": false
@@ -141,6 +205,66 @@
   },
   "CVE-2026-84393": {
     "notified": null,
+    "kev": false
+  },
+  "FG-IR-26-280": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "FG-IR-26-282": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "FG-IR-26-283": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "FG-IR-26-284": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "FG-IR-26-285": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "FG-IR-26-286": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "FG-IR-26-287": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "FG-IR-26-288": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "FG-IR-26-289": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "FG-IR-26-290": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "FG-IR-26-291": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "FG-IR-26-292": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "FG-IR-26-293": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "FG-IR-26-294": {
+    "notified": "2026-12-10",
+    "kev": false
+  },
+  "FG-IR-26-295": {
+    "notified": "2026-12-10",
     "kev": false
   }
 }
