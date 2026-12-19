@@ -34,7 +34,7 @@ from email.utils import parsedate_to_datetime
 import requests
 from defusedxml import ElementTree
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 FORTIGUARD_RSS_URL = "https://filestore.fortinet.com/fortiguard/rss/ir.xml"
 CSAF_LINK_TAG = "{https://fortiguard.fortinet.com/rss/ns/csaf}link"

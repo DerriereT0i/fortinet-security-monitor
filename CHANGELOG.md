@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-20
+
 ### Added
 - **Ubiquiti UniFi support** as an optional second vendor: `VENDORS=fortinet,unifi` (or `unifi`, alias `ubiquiti`).
   Reads Ubiquiti's official Security Advisory Bulletins feed with rule-based parsing: affected products and version
@@ -25,6 +27,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   of `vendor`. Default behaviour is unchanged: Fortinet only, from FortiGuard.
 - The scheduled bot stores `seen_cves.json` on a dedicated `monitor-state` branch instead of committing to `main`,
   so `main` can require pull requests and passing checks. Forks start with an empty memory automatically.
+
+### Security
+- No known vulnerability is fixed in this release, so there is no CVE to report.
+  The new Ubiquiti source is read over HTTPS only, like every other source.
 
 ## [1.2.0] - 2026-12-01
 
