@@ -19,8 +19,9 @@ Vous préférez remplir un formulaire ? Le [configurateur](../configurator.html)
 
 Deux fois par jour (ou à l'intervalle choisi), le bot :
 
-1. lit **les avis de sécurité de Fortinet** (flux PSIRT de FortiGuard et ses fichiers CSAF lisibles par machine) ;
-   si FortiGuard ne répond pas, il passe par la base NVD ;
+1. lit **les avis de sécurité de Fortinet** (flux PSIRT de FortiGuard et ses fichiers CSAF lisibles par machine)
+   et, si vous l'ajoutez, **les bulletins de sécurité d'Ubiquiti** pour UniFi ; si un flux ne répond pas, il passe
+   par la base NVD ;
 2. ne garde que les avis qui concernent **vos produits**, **vos versions** et la **sévérité** choisie ;
 3. ajoute deux indicateurs : **vulnérabilité exploitée** (catalogue KEV de la CISA) et **EPSS**, la probabilité d'exploitation dans les 30 jours ;
 4. envoie **un message par nouvel avis** sur vos applications, et s'en souvient pour ne jamais l'envoyer deux fois ;
@@ -79,8 +80,9 @@ Créez ces réglages comme **Variables** sur GitHub, ou dans votre fichier `.env
 
 | Réglage | Exemple | Effet |
 |---|---|---|
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet. |
-| `INSTALLED_VERSIONS` | `FortiOS=7.4.3,FortiClient=7.2.4` | Vos versions. Un avis qui ne les touche pas est ignoré. |
+| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez : `fortinet` (par défaut), `unifi`, ou les deux. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet et tous les produits UniFi. Chaque nom compte pour son propre éditeur. |
+| `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Vos versions. Un avis qui ne les touche pas est ignoré. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` ou `CRITICAL`. Les vulnérabilités exploitées (KEV) sont toujours envoyées. |
 | `ALERT_LANGUAGE` | `fr` | Langue des alertes : `en` (par défaut) ou `fr`. |
 | `DIGEST_THRESHOLD` | `5` | Au-delà de ce nombre de nouveaux avis d'un coup, un seul message récapitulatif (`0` = jamais). |
@@ -92,6 +94,12 @@ pour votre branche (par exemple *Mettre à jour FortiOS 7.4.3 → 7.4.13 ou plus
 **Trouver votre version.** Sur un FortiGate, la version est sur le tableau de bord (*System Information → Firmware*),
 ou en ligne de commande avec `get system status`. Un FortiGate fonctionne sous **FortiOS** : écrivez `FortiOS=7.4.3`
 (`FortiGate=7.4.3` est aussi accepté). Même principe pour FortiManager, FortiAnalyzer, FortiProxy, FortiWeb…
+
+**Ubiquiti UniFi.** Indiquez `VENDORS=fortinet,unifi` (ou `unifi` seul). Pour une console ou une passerelle (Dream Machine,
+Cloud Gateway, Cloud Key…), écrivez son modèle et sa version d'**UniFi OS**, visible dans *UniFi OS Settings → Control Plane →
+Updates* : par exemple `UDM-Pro=5.1.20` ou `UCG-Max=5.1.20`. Pour une application, écrivez son nom comme dans les bulletins :
+`UniFi Network Application=9.0.114` (`UniFi Network=9.0.114` est aussi accepté), `UniFi Protect Application=7.1.87`…
+Les bulletins qui ne citent qu'une famille (« Dream Machines », « Cloud Gateways ») concernent aussi les modèles de cette famille.
 
 > Si un avis ne donne aucune information de version, il est quand même envoyé (mieux vaut un message de trop qu'une faille manquée).
 
