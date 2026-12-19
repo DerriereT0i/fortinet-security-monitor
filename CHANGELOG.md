@@ -5,12 +5,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- **Ubiquiti UniFi support** as an optional second vendor: `VENDORS=fortinet,unifi` (or `unifi`, alias `ubiquiti`).
+  Reads Ubiquiti's official Security Advisory Bulletins feed with rule-based parsing: affected products and version
+  ranges (including release channels, device lists and device families such as "Dream Machines"), fixed versions,
+  CVSS score and vector, CVEs. One alert per bulletin and group of affected products (IDs such as `UI-SAB-073`).
+- `INSTALLED_VERSIONS` and the "What to do" line work for UniFi applications and devices
+  (e.g. `UniFi Network Application=9.0.114`, `UDM-Pro=5.1.20`).
+- CISA KEV entries of vendor Ubiquiti; NVD fallback for UniFi, with products and versions read from the description
+  when the NVD record has no CPE data.
+- `VENDORS` setting and a vendor registry: each vendor brings its own feed, NVD keyword, KEV name and default products.
+  `WATCHED_PRODUCTS` entries apply to their own vendor; a vendor with no entry keeps its defaults.
+- Fuzzing extended to the UniFi bulletin parsers.
+- Help site and configurator: vendor choice and UniFi products and versions.
+- OpenSSF Best Practices badge (passing level) in the README.
+
 ### Changed
+- `SOURCES` now takes `vendor` (each vendor's own feed) and `nvd`; `fortiguard` is still accepted as a synonym
+  of `vendor`. Default behaviour is unchanged: Fortinet only, from FortiGuard.
 - The scheduled bot stores `seen_cves.json` on a dedicated `monitor-state` branch instead of committing to `main`,
   so `main` can require pull requests and passing checks. Forks start with an empty memory automatically.
-
-### Added
-- OpenSSF Best Practices badge (passing level) in the README.
 
 ## [1.2.0] - 2026-12-01
 

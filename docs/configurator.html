@@ -84,13 +84,21 @@ footer { color: var(--muted); font-size: .85rem; text-align: center; padding: 1r
 
     <fieldset>
       <legend data-i18n="productsTitle">2. Products and versions</legend>
-      <p class="hint" data-i18n="productsHint">Tick the products you use.</p>
-      <div id="products" class="grid"></div>
+      <p class="hint" data-i18n="vendorsHint">Which vendors do you use?</p>
+      <div class="grid">
+        <label class="inline"><input type="checkbox" name="vendor" value="fortinet" checked> Fortinet</label>
+        <label class="inline"><input type="checkbox" name="vendor" value="unifi"> Ubiquiti UniFi</label>
+      </div>
+      <div id="fortinet-box">
+        <p class="hint" data-i18n="productsHint">Tick the Fortinet products you use.</p>
+        <div id="products" class="grid"></div>
+      </div>
+      <p class="hint" id="unifi-box" hidden data-i18n="unifiHint">UniFi: every Ubiquiti product is watched. To narrow it, list names such as "UniFi Network Application" or "UDM-Pro" under Other products.</p>
       <label for="extra-products" data-i18n="extraProducts">Other products (comma-separated)</label>
-      <input id="extra-products" type="text" placeholder="FortiNAC, FortiEDR">
+      <input id="extra-products" type="text" placeholder="FortiNAC, FortiEDR, UniFi Protect Application">
 
       <h2 style="margin-top:1rem" data-i18n="versionsTitle">Your installed versions (optional)</h2>
-      <p class="hint" data-i18n="versionsHint">Only advisories that affect these versions will be sent. On a FortiGate, the version is under System Information → Firmware, or with "get system status". A FortiGate runs FortiOS.</p>
+      <p class="hint" data-i18n="versionsHint">Only advisories that affect these versions will be sent. On a FortiGate, the version is under System Information → Firmware, or with "get system status". A FortiGate runs FortiOS. For a UniFi console or gateway (UDM, UCG…), give its UniFi OS version (UniFi OS Settings → Control Plane → Updates).</p>
       <div id="versions"></div>
       <button type="button" class="secondary" id="add-version" data-i18n="addVersion">+ Add a version</button>
     </fieldset>
@@ -109,8 +117,8 @@ footer { color: var(--muted); font-size: .85rem; text-align: center; padding: 1r
         <div>
           <label for="sources" data-i18n="sources">Sources</label>
           <select id="sources">
-            <option value="fortiguard" data-i18n="srcFg">FortiGuard (recommended, NVD as fallback)</option>
-            <option value="fortiguard,nvd" data-i18n="srcBoth">FortiGuard + NVD</option>
+            <option value="vendor" data-i18n="srcFg">Vendor feeds (recommended, NVD as fallback)</option>
+            <option value="vendor,nvd" data-i18n="srcBoth">Vendor feeds + NVD</option>
             <option value="nvd" data-i18n="srcNvd">NVD only</option>
           </select>
         </div>
@@ -247,6 +255,11 @@ footer { color: var(--muted); font-size: .85rem; text-align: center; padding: 1r
 const PRODUCTS = ["FortiOS", "FortiGate", "FortiManager", "FortiAnalyzer", "FortiSwitch", "FortiProxy",
                   "FortiAP", "FortiClient", "FortiWeb", "FortiMail", "FortiSIEM"];
 const DEFAULT_PRODUCTS = PRODUCTS.join(",");
+// Names used in Ubiquiti's bulletins (applications, then consoles and gateways running UniFi OS).
+const UNIFI_PRODUCTS = ["UniFi Network Application", "UniFi Protect Application", "UniFi Access Application",
+                        "UniFi Talk Application", "UniFi Connect Application", "UniFi OS Server", "UDM", "UDM-Pro",
+                        "UDM-SE", "UDM-Pro-Max", "UDR", "UDR7", "UCG-Ultra", "UCG-Max", "UCG-Fiber", "UCK-G2-Plus",
+                        "UNVR", "UX"];
 
 const I18N = {
   fr: {
@@ -255,14 +268,16 @@ const I18N = {
     privacy: "Cette page fonctionne hors ligne. Rien de ce que vous tapez n'est enregistré ni envoyé : tout reste dans cet onglet et disparaît à sa fermeture.",
     runTitle: "1. Où tourne-t-il ?", runGithub: "GitHub Actions (gratuit, conseillé)", runEnv: "Docker ou Python (fichier .env)",
     interval: "Intervalle d'analyse (minutes, Docker)",
-    productsTitle: "2. Produits et versions", productsHint: "Cochez les produits que vous utilisez.",
+    productsTitle: "2. Produits et versions", vendorsHint: "Quels éditeurs utilisez-vous ?",
+    productsHint: "Cochez les produits Fortinet que vous utilisez.",
+    unifiHint: "UniFi : tous les produits Ubiquiti sont surveillés. Pour restreindre, indiquez des noms comme « UniFi Network Application » ou « UDM-Pro » dans Autres produits.",
     extraProducts: "Autres produits (séparés par des virgules)",
     versionsTitle: "Vos versions installées (facultatif)",
-    versionsHint: "Seuls les avis qui touchent ces versions seront envoyés. Sur un FortiGate, la version est dans System Information → Firmware, ou avec « get system status ». Un FortiGate fonctionne sous FortiOS.",
+    versionsHint: "Seuls les avis qui touchent ces versions seront envoyés. Sur un FortiGate, la version est dans System Information → Firmware, ou avec « get system status ». Un FortiGate fonctionne sous FortiOS. Pour une console ou passerelle UniFi (UDM, UCG…), indiquez sa version d'UniFi OS (UniFi OS Settings → Control Plane → Updates).",
     addVersion: "+ Ajouter une version", remove: "Retirer", version: "Version",
     filtersTitle: "3. Ce que vous voulez recevoir", severity: "Sévérité minimale",
     severityHint: "Les vulnérabilités exploitées (KEV de la CISA) sont toujours envoyées.",
-    sources: "Sources", srcFg: "FortiGuard (conseillé, NVD en secours)", srcBoth: "FortiGuard + NVD", srcNvd: "NVD seulement",
+    sources: "Sources", srcFg: "Flux des éditeurs (conseillé, NVD en secours)", srcBoth: "Flux des éditeurs + NVD", srcNvd: "NVD seulement",
     alertLang: "Langue des alertes", digest: "Message récapitulatif au-delà de (avis d'un coup, 0 = jamais)",
     heartbeat: "Envoyer aussi « scan OK » quand il n'y a rien de nouveau",
     unscored: "Envoyer aussi les vulnérabilités pas encore notées",
@@ -295,6 +310,8 @@ const I18N = {
     errTelegram: "Telegram : il faut le jeton ET le chat id.",
     errLocal: "Home Assistant et Signal ne fonctionnent qu'avec Docker ou Python.",
     errMail: "E-mail : identifiant et mot de passe requis.",
+    errVendor: "Cochez au moins un éditeur à l'étape 2.",
+    errUnifiVersion: "Vous avez indiqué une version UniFi : cochez aussi Ubiquiti UniFi à l'étape 2.",
   },
 };
 
@@ -313,6 +330,8 @@ Object.assign(EN, {
   errTelegram: "Telegram: both the token AND the chat id are needed.",
   errLocal: "Home Assistant and Signal only work with Docker or Python.",
   errMail: "E-mail: login and password are required.",
+  errVendor: "Tick at least one vendor in step 2.",
+  errUnifiVersion: "You gave a UniFi version: also tick Ubiquiti UniFi in step 2.",
 });
 
 function applyLanguage() {
@@ -337,7 +356,12 @@ function addVersionRow(product = "FortiOS", version = "") {
   row.className = "row version-row";
   const sel = document.createElement("select");
   sel.setAttribute("aria-label", "Product");
-  PRODUCTS.filter((p) => p !== "FortiGate").forEach((p) => sel.add(new Option(p, p, false, p === product)));
+  [["Fortinet", PRODUCTS.filter((p) => p !== "FortiGate")], ["Ubiquiti UniFi", UNIFI_PRODUCTS]].forEach(([label, list]) => {
+    const group = document.createElement("optgroup");
+    group.label = label;
+    list.forEach((p) => group.appendChild(new Option(p, p, false, p === product)));
+    sel.appendChild(group);
+  });
   const inp = document.createElement("input");
   inp.type = "text"; inp.placeholder = "7.4.3"; inp.value = version; inp.setAttribute("aria-label", t("version"));
   const btn = document.createElement("button");
@@ -365,22 +389,32 @@ function build() {
   const vars = [];
   const urls = [];
 
-  // Products and versions
-  const checked = Array.from(document.querySelectorAll("input[name=product]:checked")).map((c) => c.value);
+  // Vendors, products and versions
+  const vendors = Array.from(document.querySelectorAll("input[name=vendor]:checked")).map((c) => c.value);
+  const fortinet = vendors.includes("fortinet");
+  $("fortinet-box").hidden = !fortinet;
+  $("unifi-box").hidden = !vendors.includes("unifi");
+  if (!vendors.length) errors.push(t("errVendor"));
+  else if (vendors.join(",") !== "fortinet") vars.push(["VENDORS", vendors.join(",")]);
+  const checked = fortinet
+    ? Array.from(document.querySelectorAll("input[name=product]:checked")).map((c) => c.value) : [];
   const extra = val("extra-products").split(",").map((s) => s.trim()).filter(Boolean);
   const products = checked.concat(extra).join(",");
+  // All Fortinet products ticked and nothing else = the default list: no need to set it.
   if (products && products !== DEFAULT_PRODUCTS) vars.push(["WATCHED_PRODUCTS", products]);
   const versions = [];
   document.querySelectorAll(".version-row").forEach((row) => {
     const v = row.querySelector("input").value.trim();
     if (!v) return;
     if (!/^[0-9]+(\.[0-9]+)*$/.test(v)) errors.push(t("errVersion"));
-    versions.push(`${row.querySelector("select").value}=${v}`);
+    const product = row.querySelector("select").value;
+    if (UNIFI_PRODUCTS.includes(product) && !vendors.includes("unifi")) errors.push(t("errUnifiVersion"));
+    versions.push(`${product}=${v}`);
   });
   if (versions.length) vars.push(["INSTALLED_VERSIONS", versions.join(",")]);
 
   vars.push(["MIN_SEVERITY", $("severity").value]);
-  if ($("sources").value !== "fortiguard") vars.push(["SOURCES", $("sources").value]);
+  if ($("sources").value !== "vendor") vars.push(["SOURCES", $("sources").value]);
   if ($("alert-lang").value !== "en") vars.push(["ALERT_LANGUAGE", $("alert-lang").value]);
   if (val("digest") !== "" && val("digest") !== "5") vars.push(["DIGEST_THRESHOLD", val("digest")]);
   if ($("heartbeat").checked) vars.push(["SEND_OK_MESSAGE", "true"]);

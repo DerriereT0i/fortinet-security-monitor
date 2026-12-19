@@ -50,6 +50,7 @@ jobs:
           CALLMEBOT_PHONE: ${{ secrets.CALLMEBOT_PHONE }}
           CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
           # Optional settings, set as repository variables (Settings > Secrets and variables > Actions > Variables)
+          VENDORS: ${{ vars.VENDORS }}
           SOURCES: ${{ vars.SOURCES }}
           WATCHED_PRODUCTS: ${{ vars.WATCHED_PRODUCTS }}
           MIN_SEVERITY: ${{ vars.MIN_SEVERITY }}

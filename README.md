@@ -7,7 +7,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 A small Python bot that watches **Fortinet's own security advisories** (FortiGuard PSIRT) for
-new vulnerabilities in FortiOS, FortiGate, FortiProxy, FortiWeb… and sends an alert to
+new vulnerabilities in FortiOS, FortiGate, FortiProxy, FortiWeb… and, optionally, **Ubiquiti UniFi**
+security bulletins (UniFi Network, UniFi OS, Dream Machines, gateways…). It sends an alert to
 **Discord**, **WhatsApp**, e-mail, Telegram, ntfy, Slack, Teams, Home Assistant and many more.
 It runs for free on a GitHub Actions schedule, in Docker, or as a Python command.
 
@@ -15,18 +16,22 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
 · [Guide en français](https://derrieret0i.github.io/fortinet-security-monitor/fr/setup.html)
 · [Configurator](https://derrieret0i.github.io/fortinet-security-monitor/configurator.html)** (fill in a form, copy the settings)
 
-> **Not affiliated with Fortinet.** This is an independent community project. Fortinet,
-> FortiGate, FortiOS and other product names are trademarks of Fortinet, Inc. Always check
-> the official [FortiGuard PSIRT advisories](https://www.fortiguard.com/psirt) before acting.
+> **Not affiliated with Fortinet or Ubiquiti.** This is an independent community project. Fortinet,
+> FortiGate, FortiOS and other product names are trademarks of Fortinet, Inc.; Ubiquiti, UniFi and
+> other product names are trademarks of Ubiquiti Inc. Always check the official
+> [FortiGuard PSIRT advisories](https://www.fortiguard.com/psirt) or
+> [Ubiquiti security bulletins](https://community.ui.com/releases?tags=security) before acting.
 
 ## Features
 
 - Reads the **FortiGuard PSIRT feed** and its machine-readable **CSAF** advisories: alerts arrive the day
   Fortinet publishes, with the CVSS score and the exact affected versions. No waiting for NVD.
-- Falls back to the [NVD](https://nvd.nist.gov/) API if FortiGuard is unreachable (or use both with `SOURCES`).
+- **Ubiquiti UniFi** as an optional second vendor (`VENDORS=fortinet,unifi`): reads Ubiquiti's official Security
+  Advisory Bulletins feed, with the affected products and versions, the fixed version, CVSS and CVEs of each issue.
+- Falls back to the [NVD](https://nvd.nist.gov/) API if a vendor's feed is unreachable (or use both with `SOURCES`).
 - Filters by product, minimum severity and **your installed versions** (e.g. only alerts that affect FortiOS 7.4.3).
 - **CISA KEV** flag (known exploited vulnerability), read directly from CISA: a new alert when an already
-  notified CVE is later added to the catalog, and an alert for any Fortinet CVE newly added to it.
+  notified CVE is later added to the catalog, and an alert for any CVE of a watched vendor newly added to it.
 - **EPSS** score: the probability that the CVE is exploited in the next 30 days ([FIRST](https://www.first.org/epss/)).
 - Direct link to the **FortiGuard** advisory when NVD references it.
 - Discord embeds, plus any of the [100+ services supported by Apprise](https://github.com/caronc/apprise/wiki).
@@ -98,11 +103,12 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 |---|---|---|
 | `DISCORD_WEBHOOK` | *(empty)* | Discord webhook URL. |
 | `NOTIFY_URLS` | *(empty)* | Space or comma separated [Apprise URLs](https://github.com/caronc/apprise/wiki), e.g. `mailtos://user:pass@example.com` or `ntfy://my-topic`. Needs the `apprise` extra (included in Docker and GitHub Actions). |
-| `SOURCES` | `fortiguard` | `fortiguard`, `nvd`, or `fortiguard,nvd`. NVD is used automatically if FortiGuard fails. |
+| `VENDORS` | `fortinet` | Vendors to watch: `fortinet`, `unifi` (alias `ubiquiti`), or `fortinet,unifi`. |
+| `SOURCES` | `vendor` | `vendor` (each vendor's own feed: FortiGuard PSIRT, Ubiquiti bulletins), `nvd`, or `vendor,nvd`. NVD is used automatically for a vendor whose feed fails. `fortiguard` is still accepted as a synonym of `vendor`. |
 | `CALLMEBOT_PHONE` / `CALLMEBOT_APIKEY` | *(empty)* | WhatsApp through the free [CallMeBot](https://www.callmebot.com/blog/free-api-whatsapp-messages/) gateway: your number in international format and the key CallMeBot sent you. |
 | `NVD_API_KEY` | *(empty)* | Optional NVD API key (higher rate limit). |
-| `WATCHED_PRODUCTS` | main Fortinet products | Comma-separated names matched against the CVE description and CPE data. |
-| `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,FortiProxy=7.2.1` (`FortiGate` is accepted as FortiOS). Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
+| `WATCHED_PRODUCTS` | main Fortinet products; every UniFi product | Comma-separated names matched against the advisory products, description and CPE data. Each name applies to its own vendor (`FortiGate` to Fortinet, `UniFi Network Application` or `UDM-Pro` to UniFi); a vendor with no name in the list keeps its defaults. A name that belongs to no known vendor (e.g. `SSL-VPN`) applies to every vendor. |
+| `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,UniFi Network Application=9.0.114,UDM-Pro=5.1.20` (`FortiGate` is accepted as FortiOS, `UniFi Network` as UniFi Network Application). Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
 | `MIN_SEVERITY` | `LOW` | Lowest severity to notify: `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Known exploited (KEV) vulnerabilities are always notified. |
 | `DAYS_BACK` | `3` | Look-back window in days (1 to 120). |
 | `NOTIFY_UNSCORED` | `false` | Also notify CVEs not scored yet. When `false`, they are retried on later runs. |
@@ -115,7 +121,16 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 | `DRY_RUN` | `false` | Print alerts instead of sending them. |
 
 At least one channel (`DISCORD_WEBHOOK`, `NOTIFY_URLS` or CallMeBot) is required, unless `DRY_RUN=true`.
-Exit codes: `0` success, `1` NVD or notification error, `2` invalid configuration.
+Exit codes: `0` success, `1` every source failed or a notification error, `2` invalid configuration.
+
+### Ubiquiti UniFi
+
+Add `VENDORS=fortinet,unifi` (or `VENDORS=unifi` alone). Each Ubiquiti bulletin is split into one alert per group
+of affected products, with an ID such as `UI-SAB-073`. Bulletins that name a device family ("Dream Machines",
+"Cloud Gateways", "Cloud Keys"…) also match its models, so `INSTALLED_VERSIONS=UDM-Pro=5.1.20` works for them.
+Use the names of the bulletins: application names (`UniFi Network Application`, `UniFi Protect Application`,
+`UniFi Access Application`…) for the self-hosted or console applications, the model (`UDM-Pro`, `UCG-Max`…) with its
+UniFi OS version for consoles and gateways.
 
 ## Development
 
@@ -135,7 +150,11 @@ Tests use fake NVD, EPSS and Discord responses; they never call the network.
 - FortiGuard advisories about third-party components (Java, NGINX…) often list no affected Fortinet
   product yet: they are skipped unless you add the component name to `WATCHED_PRODUCTS`.
 - When the NVD fallback is used, version data (CPE) is often missing on recent CVEs: the version
-  filter then cannot decide and the CVE is notified anyway.
+  filter then cannot decide and the CVE is notified anyway. For UniFi CVEs, which usually have no CPE data,
+  products and versions are read from the description when it names them.
+- Ubiquiti bulletins give one upper bound per release channel ("10.1.85 and earlier", "9.0.114 and earlier"):
+  an installed version of an older channel that already has its fix can still be reported as affected; the
+  "What to do" line then gives the right fixed version.
 - EPSS and KEV are informative signals, not a risk assessment of your own network.
 - Without an API key the NVD allows about 5 requests per 30 seconds; the script waits between pages.
 
