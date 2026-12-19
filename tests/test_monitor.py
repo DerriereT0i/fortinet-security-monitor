@@ -836,3 +836,515 @@ def test_run_two_vendors_filters_each_with_its_products_and_kev(cfg, acme):
     assert monitor.run(cfg, session=session, now=NOW) == 0
     sent = {p["embeds"][0]["author"]["name"] for p in session.posts}
     assert sent == {"FortiGuard PSIRT · FG-IR-99-003", "Acme PSIRT · ACME-1", "CISA KEV · CVE-2099-0504"}
+
+
+# ── Ubiquiti UniFi (fictitious bulletins 999/998/997, CVE-2099-*, example.invalid) ──
+def para(*lines):
+    return "<p>" + "<br>".join(lines) + "</p>"
+
+
+def impact(score, vector, cve):
+    return para("<strong>Impact:</strong>") + para("CVSS v3.1 Severity and Metrics:", f"Base Score: {score}",
+                                                 "Vector:&nbsp;", f"CVSS: {vector}", f"CVE: {cve} (Example Researcher)")
+
+
+NETWORK_AFFECTED = para("Official Release: UniFi Network application (Version 10.1.85 and earlier)",
+                     "Release Candidate: UniFi Network application (Version 10.2.93 and earlier)",
+                     "UniFi Express (UX): UniFi Network application (Version 9.0.114 and earlier)")
+NETWORK_MITIGATION = para("Official Release: Update UniFi Network application to Version 10.1.89 or later.",
+                       "Release Candidate: Update UniFi Network application to Version 10.2.97 or later.",
+                       "UniFi Express (UX): Update UniFi Express firmware to 4.0.13 or later, which updates the "
+                       "UniFi Network application to Version 9.0.118 or later.")
+VECTOR_CRIT = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H"
+VECTOR_HIGH = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+
+UNIFI_999 = (
+    "<h2>Overview</h2>" + para("Published: January 9, 2099", "Version: 1.0", "Revision: 1.0") + "<p>&nbsp;</p>"
+    + "<p><strong>Summary 1 of 3</strong></p><p>\xa0</p>"
+    + para("A malicious actor could exploit a Command Injection vulnerability found in UniFi Network application.")
+    + para("<strong>Affected Products:</strong>") + "<p>\xa0</p>" + NETWORK_AFFECTED
+    + para("<strong>Mitigation:</strong>") + NETWORK_MITIGATION
+    + impact("10.0 (Critical)", VECTOR_CRIT, "CVE-2099-1001")
+    + "<p><strong>Summary 2 of 3</strong></p>"
+    + para("A malicious actor could exploit an Out-of-bounds Write vulnerability found in certain devices.")
+    + para("<strong>Affected Products:</strong>")
+    + "<ul><li>UDM, UDM-Pro, UDM-SE and UCG-Max (Version 5.1.15 and earlier)</li>"
+      "<li>UniFi Protect Floodlight(Version 1.13.4 and earlier)</li>"
+      "<li>UniFi Protect Application (Version 7.1.87 and earlier)</li></ul>"
+    + para("<strong>Mitigation:</strong>")
+    + para("Update your UDM, UDM-Pro, UDM-SE and UCG-Max to Version 5.1.19 or later.",
+        "Update UniFi Protect Floodlight to Version 1.13.6 or later",
+        "Update the UniFi Protect Application to Version 7.2.105 or later .")
+    + impact("7.5 High", VECTOR_HIGH, "CVE-2099-1002")
+    + "<p><strong>Summary 3 of 3</strong></p>"
+    + para("A second flaw in UniFi Network application.")
+    + para("<strong>Affected Products:</strong>") + NETWORK_AFFECTED
+    + para("<strong>Mitigation:</strong>") + NETWORK_MITIGATION
+    + impact("9.1 Critical", "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:C/C:H/I:H/A:H", "CVE-2099-1003")
+    + para("Note: This CVE can be chained with CVE-2099-1009.")
+    + para("<strong>Reference Links:</strong>", "https://community.example.invalid/releases/UniFi-Network-10-1-89")
+)
+
+UNIFI_998 = (
+    "<h2>Overview</h2>" + para("Published: January 8, 2099", "Version: 1.0")
+    + para("An Improper Access Control vulnerability in UniFi Access Application could allow privilege escalation.")
+    + para("<strong>Affected Products:</strong>", "UniFi Access Application (Version 3.3.22 through 3.4.31).")
+    + para("<strong>Mitigation:</strong>", "Update your UniFi Access Application to Version 4.0.21 or later.")
+    + impact("8.8 High", VECTOR_HIGH, "CVE-2099-1004")
+)
+
+UNIFI_LINK = "https://community.example.invalid/releases/Security-Advisory-Bulletin-{}/00000000"
+
+
+def unifi_rss(items):
+    body = "".join(
+        f"<item><title><![CDATA[{title}]]></title><link>{link}</link>"
+        f"<description><![CDATA[{desc}]]></description><pubDate>{date}</pubDate></item>"
+        for title, link, desc, date in items
+    )
+    return f'<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>{body}</channel></rss>'.encode()
+
+
+UNIFI_RSS = unifi_rss([
+    ("Security Advisory Bulletin 999", UNIFI_LINK.format(999), UNIFI_999, "Fri, 09 Jan 2099 10:00:00 GMT"),
+    ("Security Advisory Bulletin 998", UNIFI_LINK.format(998), UNIFI_998, "Thu, 08 Jan 2099 10:00:00 GMT"),
+    ("Security Advisory Bulletin 997", UNIFI_LINK.format(997), UNIFI_998, "Mon, 01 Dec 2098 10:00:00 GMT"),
+    ("Security Advisory Bulletin 996", UNIFI_LINK.format(996), UNIFI_998, "not a date"),
+    ("Release notes", "https://community.example.invalid/x", "<p>Nothing</p>", "Fri, 09 Jan 2099 11:00:00 GMT"),
+])
+
+
+def unifi_vulns():
+    return {v.id: v for v in monitor.vulns_from_unifi_item(
+        "Security Advisory Bulletin 999", UNIFI_LINK.format(999), UNIFI_999, "2099-01-09")}
+
+
+def test_unifi_text_keeps_lines():
+    text = monitor.unifi_text("<h2>Overview</h2><p>A&amp;B<br/>C\xa0D</p><p>&nbsp;</p><ul><li>E</li><li>F</li></ul>")
+    assert text == "Overview\nA&B\nC D\nE\nF"
+
+
+@pytest.mark.parametrize("line,expected", [
+    ("UniFi Access Application (Version 4.3.22 and earlier)",
+     ("UniFi Access Application", ["UniFi Access Application"], {"end_incl": "4.3.22"})),
+    ("UniFi Access Application (Version 3.3.22 through 3.4.31).",
+     ("UniFi Access Application", ["UniFi Access Application"], {"start_incl": "3.3.22", "end_incl": "3.4.31"})),
+    ("UniFi Protect Floodlight(Version 1.13.4 and earlier)",
+     ("UniFi Protect Floodlight", ["UniFi Protect Floodlight"], {"end_incl": "1.13.4"})),
+    ("Official Release: UniFi Network application (Version 10.1.85 and earlier)",
+     ("UniFi Network application", ["UniFi Network application"], {"end_incl": "10.1.85"})),
+    ("UniFi Express (UX): UniFi Network application (Version 9.0.114 and earlier)",
+     ("UniFi Network application", ["UniFi Network application"], {"end_incl": "9.0.114"})),
+    ("UDM, UDM-Pro, UDM-SE, EFG and UCG-Fiber (Version 5.1.15 and earlier)",
+     ("UDM, UDM-Pro, UDM-SE, EFG and UCG-Fiber", ["UDM", "UDM-Pro", "UDM-SE", "EFG", "UCG-Fiber"],
+      {"end_incl": "5.1.15"})),
+    ("Dream Machines, Cloud Gateways, and Dream Wall (Version 5.1.26 and earlier)",
+     ("Dream Machines, Cloud Gateways, and Dream Wall",
+      ["Dream Machines", "Cloud Gateways", "Dream Wall", *monitor.UNIFI_FAMILIES["dreammachines"],
+       *monitor.UNIFI_FAMILIES["cloudgateways"], "UDW"],
+      {"end_incl": "5.1.26"})),
+    ("UDB-Pro/UDB-Pro-Sector (Version 1.4.1 and earlier)",
+     ("UDB-Pro/UDB-Pro-Sector", ["UDB-Pro", "UDB-Pro-Sector"], {"end_incl": "1.4.1"})),
+    ("SolarPoint / SolarSwitch (Version 2.0.2 and earlier)",
+     ("SolarPoint / SolarSwitch", ["SolarPoint", "SolarSwitch"], {"end_incl": "2.0.2"})),
+    ("UniFi Enterprise Audio/Video Bridge (Version 1.0.10 and earlier)",
+     ("UniFi Enterprise Audio/Video Bridge", ["UniFi Enterprise Audio/Video Bridge"], {"end_incl": "1.0.10"})),
+])
+def test_parse_unifi_affected(line, expected):
+    assert monitor.parse_unifi_affected(line) == expected
+
+
+@pytest.mark.parametrize("line", ["", "UniFi Access Application", "(Version 1.2.3 and earlier)", "\xa0"])
+def test_parse_unifi_affected_rejects_lines_without_product_or_version(line):
+    assert monitor.parse_unifi_affected(line) is None
+
+
+@pytest.mark.parametrize("line,expected", [
+    ("Update your UniFi Access Application to Version 4.3.24 or later.",
+     ("UniFi Access Application", ["UniFi Access Application"], "4.3.24")),
+    ("Update UniFi Protect Floodlight to Version 1.13.6 or later",
+     ("UniFi Protect Floodlight", ["UniFi Protect Floodlight"], "1.13.6")),
+    ("Update the UniFi Protect Application to Version 7.2.105 or later .",
+     ("UniFi Protect Application", ["UniFi Protect Application"], "7.2.105")),
+    ("Official Release: Update UniFi Network application to Version 10.1.89 or later.",
+     ("UniFi Network application", ["UniFi Network application"], "10.1.89")),
+    ("UniFi Express (UX): Update UniFi Express firmware to 4.0.13 or later, which updates the UniFi Network "
+     "application to Version 9.0.118 or later.", ("UniFi Express firmware", ["UniFi Express firmware"], "9.0.118")),
+    ("Update your Express 7 to Version 5.1.31 or later.", ("Express 7", ["Express 7"], "5.1.31")),
+    ("Update your UDM-Beast 5.1.11 or later.", ("UDM-Beast", ["UDM-Beast"], "5.1.11")),
+])
+def test_parse_unifi_mitigation(line, expected):
+    assert monitor.parse_unifi_mitigation(line) == expected
+
+
+def test_parse_unifi_mitigation_without_version():
+    assert monitor.parse_unifi_mitigation("Contact support.") is None
+
+
+def test_parse_unifi_bulletin_blocks_scores_and_cves():
+    blocks = monitor.parse_unifi_bulletin(monitor.unifi_text(UNIFI_999))
+    assert len(blocks) == 3
+    first, second, third = blocks
+    assert first["summary"].startswith("A malicious actor could exploit a Command Injection")
+    assert (first["score"], first["severity"], first["vector"]) == (10.0, "CRITICAL", VECTOR_CRIT)
+    assert (second["score"], second["severity"], second["vector"]) == (7.5, "HIGH", VECTOR_HIGH)
+    assert first["cves"] == ["CVE-2099-1001"] and third["cves"] == ["CVE-2099-1003"]  # not the CVE of the note
+    assert [len(b["affected"]) for b in blocks] == [3, 3, 3] and all(not b["unparsed"] for b in blocks)
+
+
+def test_parse_unifi_bulletin_without_summary_marker():
+    blocks = monitor.parse_unifi_bulletin(monitor.unifi_text(UNIFI_998))
+    assert len(blocks) == 1
+    assert blocks[0]["summary"].startswith("An Improper Access Control")  # overview lines dropped
+    assert blocks[0]["affected"] == [("UniFi Access Application", ["UniFi Access Application"],
+                                      {"start_incl": "3.3.22", "end_incl": "3.4.31"})]
+    assert blocks[0]["fixes"][0]["fixed"] == "4.0.21" and blocks[0]["fixes"][0]["branch"] == "3.4"
+
+
+def test_parse_unifi_bulletin_matches_mitigations_by_name_and_reports_unknown_lines():
+    text = "\n".join([
+        "Affected Products:",
+        "UniFi OS Server (Version 5.1.21 and earlier)",
+        "Cloud Keys, Network Attached Storage and Express 7 (Version 5.1.26 and earlier)",
+        "Something odd without a version",
+        "Mitigation:",
+        "Update your UniFi OS Server to Version 5.1.37 or later.",
+        "Update your Cloud Keys and Express 7 to Version 5.1.31 or later.",
+        "Update your Network Attached Storage to Version 5.1.32 or later.",
+        "Update your UDM-Beast 5.1.11 or later.",
+        "Impact:",
+        "Base Score: 9.9 Critical",
+        "CVE: CVE-2099-1010",
+    ])
+    block = monitor.parse_unifi_bulletin(text)[0]
+    fixed = {f["product"]: f["fixed"] for f in block["fixes"]}
+    cloud_keys = {monitor.norm_product(m): "5.1.31" for m in monitor.UNIFI_FAMILIES["cloudkeys"]}
+    assert fixed == {"unifiosserver": "5.1.37", "cloudkeys": "5.1.31", "networkattachedstorage": "5.1.32",
+                     "express7": "5.1.31", **cloud_keys}
+    assert block["unparsed"] == ["Something odd without a version"]
+
+
+def test_parse_unifi_bulletin_single_unmatched_mitigation_applies_to_every_product():
+    text = "Affected Products:\nUDM (Version 5.1.15 and earlier)\nEF-Core (Version 5.1.18 and earlier)\n" \
+           "Mitigation:\nUpdate every gateway to Version 5.1.19 or later.\nImpact:\nBase Score: 9.0 Critical"
+    block = monitor.parse_unifi_bulletin(text)[0]
+    assert [(f["product"], f["branch"], f["fixed"]) for f in block["fixes"]] == [
+        ("udm", "5.1", "5.1.19"), ("efcore", "5.1", "5.1.19")]
+
+
+def test_vulns_from_unifi_item_groups_issues_by_products():
+    by_id = unifi_vulns()
+    assert set(by_id) == {"UI-SAB-999/CVE-2099-1001", "UI-SAB-999/CVE-2099-1002"}
+    network = by_id["UI-SAB-999/CVE-2099-1001"]
+    assert network.cves == ["CVE-2099-1001", "CVE-2099-1003"]
+    assert (network.score, network.severity, network.cvss_vector) == (10.0, "CRITICAL", VECTOR_CRIT)
+    assert network.description.startswith("A malicious actor could exploit a Command Injection")
+    assert network.title == "Command Injection (Bulletin 999)"
+    assert network.products == ["UniFi Network application"] and len(network.affected) == 3
+    assert len(network.fixes) == 3  # the two blocks share the same fixes
+    assert network.advisory == ("UI-SAB-999", UNIFI_LINK.format(999))
+    assert (network.published, network.source, network.vendor) == ("2099-01-09", "ubiquiti", "unifi")
+    devices = by_id["UI-SAB-999/CVE-2099-1002"]
+    assert devices.products == ["UDM, UDM-Pro, UDM-SE and UCG-Max", "UniFi Protect Floodlight",
+                                "UniFi Protect Application"]
+    assert ("udmpro", {"end_incl": "5.1.15"}) in devices.affected
+    assert ("unifiprotectfloodlight", {"end_incl": "1.13.4"}) in devices.affected
+    assert (devices.score, devices.severity) == (7.5, "HIGH")
+
+
+def test_vulns_from_unifi_item_ids_are_stable_and_single_group_uses_bulletin_id():
+    blocks = UNIFI_999.split("<p><strong>Summary ")
+    reordered = blocks[0] + "<p><strong>Summary " + "<p><strong>Summary ".join([blocks[2], blocks[1], blocks[3]])
+    ids = {v.id for v in monitor.vulns_from_unifi_item("Security Advisory Bulletin 999", "", reordered)}
+    assert ids == set(unifi_vulns())
+    single = monitor.vulns_from_unifi_item("Security Advisory Bulletin 998", UNIFI_LINK.format(998), UNIFI_998)
+    assert [v.id for v in single] == ["UI-SAB-998"] and single[0].cves == ["CVE-2099-1004"]
+    assert monitor.vulns_from_unifi_item("Release notes", "", UNIFI_998) == []
+
+
+def test_vulns_from_unifi_item_block_without_cve_gets_a_product_suffix():
+    no_cve = UNIFI_998.replace("CVE: CVE-2099-1004 (Example Researcher)", "")
+    raw = UNIFI_999 + "<p><strong>Summary 4 of 4</strong></p>" + no_cve
+    ids = [v.id for v in monitor.vulns_from_unifi_item("Security Advisory Bulletin 997", "", raw)]
+    assert ids == ["UI-SAB-997/CVE-2099-1001", "UI-SAB-997/CVE-2099-1002", "UI-SAB-997/unifiaccessapplication"]
+
+
+def test_fetch_unifi_window_and_malformed_items(cfg, capsys):
+    session = FakeSession({monitor.UBIQUITI_RSS_URL: FakeResponse(content=UNIFI_RSS)})
+    vulns = monitor.fetch_unifi(cfg, now=NOW, session=session)
+    assert [v.id for v in vulns] == ["UI-SAB-999/CVE-2099-1001", "UI-SAB-999/CVE-2099-1002", "UI-SAB-998"]
+    out = capsys.readouterr().out
+    assert "[WARN] Ubiquiti RSS: item 'Security Advisory Bulletin 996' has no valid pubDate" in out
+    assert "[WARN] Ubiquiti RSS: item 'Release notes' is not a readable bulletin" in out
+    assert session.gets[0][0] == monitor.UBIQUITI_RSS_URL
+
+
+def test_fetch_unifi_invalid_xml(cfg):
+    session = FakeSession({monitor.UBIQUITI_RSS_URL: FakeResponse(content=b"<rss><oops")})
+    with pytest.raises(monitor.SourceError, match="Ubiquiti RSS is not valid XML"):
+        monitor.fetch_unifi(cfg, now=NOW, session=session)
+
+
+@pytest.mark.parametrize("installed,lang,expected", [
+    ({"unifinetworkapplication": "9.0.114"}, "en", "Upgrade UniFi Network application 9.0.114 → **9.0.118** or later"),
+    ({"unifinetworkapplication": "10.1.80"}, "en", "Upgrade UniFi Network application 10.1.80 → **10.1.89** or later"),
+    ({"unifinetworkapplication": "10.2.50"}, "en", "Upgrade UniFi Network application 10.2.50 → **10.2.97** or later"),
+    ({"unifinetworkapplication": "10.2.50"}, "fr",
+     "Mettre à jour UniFi Network application 10.2.50 → **10.2.97** ou plus récent"),
+    ({}, "en", "UniFi Network application 10.1 → 10.1.89; UniFi Network application 10.2 → 10.2.97; "
+               "UniFi Network application 9.0 → 9.0.118"),
+])
+def test_unifi_advice_network_application(installed, lang, expected):
+    assert monitor.advice(unifi_vulns()["UI-SAB-999/CVE-2099-1001"], installed, lang) == expected
+
+
+@pytest.mark.parametrize("installed,lang,expected", [
+    ({"unifiprotectapplication": "7.1.50"}, "en", "Upgrade UniFi Protect Application 7.1.50 → **7.2.105** or later"),
+    ({"unifiprotectapplication": "7.1.50"}, "fr",
+     "Mettre à jour UniFi Protect Application 7.1.50 → **7.2.105** ou plus récent"),
+    ({"udmpro": "5.1.15"}, "en", "Upgrade UDM-Pro 5.1.15 → **5.1.19** or later"),
+])
+def test_unifi_advice_devices(installed, lang, expected):
+    assert monitor.advice(unifi_vulns()["UI-SAB-999/CVE-2099-1002"], installed, lang) == expected
+
+
+def test_unifi_installed_versions_and_version_status():
+    installed = "UniFi Network Application=9.0.114, UDM-Pro=5.1.15"
+    cfg = Config.from_env({"DRY_RUN": "true", "INSTALLED_VERSIONS": installed})
+    assert cfg.installed_versions == {"unifinetworkapplication": "9.0.114", "udmpro": "5.1.15"}
+    by_id = unifi_vulns()
+    network, devices = by_id["UI-SAB-999/CVE-2099-1001"], by_id["UI-SAB-999/CVE-2099-1002"]
+    assert monitor.version_status(network, cfg.installed_versions) == "affected"
+    assert monitor.version_status(devices, cfg.installed_versions) == "affected"
+    assert monitor.version_status(network, {"unifinetworkapplication": "10.2.90"}) == "affected"  # second range
+    assert monitor.version_status(network, {"unifinetworkapplication": "10.2.97"}) == "not_affected"
+    assert monitor.version_status(network, {monitor.norm_product("UniFi Network"): "10.2.97"}) == "not_affected"
+    # '10.1.85 and earlier' (official release) also covers 9.0.118: channel ranges have no lower bound.
+    assert monitor.version_status(network, {"unifinetworkapplication": "9.0.118"}) == "affected"
+    assert monitor.version_status(devices, {"udmpro": "5.1.19"}) == "not_affected"
+
+
+def test_unifi_product_hint_and_owner():
+    for name in ["UniFi Network Application", "UDM-Pro", "UCG-Max", "UX", "Express 7", "EF-Core", "UNVR",
+                 "airMAX M", "EdgeMAX EdgeSwitch", "WiFiman Desktop", "UID Enterprise Agent", "SolarPoint", "UCRM"]:
+        assert monitor.product_owner(name) == "unifi", name
+    for name in ["FortiGate", "FortiOS", "FortiUnifiedThing", "SSL-VPN"]:
+        assert monitor.product_owner(name) != "unifi", name
+    assert not monitor.unifi_product_hint("fortiunifi")
+
+
+def test_unifi_aliases():
+    assert monitor.norm_product("UniFi Network") == "unifinetworkapplication"
+    assert monitor.norm_product("UniFi Protect") == "unifiprotectapplication"
+    assert monitor.norm_product("FortiGate") == "fortios"
+    aliases = [k for v in monitor.VENDORS_REGISTRY.values() for k in v.aliases]
+    assert len(aliases) == len(set(aliases))
+
+
+def test_products_for_and_is_watched_with_fortinet_and_unifi():
+    cfg = Config(vendors=["fortinet", "unifi"], products=["FortiGate", "UniFi Network Application"])
+    assert monitor.products_for(cfg, "fortinet") == ["FortiGate"]
+    assert monitor.products_for(cfg, "unifi") == ["UniFi Network Application"]
+    by_id = unifi_vulns()
+    assert monitor.is_watched(by_id["UI-SAB-999/CVE-2099-1001"], monitor.products_for(cfg, "unifi"))
+    assert not monitor.is_watched(by_id["UI-SAB-999/CVE-2099-1002"], monitor.products_for(cfg, "unifi"))
+    assert not monitor.is_watched(by_id["UI-SAB-999/CVE-2099-1001"], monitor.products_for(cfg, "fortinet"))
+    assert monitor.products_for(Config(), "unifi") == []  # no UniFi entry: every Ubiquiti product
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("unifi", ["unifi"]), ("Ubiquiti", ["unifi"]), ("fortinet,unifi", ["fortinet", "unifi"]),
+    ("ubiquiti, unifi, fortinet", ["unifi", "fortinet"]),
+])
+def test_config_vendors_unifi(raw, expected):
+    assert Config.from_env({"DRY_RUN": "true", "VENDORS": raw}).vendors == expected
+
+
+def unifi_routes(**kwargs):
+    r = routes(**kwargs)
+    r[monitor.UBIQUITI_RSS_URL] = FakeResponse(content=UNIFI_RSS)
+    return r
+
+
+def test_collect_fortinet_and_unifi(cfg):
+    cfg.vendors = ["fortinet", "unifi"]
+    vulns = monitor.collect(cfg, now=NOW, session=VendorSession(unifi_routes()))
+    assert [(v.id, v.vendor) for v in vulns] == [
+        ("FG-IR-99-001", "fortinet"), ("FG-IR-99-003", "fortinet"), ("UI-SAB-999/CVE-2099-1001", "unifi"),
+        ("UI-SAB-999/CVE-2099-1002", "unifi"), ("UI-SAB-998", "unifi")]
+
+
+UNIFI_NVD_DESC = ("An Improper Input Validation vulnerability found in UniFi Network Application (Version 9.0.114 "
+                  "and earlier) and UniFi OS Server (Version 5.1.21 through 5.1.30) could allow a malicious actor "
+                  "to take over UniFi OS devices.")
+
+
+def unifi_nvd_item(matches=None):
+    item = make_nvd_item("CVE-2099-1020", UNIFI_NVD_DESC, matches=matches)
+    item["cve"]["references"] = [
+        {"url": "https://hackerone.example.invalid/reports/1"},
+        {"url": "https://community.ui.com/releases/Security-Advisory-Bulletin-999-999/00000000-0000-0000-0000"}]
+    return item
+
+
+def test_vuln_from_nvd_unifi_without_cpe_reads_the_description():
+    v = monitor.vuln_from_nvd(unifi_nvd_item(), monitor.VENDORS_REGISTRY["unifi"])
+    assert v.vendor == "unifi"
+    assert v.products == ["UniFi Network Application", "UniFi OS Server", "UniFi OS"]
+    assert v.affected == [("unifinetworkapplication", {"end_incl": "9.0.114"}),
+                          ("unifiosserver", {"start_incl": "5.1.21", "end_incl": "5.1.30"})]
+    assert v.advisory == ("UI-SAB-999", "https://community.ui.com/releases/Security-Advisory-Bulletin-999-999/"
+                                        "00000000-0000-0000-0000")
+    assert monitor.version_status(v, {"unifinetworkapplication": "9.0.114"}) == "affected"
+    assert monitor.version_status(v, {"unifiosserver": "5.1.31"}) == "not_affected"
+    assert monitor.is_watched(v, ["UniFi Network Application"])
+
+
+def test_vuln_from_nvd_unifi_keeps_cpe_data():
+    match = {"criteria": "cpe:2.3:a:ui:unifi_network_application:*:*:*:*:*:*:*:*", "vulnerable": True,
+             "versionEndExcluding": "9.0.118"}
+    v = monitor.vuln_from_nvd(unifi_nvd_item([match]), monitor.VENDORS_REGISTRY["unifi"])
+    assert v.products == ["Unifi Network Application"]
+    assert v.affected == [("unifinetworkapplication", {"end_excl": "9.0.118"})]
+    fortinet = monitor.vuln_from_nvd(make_nvd_item(desc=UNIFI_NVD_DESC))  # no hook for Fortinet
+    assert fortinet.products == [] and fortinet.advisory[0] == "FG-IR-99-101"
+
+
+def test_collect_unifi_falls_back_to_nvd(cfg):
+    cfg.vendors = ["fortinet", "unifi"]
+    r = routes()
+    r[monitor.UBIQUITI_RSS_URL] = requests.ConnectionError("down")
+    session = VendorSession(r, nvd={"ubiquiti": nvd_page(unifi_nvd_item())})
+    by_id = {v.id: v for v in monitor.collect(cfg, now=NOW, session=session)}
+    assert set(by_id) == {"FG-IR-99-001", "FG-IR-99-003", "CVE-2099-1020"}
+    unifi = by_id["CVE-2099-1020"]
+    assert unifi.vendor == "unifi" and unifi.advisory[0] == "UI-SAB-999" and unifi.affected
+    assert [p["keywordSearch"] for u, p in session.gets if u == monitor.NVD_URL] == ["ubiquiti"]
+
+
+def test_fetch_kev_ubiquiti():
+    feed = kev_feed(("CVE-2099-0001", "Fortinet", "2099-01-09"), ("CVE-2099-1030", "Ubiquiti", "2099-01-09"),
+                    ("CVE-2099-0777", "Other", "2099-01-09"))
+    session = FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)})
+    assert set(monitor.fetch_kev(session=session)) == {"CVE-2099-0001"}
+    both = monitor.fetch_kev(session=session, vendors=["fortinet", "unifi"])
+    assert {k: v["vendor"] for k, v in both.items()} == {"CVE-2099-0001": "fortinet", "CVE-2099-1030": "unifi"}
+
+
+def test_build_alert_unifi():
+    v = unifi_vulns()["UI-SAB-999/CVE-2099-1001"]
+    alert = monitor.build_alert(v, now=NOW, version="affected", installed={"unifinetworkapplication": "9.0.114"})
+    embed = alert.embed
+    fields = {f["name"]: f["value"] for f in embed["fields"]}
+    assert embed["author"]["name"] == "Ubiquiti Security Advisories · UI-SAB-999/CVE-2099-1001"
+    assert f"[Ubiquiti bulletin]({UNIFI_LINK.format(999)})" in fields["Links"]
+    assert embed["footer"]["text"] == "Fortinet Security Monitor"
+    assert alert.title == "\U0001f534 CRITICAL · UniFi Network application — Command Injection (Bulletin 999)"
+    assert "Upgrade UniFi Network application 9.0.114 → **9.0.118** or later" in embed["description"]
+    assert fields["CVE"] == "CVE-2099-1001, CVE-2099-1003"
+    assert "UniFi Network application 9.0.114 affected" in fields["Your version"]
+    fr = monitor.build_alert(v, now=NOW, lang="fr").embed
+    assert f"[Bulletin Ubiquiti]({UNIFI_LINK.format(999)})" in {f["name"]: f["value"] for f in fr["fields"]}["Liens"]
+
+
+def test_build_alert_fortinet_unchanged_by_cvss_vector():
+    assert Vuln(id="X").cvss_vector == ""
+    v = advisory_vuln()
+    before = monitor.build_alert(v, now=NOW)
+    v.cvss_vector = VECTOR_CRIT
+    assert monitor.build_alert(v, now=NOW) == before
+
+
+def test_run_fortinet_and_unifi_digest(cfg):
+    cfg.vendors, cfg.digest_threshold = ["fortinet", "unifi"], 2
+    session = VendorSession(unifi_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    assert [p["embeds"][0]["title"] for p in session.posts] == ["📋 5 new security advisories (Fortinet & Ubiquiti)"]
+    digest = session.posts[0]["embeds"][0]["description"]
+    assert "[UI-SAB-999/CVE-2099-1001](" in digest and "[FG-IR-99-001](" in digest
+    seen = monitor.load_seen(cfg.seen_file)
+    assert {"UI-SAB-999/CVE-2099-1001", "CVE-2099-1003", "UI-SAB-998", "FG-IR-99-003"} <= set(seen)
+
+
+def test_run_unifi_filters_on_installed_versions(cfg):
+    cfg.vendors, cfg.products = ["unifi"], ["UniFi Network Application"]
+    cfg.installed_versions = monitor.parse_installed_versions("UniFi Network Application=10.2.97")
+    session = VendorSession(unifi_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    assert session.posts == []  # the Network application group does not affect 10.2.97, the others are not watched
+
+
+# ── UniFi parsers: deterministic mini-fuzz (Atheris cannot run here; see fuzz/fuzz_parsers.py) ──
+def _check_unifi_parsers(raw, version):
+    text = monitor.unifi_text(raw)
+    assert isinstance(text, str)
+    for source in (text, raw):
+        blocks = monitor.parse_unifi_bulletin(source)
+        assert isinstance(blocks, list)
+        for block in blocks:
+            assert isinstance(block["score"], float) and isinstance(block["cves"], list)
+            assert block["severity"] in (*monitor.SEVERITY_ORDER, "UNKNOWN")
+            for label, models, rng in block["affected"]:
+                assert isinstance(label, str) and isinstance(models, list)
+                assert isinstance(monitor.in_range(version, rng), bool)
+    for line in text.splitlines()[:50]:
+        affected = monitor.parse_unifi_affected(line)
+        assert affected is None or isinstance(monitor.in_range(version, affected[2]), bool)
+        mitigation = monitor.parse_unifi_mitigation(line)
+        assert mitigation is None or isinstance(mitigation[2], str)
+    for v in monitor.vulns_from_unifi_item("Security Advisory Bulletin 999", "", raw):
+        assert isinstance(v, Vuln) and v.id.startswith("UI-SAB-999")
+    nvd = Vuln(id="CVE-2099-1099", description=text)
+    monitor.enrich_unifi_nvd(nvd)
+    assert all(isinstance(monitor.in_range(version, rng), bool) for _p, rng in nvd.affected)
+
+
+def test_unifi_parsers_mini_fuzz():
+    import random
+    rng = random.Random(20991231)
+    alphabet = list("abcUDM-Pro ()<>/,.:;&#\n\xa0\t0123456789") + [
+        "Version ", " and earlier", " through ", "Summary 1 of 2", "Affected Products:", "Mitigation:", "Impact:",
+        "Base Score: ", "CVSS:3.1/", "CVE-2099-", "Update your ", " to Version ", "<br>", "</p>", "&nbsp;", "9" * 30]
+    seed = UNIFI_999 + UNIFI_998
+    for _ in range(1000):
+        raw = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 300)))
+        _check_unifi_parsers(raw, rng.choice(["", "1.2.3", "9" * 40, "x"]))
+    for _ in range(1000):
+        raw = list(seed)
+        for _ in range(rng.randint(1, 20)):
+            i, j = sorted(rng.randrange(len(raw) + 1) for _ in range(2))
+            action = rng.random()
+            if action < 0.4:
+                del raw[i:j]
+            elif action < 0.7:
+                raw[i:i] = raw[i:j]
+            else:
+                raw[i:i] = rng.choice(alphabet)
+        _check_unifi_parsers("".join(raw), "10.2.50")
+
+
+def test_unifi_families_cover_their_models():
+    """A bulletin naming 'Dream Machines' must reach a UDM-Pro owner (filter, version and advice)."""
+    line = ("Dream Machines, Enterprise Firewalls, Dream Routers, Cloud Gateways, and Dream Wall "
+            "(Version 5.1.26 and earlier)")
+    text = "\n".join(["Affected Products:", line, "Mitigation:",
+                      "Update your Dream Machines, Enterprise Firewalls, Dream Routers, Cloud Gateways, and Dream Wall "
+                      "to Version 5.1.31 or later.", "Impact:", "Base Score: 7.5 High", "CVE: CVE-2099-1201"])
+    v = monitor.vulns_from_unifi_item("Security Advisory Bulletin 995", "", text.replace("\n", "<br>"))[0]
+    assert monitor.is_watched(v, ["UDM-Pro"])
+    assert monitor.version_status(v, {"udmpro": "5.1.20"}) == "affected"
+    assert monitor.version_status(v, {"udmpro": "5.1.31"}) == "not_affected"
+    assert "UDM-Pro 5.1.20 → **5.1.31**" in monitor.advice(v, {"udmpro": "5.1.20"})
+
+
+@pytest.mark.parametrize("summary, title", [
+    ("A malicious actor with access to the network could exploit an Out-of-bounds Write vulnerability found in "
+     "certain gateways.", "Out-of-bounds Write (Bulletin 994)"),
+    ("A malicious actor could exploit a series of authenticated SQL Injection vulnerabilities found in X.",
+     "SQL Injection (Bulletin 994)"),
+    ("Some text without the usual wording.", "Security Advisory Bulletin 994"),
+])
+def test_unifi_title_names_the_flaw(summary, title):
+    text = "<br>".join([summary, "Affected Products:", "UniFi Talk Application (Version 5.2.7 and earlier)",
+                        "Impact:", "Base Score: 5.0 Medium", "CVE: CVE-2099-1301"])
+    assert monitor.vulns_from_unifi_item("Security Advisory Bulletin 994", "", text)[0].title == title

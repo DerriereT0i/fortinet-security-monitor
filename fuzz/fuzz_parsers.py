@@ -38,6 +38,18 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 (name required by Atheris)
     # Advisory text cleanup.
     assert isinstance(monitor._html_to_text(rest), str)
 
+    # Ubiquiti bulletins: HTML -> text -> issue blocks, and single affected / mitigation lines.
+    text = monitor.unifi_text(rest)
+    assert isinstance(text, str)
+    for block in monitor.parse_unifi_bulletin(text) + monitor.parse_unifi_bulletin(rest):
+        for _label, _models, unifi_rng in block["affected"]:
+            assert isinstance(monitor.in_range(version, unifi_rng), bool)
+    affected = monitor.parse_unifi_affected(range_text)
+    if affected is not None:
+        assert isinstance(monitor.in_range(version, affected[2]), bool)
+    mitigation = monitor.parse_unifi_mitigation(range_text)
+    assert mitigation is None or isinstance(mitigation[2], str)
+
 
 def main() -> None:
     atheris.Setup(sys.argv, TestOneInput)
