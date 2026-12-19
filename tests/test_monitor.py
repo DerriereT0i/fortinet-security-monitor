@@ -3,7 +3,9 @@
 All data below is fictitious (CVE-2099-*, FG-IR-99-*, example.invalid).
 """
 
+import dataclasses
 import json
+import re
 from datetime import datetime, timezone
 
 import pytest
@@ -603,3 +605,234 @@ def test_run_sends_one_digest_but_keeps_kev_alerts_separate(cfg):
     assert titles[0] == "📋 2 new Fortinet advisories"
     assert len(titles) == 2 and "XSS in FortiMail" in titles[1]  # the KEV one has its own alert
     assert {"FG-IR-99-001", "FG-IR-99-004", "FG-IR-99-003"} <= set(monitor.load_seen(cfg.seen_file))
+
+
+# ── Vendors (a fictitious second vendor proves the multi-vendor mechanics) ────
+ACME_FEED_URL = "https://acme.example.invalid/advisories.json"
+
+
+def fetch_acme(cfg, now=None, session=requests, sleep=None):
+    data = monitor.http_get(session, ACME_FEED_URL, sleep=sleep, what="Acme feed").json()
+    return [Vuln(id=a["id"], cves=a["cves"], title=a["title"], severity="HIGH", score=7.5, products=a["products"],
+                 advisory=(a["id"], f"https://acme.example.invalid/{a['id']}"), source="acme-psirt")
+            for a in data]
+
+
+ACME = monitor.Vendor(
+    key="acme", name="Acme", advisory_source="acme-psirt", fetch_advisories=fetch_acme, source_name="Acme PSIRT",
+    advisory_label={"en": "Acme advisory", "fr": "Avis Acme"}, nvd_keyword="acme", kev_vendor="Acme",
+    product_hint=lambda name: name.startswith("acme"),
+    advisory_url_re=re.compile(r"https://acme\.example\.invalid/(ACME-[0-9]+)"),
+    default_products=("AcmeOS",), aliases={"acmebox": "acmeos"},
+)
+
+ACME_FEED = [{"id": "ACME-1", "cves": ["CVE-2099-0501"], "title": "Overflow in AcmeOS", "products": ["AcmeOS"]}]
+
+
+@pytest.fixture
+def acme(monkeypatch):
+    monkeypatch.setitem(monitor.VENDORS_REGISTRY, "acme", ACME)
+    return ACME
+
+
+class VendorSession(FakeSession):
+    """FakeSession that answers NVD per keywordSearch: {keyword: response or exception}."""
+
+    def __init__(self, routes=None, nvd=None):
+        super().__init__(routes)
+        self.nvd = nvd or {}
+
+    def get(self, url, params=None, headers=None, timeout=None):
+        if url.startswith(monitor.NVD_URL):
+            self.gets.append((url, params))
+            resp = self.nvd.get(params["keywordSearch"], requests.ConnectionError("down"))
+            if isinstance(resp, Exception):
+                raise resp
+            return resp
+        return super().get(url, params, headers, timeout)
+
+
+def nvd_page(*items):
+    return FakeResponse(payload={"totalResults": len(items), "vulnerabilities": list(items)})
+
+
+def test_config_vendors(acme):
+    assert Config.from_env({"DRY_RUN": "true"}).vendors == ["fortinet"]
+    cfg = Config.from_env({"DRY_RUN": "true", "VENDORS": "Fortinet, ACME, fortinet"})
+    assert cfg.vendors == ["fortinet", "acme"]
+    with pytest.raises(ConfigError, match="VENDORS"):
+        Config.from_env({"DRY_RUN": "true", "VENDORS": "fortinet, nobody"})
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("vendor", ["vendor"]), ("FortiGuard", ["fortiguard"]), ("nvd", ["nvd"]), ("vendor, nvd", ["vendor", "nvd"]),
+])
+def test_config_sources_accepts_vendor_alias_and_nvd(raw, expected):
+    assert Config.from_env({"DRY_RUN": "true", "SOURCES": raw}).sources == expected
+    assert Config().sources == ["vendor"]
+
+
+def test_config_sources_rejects_unknown():
+    with pytest.raises(ConfigError, match="SOURCES"):
+        Config.from_env({"DRY_RUN": "true", "SOURCES": "vendor, bogus"})
+
+
+@pytest.mark.parametrize("sources", [["vendor"], ["fortiguard"]])
+def test_collect_fortiguard_is_an_alias_of_vendor(cfg, sources):
+    cfg.sources = sources
+    vulns = monitor.collect(cfg, now=NOW, session=FakeSession(routes()))
+    assert [v.id for v in vulns] == ["FG-IR-99-001", "FG-IR-99-003"]
+    assert {v.vendor for v in vulns} == {"fortinet"}
+
+
+def test_products_for_attaches_entries_to_vendors(acme):
+    cfg = Config()
+    assert monitor.products_for(cfg, "fortinet") == monitor.DEFAULT_PRODUCTS
+    assert monitor.products_for(cfg, "acme") == ["AcmeOS"]  # no Acme entry: its defaults
+    cfg.products = ["FortiOS", "AcmeBox", "SSL-VPN"]  # SSL-VPN matches no vendor: applies to all
+    assert monitor.products_for(cfg, "fortinet") == ["FortiOS", "SSL-VPN"]
+    assert monitor.products_for(cfg, "acme") == ["AcmeBox", "SSL-VPN"]
+    cfg.products = ["FortiGate"]
+    assert monitor.products_for(cfg, "acme") == ["AcmeOS"]
+    assert monitor.products_for(cfg, "fortinet") == ["FortiGate"]
+
+
+def test_products_for_empty_defaults_means_every_product(monkeypatch):
+    monkeypatch.setitem(monitor.VENDORS_REGISTRY, "acme",
+                        dataclasses.replace(ACME, default_products=()))
+    cfg = Config()
+    assert monitor.products_for(cfg, "acme") == []
+    assert monitor.is_watched(Vuln(id="X", products=["AcmeRouter"]), monitor.products_for(cfg, "acme"))
+
+
+def test_norm_product_uses_every_vendor_alias(acme):
+    assert monitor.norm_product("FortiGate") == "fortios"
+    assert monitor.norm_product("Acme Box") == "acmeos"
+    aliases = [k for v in monitor.VENDORS_REGISTRY.values() for k in v.aliases]
+    assert len(aliases) == len(set(aliases))
+
+
+def test_collect_two_vendors(cfg, acme):
+    cfg.vendors = ["fortinet", "acme"]
+    r = routes()
+    r[ACME_FEED_URL] = FakeResponse(payload=ACME_FEED)
+    vulns = monitor.collect(cfg, now=NOW, session=VendorSession(r))
+    assert [(v.id, v.vendor) for v in vulns] == [
+        ("FG-IR-99-001", "fortinet"), ("FG-IR-99-003", "fortinet"), ("ACME-1", "acme")]
+
+
+def test_collect_falls_back_to_nvd_per_vendor(cfg, acme):
+    cfg.vendors = ["fortinet", "acme"]
+    r = routes()
+    r[ACME_FEED_URL] = requests.ConnectionError("down")
+    acme_item = make_nvd_item("CVE-2099-0502", "A flaw in AcmeOS")
+    acme_item["cve"]["references"] = [{"url": "https://acme.example.invalid/ACME-2"}]
+    session = VendorSession(r, nvd={"acme": nvd_page(acme_item)})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    by_id = {v.id: v for v in vulns}
+    assert set(by_id) == {"FG-IR-99-001", "FG-IR-99-003", "CVE-2099-0502"}
+    acme_vuln = by_id["CVE-2099-0502"]
+    assert acme_vuln.vendor == "acme" and acme_vuln.advisory == ("ACME-2", "https://acme.example.invalid/ACME-2")
+    assert [p["keywordSearch"] for u, p in session.gets if u == monitor.NVD_URL] == ["acme"]  # Fortinet did not fail
+
+
+def test_collect_one_vendor_failing_is_not_an_error(cfg, acme):
+    cfg.vendors = ["fortinet", "acme"]
+    r = routes()
+    r[ACME_FEED_URL] = requests.ConnectionError("down")
+    vulns = monitor.collect(cfg, now=NOW, session=VendorSession(r))  # Acme feed and Acme NVD both down
+    assert {v.vendor for v in vulns} == {"fortinet"}
+
+
+def test_collect_raises_when_every_vendor_fails(cfg, acme):
+    cfg.vendors = ["fortinet", "acme"]
+    session = VendorSession({monitor.FORTIGUARD_RSS_URL: requests.ConnectionError("down"),
+                             ACME_FEED_URL: requests.ConnectionError("down")})
+    with pytest.raises(monitor.SourceError, match="Fortinet: .*Acme: "):
+        monitor.collect(cfg, now=NOW, session=session)
+
+
+def test_fetch_nvd_cves_uses_vendor_keyword(cfg, acme):
+    session = VendorSession(nvd={"acme": nvd_page(make_nvd_item())})
+    assert len(monitor.fetch_nvd_cves(cfg, acme, now=NOW, session=session)) == 1
+    assert session.gets[0][1]["keywordSearch"] == "acme"
+
+
+def test_fetch_kev_filters_by_vendor(acme):
+    feed = kev_feed(("CVE-2099-0001", "Fortinet", "2099-01-09"), ("CVE-2099-0501", "ACME", "2099-01-09"),
+                    ("CVE-2099-0777", "Other", "2099-01-09"))
+    session = FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)})
+    default = monitor.fetch_kev(session=session)
+    assert set(default) == {"CVE-2099-0001"} and default["CVE-2099-0001"]["vendor"] == "fortinet"
+    both = monitor.fetch_kev(session=session, vendors=["fortinet", "acme"])
+    assert {k: v["vendor"] for k, v in both.items()} == {"CVE-2099-0001": "fortinet", "CVE-2099-0501": "acme"}
+
+
+def test_build_alert_names_the_vendor_source(acme):
+    v = Vuln(id="ACME-1", cves=["CVE-2099-0501"], source="acme-psirt", vendor="acme",
+             advisory=("ACME-1", "https://acme.example.invalid/ACME-1"))
+    embed = monitor.build_alert(v, now=NOW).embed
+    links = {f["name"]: f["value"] for f in embed["fields"]}["Links"]
+    assert embed["author"]["name"] == "Acme PSIRT · ACME-1"
+    assert "[Acme advisory](https://acme.example.invalid/ACME-1)" in links
+    assert embed["footer"]["text"] == "Fortinet Security Monitor"
+    fr = monitor.build_alert(v, now=NOW, lang="fr").embed
+    assert "[Avis Acme](" in {f["name"]: f["value"] for f in fr["fields"]}["Liens"]
+
+
+def test_build_alert_fortinet_texts_unchanged():
+    fr = monitor.build_alert(advisory_vuln(), now=NOW, lang="fr").embed
+    assert "[Avis FortiGuard](https://fortiguard.fortinet.com/psirt/FG-IR-99-001)" in fr["fields"][-1]["value"]
+    nvd = monitor.build_alert(Vuln(id="CVE-2099-0001", cves=["CVE-2099-0001"], source="nvd"), now=NOW).embed
+    assert nvd["author"]["name"] == "NVD · CVE-2099-0001"
+
+
+def test_build_digest_titles_per_vendor(acme):
+    fortinet = (Vuln(id="FG-IR-99-001", severity="HIGH"), "unknown")
+    other = (Vuln(id="ACME-1", severity="HIGH", vendor="acme"), "unknown")
+    assert monitor.build_digest([fortinet], now=NOW).title == "📋 1 new Fortinet advisories"
+    assert monitor.build_digest([other], now=NOW).title == "📋 1 new Acme advisories"
+    assert monitor.build_digest([fortinet, other], now=NOW).title == "📋 2 new security advisories (Fortinet & Acme)"
+    assert (monitor.build_digest([fortinet, other], lang="fr", now=NOW).title
+            == "📋 2 nouveaux avis de sécurité (Fortinet & Acme)")
+    assert monitor.build_digest([fortinet], lang="fr", now=NOW).title == "📋 1 nouveaux avis Fortinet"
+
+
+@pytest.mark.parametrize("vendors,lang,expected", [
+    (["fortinet"], "en", "✅ Fortinet scan OK: nothing new in the last 3 day(s) (0 IDs tracked)."),
+    (["fortinet"], "fr", "✅ Analyse Fortinet OK : rien de nouveau ces 3 dernier(s) jour(s) (0 identifiants suivis)."),
+    (["fortinet", "acme"], "en", "✅ Fortinet & Acme scan OK: nothing new in the last 3 day(s) (0 IDs tracked)."),
+    (["fortinet", "acme"], "fr",
+     "✅ Analyse Fortinet & Acme OK : rien de nouveau ces 3 dernier(s) jour(s) (0 identifiants suivis)."),
+])
+def test_scan_ok_names_the_vendors(cfg, acme, vendors, lang, expected):
+    cfg.vendors, cfg.language, cfg.send_ok_message = vendors, lang, True
+    r = routes(rss_content=rss([]))
+    r[ACME_FEED_URL] = FakeResponse(payload=[])
+    session = VendorSession(r)
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    assert session.posts == [{"content": expected}]
+
+
+def test_vendor_names():
+    assert monitor.vendor_names(["fortinet"]) == "Fortinet"
+    assert monitor.vendor_names(["fortinet", "b", "c"]) == "Fortinet, b & c"
+
+
+RSS_ITEMS_FORTIMAIL = ("FG-IR-99-003", "XSS in FortiMail", "CVE-2099-0003 cross-site scripting in FortiMail",
+                       "Fri, 09 Jan 2099 00:00:00 -0700", None)
+
+
+def test_run_two_vendors_filters_each_with_its_products_and_kev(cfg, acme):
+    cfg.vendors = ["fortinet", "acme"]
+    cfg.products = ["FortiMail"]  # Acme has no entry: its default products (AcmeOS) apply
+    feed = ACME_FEED + [{"id": "ACME-3", "cves": ["CVE-2099-0503"], "title": "Bug in AcmeRouter",
+                         "products": ["AcmeRouter"]}]
+    kev = kev_feed(("CVE-2099-0504", "Acme", "2099-01-09"), ("CVE-2099-0777", "Other", "2099-01-09"))
+    kev["vulnerabilities"][0]["vulnerabilityName"] = "AcmeOS command injection"  # no CVE.org record: KEV text
+    r = routes(rss_content=rss([RSS_ITEMS_FORTIMAIL]), kev=kev)
+    r[ACME_FEED_URL] = FakeResponse(payload=feed)
+    session = VendorSession(r)
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    sent = {p["embeds"][0]["author"]["name"] for p in session.posts}
+    assert sent == {"FortiGuard PSIRT · FG-IR-99-003", "Acme PSIRT · ACME-1", "CISA KEV · CVE-2099-0504"}

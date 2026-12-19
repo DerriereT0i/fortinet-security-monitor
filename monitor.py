@@ -8,6 +8,10 @@ are enriched with CISA KEV (known exploited), FIRST EPSS and the affected
 versions, filtered by product, severity and installed version, and sent to
 Discord and/or any service supported by Apprise.
 
+Several vendors can be watched through the VENDORS setting (Fortinet by default):
+each vendor of the registry brings its official advisory source, its NVD keyword,
+its CISA KEV vendor name and its default products.
+
 Notified advisories and CVEs are kept in a small JSON file so that each one is
 announced once, plus once more if it is later added to the CISA KEV catalog.
 
@@ -22,6 +26,7 @@ import os
 import re
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -41,7 +46,8 @@ NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 EPSS_URL = "https://api.first.org/data/v1/epss"
 USER_AGENT = f"fortinet-security-monitor/{__version__} (+https://github.com/DerriereT0i/fortinet-security-monitor)"
 
-SOURCES = ("fortiguard", "nvd")
+SOURCES = ("vendor", "nvd")
+SOURCE_ALIASES = {"fortiguard": "vendor"}  # former name of the official vendor source
 
 DEFAULT_PRODUCTS = [
     "FortiOS", "FortiGate", "FortiManager", "FortiAnalyzer",
@@ -49,7 +55,7 @@ DEFAULT_PRODUCTS = [
     "FortiWeb", "FortiMail", "FortiSIEM",
 ]
 
-# Names people use for their device -> product name used in advisories.
+# Names people use for their device -> product name used in advisories (Fortinet).
 PRODUCT_ALIASES = {"fortigate": "fortios"}
 
 SEVERITY_ORDER = {"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
@@ -121,9 +127,12 @@ def _env_int(env: dict, name: str, default: int, low: int, high: int) -> int:
 
 
 def norm_product(name: str) -> str:
-    """'FortiAnalyzer Cloud' -> 'fortianalyzercloud', 'FortiGate' -> 'fortios'."""
+    """'FortiAnalyzer Cloud' -> 'fortianalyzercloud', 'FortiGate' -> 'fortios' (aliases of every vendor)."""
     key = re.sub(r"[^a-z0-9]", "", name.lower())
-    return PRODUCT_ALIASES.get(key, key)
+    for vendor in VENDORS_REGISTRY.values():
+        if key in vendor.aliases:
+            return vendor.aliases[key]
+    return key
 
 
 def parse_installed_versions(raw: str) -> dict[str, str]:
@@ -146,7 +155,8 @@ class Config:
     callmebot_phone: str = ""
     callmebot_apikey: str = ""
     notify_urls: list[str] = field(default_factory=list)
-    sources: list[str] = field(default_factory=lambda: ["fortiguard"])
+    vendors: list[str] = field(default_factory=lambda: ["fortinet"])
+    sources: list[str] = field(default_factory=lambda: ["vendor"])
     products: list[str] = field(default_factory=lambda: list(DEFAULT_PRODUCTS))
     installed_versions: dict[str, str] = field(default_factory=dict)
     min_severity: str = "LOW"
@@ -183,11 +193,19 @@ class Config:
             except ImportError as exc:
                 raise ConfigError("NOTIFY_URLS needs the optional 'apprise' package (pip install apprise)") from exc
 
+        vendors = list(dict.fromkeys(v.strip().lower() for v in env.get("VENDORS", "").split(",") if v.strip()))
+        if vendors:
+            unknown = [v for v in vendors if v not in VENDORS_REGISTRY]
+            if unknown:
+                raise ConfigError(f"VENDORS accepts {', '.join(VENDORS_REGISTRY)}, got '{', '.join(unknown)}'")
+            cfg.vendors = vendors
+
         sources = [s.strip().lower() for s in env.get("SOURCES", "").split(",") if s.strip()]
         if sources:
-            unknown = [s for s in sources if s not in SOURCES]
+            unknown = [s for s in sources if s not in SOURCES and s not in SOURCE_ALIASES]
             if unknown:
-                raise ConfigError(f"SOURCES accepts {', '.join(SOURCES)}, got '{', '.join(unknown)}'")
+                raise ConfigError(f"SOURCES accepts {', '.join(SOURCES)} (fortiguard = vendor), "
+                                  f"got '{', '.join(unknown)}'")
             cfg.sources = sources
 
         products = env.get("WATCHED_PRODUCTS", "").strip()
@@ -255,6 +273,7 @@ class Vuln:
     kev: dict | None = None
     source: str = ""
     fixes: list[dict] = field(default_factory=list)  # {product, name, branch, fixed, upcoming, text}
+    vendor: str = "fortinet"  # key in VENDORS_REGISTRY
 
     @property
     def keys(self) -> list[str]:
@@ -532,14 +551,83 @@ def fetch_fortiguard(cfg: Config, now: datetime | None = None, session=requests,
     return vulns
 
 
+# ── Vendors ───────────────────────────────────────────────────────────────────
+@dataclass(frozen=True)
+class Vendor:
+    """Everything that is specific to one vendor. Adding a vendor = one registry entry (+ its parsers)."""
+
+    key: str  # value used in VENDORS and in Vuln.vendor
+    name: str  # display name in messages
+    advisory_source: str  # Vuln.source of its official advisories
+    fetch_advisories: Callable[..., list[Vuln]]  # (cfg, now=, session=, sleep=) -> list[Vuln]; raises SourceError
+    source_name: str  # display name of the official source (alert author)
+    advisory_label: dict[str, str]  # link text per language
+    nvd_keyword: str  # NVD keywordSearch
+    kev_vendor: str  # CISA KEV vendorProject (case-insensitive)
+    product_hint: Callable[[str], bool]  # True if a normalised product name belongs to this vendor
+    advisory_url_re: re.Pattern  # finds the advisory in NVD / CVE.org references; group(1) = advisory ID
+    advisory_url: str = ""  # advisory link built from the ID ('{}'); empty = keep the reference URL
+    default_products: tuple[str, ...] = ()  # watched when WATCHED_PRODUCTS names none of them; empty = all
+    aliases: dict[str, str] = field(default_factory=dict)  # normalised device name -> advisory product name
+
+
+VENDORS_REGISTRY: dict[str, Vendor] = {
+    "fortinet": Vendor(
+        key="fortinet",
+        name="Fortinet",
+        advisory_source="fortiguard",
+        fetch_advisories=fetch_fortiguard,
+        source_name="FortiGuard PSIRT",
+        advisory_label={"en": "FortiGuard advisory", "fr": "Avis FortiGuard"},
+        nvd_keyword="fortinet",
+        kev_vendor="fortinet",
+        product_hint=lambda name: name.startswith("forti"),
+        advisory_url_re=FORTIGUARD_URL_RE,
+        advisory_url="https://fortiguard.fortinet.com/psirt/{}",
+        default_products=tuple(DEFAULT_PRODUCTS),
+        aliases=PRODUCT_ALIASES,
+    ),
+}
+
+
+def get_vendor(key: str) -> Vendor:
+    """The registry entry for `key`, Fortinet if unknown."""
+    return VENDORS_REGISTRY.get(key) or VENDORS_REGISTRY["fortinet"]
+
+
+def vendor_names(keys: list[str]) -> str:
+    """['fortinet'] -> 'Fortinet', three vendors -> 'A, B & C'."""
+    names = [VENDORS_REGISTRY[k].name if k in VENDORS_REGISTRY else k for k in keys]
+    return " & ".join([", ".join(names[:-1]), names[-1]]) if len(names) > 1 else "".join(names)
+
+
+def product_owner(name: str) -> str | None:
+    """Key of the vendor a WATCHED_PRODUCTS entry belongs to, or None if it matches no vendor."""
+    key = norm_product(name)
+    return next((v.key for v in VENDORS_REGISTRY.values() if v.product_hint(key)), None)
+
+
+def products_for(cfg: Config, vendor_key: str) -> list[str]:
+    """Watched products of one vendor: its WATCHED_PRODUCTS entries plus the entries that match no
+    vendor; its default products when there are none. An empty list means every product."""
+    if not cfg.products:
+        return []
+    mine = [p for p in cfg.products if product_owner(p) in (vendor_key, None)]
+    if mine:
+        return mine
+    vendor = VENDORS_REGISTRY.get(vendor_key)
+    return list(vendor.default_products) if vendor else []
+
+
 # ── CVE.org (CVE 5 records) ───────────────────────────────────────────────────
-def vuln_from_cve5(record: dict) -> Vuln:
+def vuln_from_cve5(record: dict, vendor: Vendor | None = None) -> Vuln:
+    vendor = vendor or VENDORS_REGISTRY["fortinet"]
     meta = record.get("cveMetadata", {})
     containers = record.get("containers", {})
     cna = containers.get("cna", {})
     cve_id = meta.get("cveId", "")
     v = Vuln(id=cve_id, cves=[cve_id], source="cve.org", title=cna.get("title", ""),
-             published=(meta.get("datePublished") or "")[:10])
+             published=(meta.get("datePublished") or "")[:10], vendor=vendor.key)
     v.description = next(
         (d.get("value", "") for d in cna.get("descriptions", []) if d.get("lang", "").startswith("en")), "")
     for metric in cna.get("metrics", []) + [m for adp in containers.get("adp", []) for m in adp.get("metrics", [])]:
@@ -565,7 +653,7 @@ def vuln_from_cve5(record: dict) -> Vuln:
             v.affected.append((norm_product(product), rng))
     v.references = [r.get("url", "") for r in cna.get("references", []) if r.get("url")]
     for url in v.references:
-        m = FORTIGUARD_URL_RE.match(url)
+        m = vendor.advisory_url_re.match(url)
         if m:
             v.advisory = (m.group(1).upper(), url)
             break
@@ -581,8 +669,10 @@ def fetch_cve_record(cve_id: str, session=requests, sleep=None) -> dict | None:
 
 
 # ── CISA KEV ──────────────────────────────────────────────────────────────────
-def fetch_kev(session=requests, sleep=None) -> dict[str, dict] | None:
-    """Fortinet entries of the CISA KEV catalog as {cve: info}, or None if unavailable."""
+def fetch_kev(session=requests, sleep=None, vendors: list[str] | None = None) -> dict[str, dict] | None:
+    """Entries of the CISA KEV catalog for the given vendor keys (default: Fortinet) as {cve: info},
+    or None if unavailable. info["vendor"] is the vendor key."""
+    wanted = {VENDORS_REGISTRY[k].kev_vendor.lower(): k for k in (vendors or ["fortinet"])}
     try:
         data = http_get(session, KEV_URL, attempts=2, sleep=sleep, what="CISA KEV").json()
     except (SourceError, ValueError) as exc:
@@ -595,15 +685,17 @@ def fetch_kev(session=requests, sleep=None) -> dict[str, dict] | None:
             "name": v.get("vulnerabilityName"),
             "description": v.get("shortDescription", ""),
             "ransomware": v.get("knownRansomwareCampaignUse"),
+            "vendor": wanted[str(v.get("vendorProject", "")).lower()],
         }
         for v in data.get("vulnerabilities", [])
-        if str(v.get("vendorProject", "")).lower() == "fortinet" and v.get("cveID")
+        if str(v.get("vendorProject", "")).lower() in wanted and v.get("cveID")
     }
 
 
 # ── NVD (optional / fallback) ─────────────────────────────────────────────────
-def fetch_fortinet_cves(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[dict]:
-    """Return raw NVD items for Fortinet CVEs modified during the last `cfg.days_back` days."""
+def fetch_nvd_cves(cfg: Config, vendor: Vendor, now: datetime | None = None, session=requests,
+                   sleep=None) -> list[dict]:
+    """Return raw NVD items for the vendor's CVEs modified during the last `cfg.days_back` days."""
     sleep = sleep or time.sleep
     now = now or datetime.now(timezone.utc)
     start = now - timedelta(days=cfg.days_back)
@@ -612,7 +704,7 @@ def fetch_fortinet_cves(cfg: Config, now: datetime | None = None, session=reques
     start_index = 0
     while True:
         params = {
-            "keywordSearch": "fortinet",
+            "keywordSearch": vendor.nvd_keyword,
             "lastModStartDate": start.strftime("%Y-%m-%dT%H:%M:%S.000"),
             "lastModEndDate": now.strftime("%Y-%m-%dT%H:%M:%S.000"),
             "resultsPerPage": NVD_PAGE_SIZE,
@@ -630,6 +722,11 @@ def fetch_fortinet_cves(cfg: Config, now: datetime | None = None, session=reques
         if not page or start_index >= total:
             return results
         sleep(6 if not cfg.nvd_api_key else 1)  # NVD public rate limit
+
+
+def fetch_fortinet_cves(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[dict]:
+    """Backwards-compatible name: NVD items for Fortinet."""
+    return fetch_nvd_cves(cfg, VENDORS_REGISTRY["fortinet"], now=now, session=session, sleep=sleep)
 
 
 def parse_severity(cve_item: dict) -> tuple[str, float]:
@@ -655,12 +752,13 @@ def cpe_matches(cve_item: dict) -> list[dict]:
     return out
 
 
-def vuln_from_nvd(cve_item: dict) -> Vuln:
+def vuln_from_nvd(cve_item: dict, vendor: Vendor | None = None) -> Vuln:
+    vendor = vendor or VENDORS_REGISTRY["fortinet"]
     cve = cve_item.get("cve", {})
     cve_id = cve.get("id", "")
     severity, score = parse_severity(cve_item)
     v = Vuln(id=cve_id, cves=[cve_id], source="nvd", severity=severity, score=score,
-             published=cve.get("published", "")[:10])
+             published=cve.get("published", "")[:10], vendor=vendor.key)
     v.description = next((d.get("value", "") for d in cve.get("descriptions", []) if d.get("lang") == "en"), "")
     keys = {"versionStartIncluding": "start_incl", "versionStartExcluding": "start_excl",
             "versionEndIncluding": "end_incl", "versionEndExcluding": "end_excl"}
@@ -681,9 +779,10 @@ def vuln_from_nvd(cve_item: dict) -> Vuln:
         v.affected.append((norm_product(product), rng))
     v.references = [r.get("url", "") for r in cve.get("references", []) if r.get("url")]
     for url in v.references:
-        m = FORTIGUARD_URL_RE.match(url)
+        m = vendor.advisory_url_re.match(url)
         if m:
-            v.advisory = (m.group(1).upper(), f"https://fortiguard.fortinet.com/psirt/{m.group(1).upper()}")
+            adv_id = m.group(1).upper()
+            v.advisory = (adv_id, vendor.advisory_url.format(adv_id) if vendor.advisory_url else url)
             break
     if cve.get("cisaExploitAdd"):
         v.kev = {"added": cve.get("cisaExploitAdd"), "due": cve.get("cisaActionDue"),
@@ -693,13 +792,15 @@ def vuln_from_nvd(cve_item: dict) -> Vuln:
 
 # ── Collection and filters ────────────────────────────────────────────────────
 def collect(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
-    """Query the configured sources. Falls back to NVD if FortiGuard fails.
+    """Query the configured sources of every configured vendor. A vendor whose official source
+    fails falls back to NVD.
 
-    Raises SourceError only when every source failed.
+    Raises SourceError only when every source of every vendor failed.
     """
     vulns: list[Vuln] = []
     covered: set[str] = set()
-    sources = list(cfg.sources)
+    wanted = [SOURCE_ALIASES.get(s, s) for s in cfg.sources]
+    attempts = 0
     errors = []
 
     def add(v: Vuln) -> None:
@@ -708,28 +809,37 @@ def collect(cfg: Config, now: datetime | None = None, session=requests, sleep=No
         covered.update(v.cves)
         vulns.append(v)
 
-    if "fortiguard" in sources:
-        try:
-            found = fetch_fortiguard(cfg, now=now, session=session, sleep=sleep)
-            print(f"[FortiGuard] {len(found)} advisory(ies) published in the last {cfg.days_back} day(s).")
-            for v in found:
-                add(v)
-        except SourceError as exc:
-            errors.append(str(exc))
-            print(f"[WARN] {exc}")
-            if "nvd" not in sources:
-                print("[WARN] Falling back to NVD.")
-                sources.append("nvd")
-    if "nvd" in sources:
-        try:
-            items = fetch_fortinet_cves(cfg, now=now, session=session, sleep=sleep)
-            print(f"[NVD] {len(items)} Fortinet CVE(s) updated in the last {cfg.days_back} day(s).")
-            for item in items:
-                add(vuln_from_nvd(item))
-        except SourceError as exc:
-            errors.append(str(exc))
-            print(f"[WARN] {exc}")
-    if errors and len(errors) >= len(sources):
+    def failed(vendor: Vendor, exc: SourceError) -> None:
+        errors.append(f"{vendor.name}: {exc}")
+        print(f"[WARN] [{vendor.name}] {exc}")
+
+    for key in cfg.vendors:
+        vendor = VENDORS_REGISTRY[key]
+        sources = list(wanted)
+        if "vendor" in sources:
+            attempts += 1
+            try:
+                found = vendor.fetch_advisories(cfg, now=now, session=session, sleep=sleep)
+                print(f"[{vendor.name}] {vendor.source_name}: {len(found)} advisory(ies) published "
+                      f"in the last {cfg.days_back} day(s).")
+                for v in found:
+                    v.vendor, v.source = vendor.key, v.source or vendor.advisory_source
+                    add(v)
+            except SourceError as exc:
+                failed(vendor, exc)
+                if "nvd" not in sources:
+                    print(f"[WARN] [{vendor.name}] Falling back to NVD.")
+                    sources.append("nvd")
+        if "nvd" in sources:
+            attempts += 1
+            try:
+                items = fetch_nvd_cves(cfg, vendor, now=now, session=session, sleep=sleep)
+                print(f"[{vendor.name}] NVD: {len(items)} CVE(s) updated in the last {cfg.days_back} day(s).")
+                for item in items:
+                    add(vuln_from_nvd(item, vendor))
+            except SourceError as exc:
+                failed(vendor, exc)
+    if errors and len(errors) >= attempts:
         raise SourceError("; ".join(errors))
     return vulns
 
@@ -784,9 +894,9 @@ TEXTS = {
         "products": "Products",
         "your_version": "Your version",
         "links": "Links",
-        "advisory": "FortiGuard advisory",
-        "scan_ok": "✅ Fortinet scan OK: nothing new in the last {days} day(s) ({tracked} IDs tracked).",
-        "digest_title": "📋 {n} new Fortinet advisories",
+        "scan_ok": "✅ {vendors} scan OK: nothing new in the last {days} day(s) ({tracked} IDs tracked).",
+        "digest_title": "📋 {n} new {vendor} advisories",
+        "digest_title_multi": "📋 {n} new security advisories ({vendors})",
         "digest_more": "… and {n} more",
         "no_desc": "No description available.",
         "colon": ":",
@@ -808,17 +918,17 @@ TEXTS = {
         "products": "Produits",
         "your_version": "Votre version",
         "links": "Liens",
-        "advisory": "Avis FortiGuard",
-        "scan_ok": "✅ Analyse Fortinet OK : rien de nouveau ces {days} dernier(s) jour(s) "
+        "scan_ok": "✅ Analyse {vendors} OK : rien de nouveau ces {days} dernier(s) jour(s) "
                    "({tracked} identifiants suivis).",
-        "digest_title": "📋 {n} nouveaux avis Fortinet",
+        "digest_title": "📋 {n} nouveaux avis {vendor}",
+        "digest_title_multi": "📋 {n} nouveaux avis de sécurité ({vendors})",
         "digest_more": "… et {n} autres",
         "no_desc": "Pas de description disponible.",
         "colon": " :",
     },
 }
 
-SOURCE_NAMES = {"fortiguard": "FortiGuard PSIRT", "nvd": "NVD", "cisa-kev": "CISA KEV", "cve.org": "CVE.org"}
+SOURCE_NAMES = {"nvd": "NVD", "cisa-kev": "CISA KEV", "cve.org": "CVE.org"}  # + each vendor's source_name
 
 
 @dataclass
@@ -888,6 +998,7 @@ def build_alert(vuln: Vuln, epss: tuple[float, float] | None = None, version: st
     """Build the message for one advisory, in English or French."""
     now = now or datetime.now(timezone.utc)
     t = TEXTS[lang]
+    vendor = get_vendor(vuln.vendor)
     emoji = SEVERITY_EMOJI.get(vuln.severity, chr(0x26AA))
     sev = t["sev"].get(vuln.severity, vuln.severity)
     product = vuln.products[0] if vuln.products else ""
@@ -917,13 +1028,15 @@ def build_alert(vuln: Vuln, epss: tuple[float, float] | None = None, version: st
                        "inline": False})
     if vuln.cves and vuln.cves != [vuln.id]:
         fields.append({"name": "CVE", "value": _truncate(cves, 1024), "inline": False})
-    links = [f"[{t['advisory']}]({url})" if vuln.advisory else f"[NVD]({url})"]
+    links = [f"[{vendor.advisory_label[lang]}]({url})" if vuln.advisory else f"[NVD]({url})"]
     if vuln.advisory and vuln.cves:
         links.append(f"[NVD](https://nvd.nist.gov/vuln/detail/{vuln.cves[0]})")
     fields.append({"name": t["links"], "value": " · ".join(links), "inline": False})
 
+    source = vendor.source_name if vuln.source == vendor.advisory_source else SOURCE_NAMES.get(
+        vuln.source, vuln.source or vendor.name)
     embed = {
-        "author": {"name": f"{SOURCE_NAMES.get(vuln.source, vuln.source or 'Fortinet')} · {vuln.id}", "url": url},
+        "author": {"name": f"{source} · {vuln.id}", "url": url},
         "title": title,
         "url": url,
         "description": _truncate("\n\n".join(x for x in (banner, desc, what) if x), 4096),
@@ -967,7 +1080,11 @@ def build_digest(items: list[tuple[Vuln, str]], lang: str = "en", now: datetime 
         lines.append(line)
     if len(order) > limit:
         lines.append(t["digest_more"].format(n=len(order) - limit))
-    title = t["digest_title"].format(n=len(items))
+    vendors = list(dict.fromkeys(v.vendor for v, _ in items))
+    if len(vendors) > 1:
+        title = t["digest_title_multi"].format(n=len(items), vendors=vendor_names(vendors))
+    else:
+        title = t["digest_title"].format(n=len(items), vendor=get_vendor(vendors[0] if vendors else "").name)
     worst = order[0][0].severity if order else "UNKNOWN"
     embed = {
         "title": title,
@@ -1057,18 +1174,19 @@ def run(cfg: Config, session=requests, now: datetime | None = None) -> int:
         print(f"[ERROR] every source failed: {exc}")
         return 1
 
-    kev = fetch_kev(session=session)
+    kev = fetch_kev(session=session, vendors=cfg.vendors)
     if kev is not None:
         for v in vulns:
             hit = next((kev[c] for c in v.cves if c in kev), None)
             v.kev = hit or v.kev
-        # Fortinet CVEs recently added to KEV that no advisory of the window covers.
+        # CVEs of the watched vendors recently added to KEV that no advisory of the window covers.
         covered = {c for v in vulns for c in v.cves}
         for cve_id, info in sorted(kev.items()):
             if (info.get("added") or "") >= window_start and cve_id not in covered:
                 record = fetch_cve_record(cve_id, session=session)
-                v = vuln_from_cve5(record) if record else Vuln(
-                    id=cve_id, cves=[cve_id], title=info.get("name") or "", description=info.get("description", ""))
+                v = vuln_from_cve5(record, get_vendor(info["vendor"])) if record else Vuln(
+                    id=cve_id, cves=[cve_id], title=info.get("name") or "", description=info.get("description", ""),
+                    vendor=info["vendor"])
                 v.kev, v.source = info, "cisa-kev"
                 vulns.append(v)
 
@@ -1085,7 +1203,7 @@ def run(cfg: Config, session=requests, now: datetime | None = None) -> int:
                     seen[k]["kev"] = True
             skipped += 1
             continue
-        if not is_watched(v, cfg.products):
+        if not is_watched(v, products_for(cfg, v.vendor)):
             print(f"[SKIP] {v.id}: product not watched")
             skipped += 1
             continue
@@ -1145,7 +1263,8 @@ def run(cfg: Config, session=requests, now: datetime | None = None) -> int:
     print(f"\nSummary: {new_count} notified, {skipped} skipped, {errors} error(s).")
 
     if new_count == 0 and errors == 0 and cfg.send_ok_message:
-        title = TEXTS[cfg.language]["scan_ok"].format(days=cfg.days_back, tracked=len(seen))
+        title = TEXTS[cfg.language]["scan_ok"].format(vendors=vendor_names(cfg.vendors), days=cfg.days_back,
+                                                      tracked=len(seen))
         try:
             send_alert(cfg, Alert(title=title, body=title), session=session)
         except requests.RequestException as exc:
