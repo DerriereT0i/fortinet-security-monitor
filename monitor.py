@@ -48,6 +48,7 @@ USER_AGENT = f"fortinet-security-monitor/{__version__} (+https://github.com/Derr
 
 SOURCES = ("vendor", "nvd")
 SOURCE_ALIASES = {"fortiguard": "vendor"}  # former name of the official vendor source
+VENDOR_ALIASES = {"ubiquiti": "unifi"}  # other names accepted in VENDORS
 
 DEFAULT_PRODUCTS = [
     "FortiOS", "FortiGate", "FortiManager", "FortiAnalyzer",
@@ -193,7 +194,8 @@ class Config:
             except ImportError as exc:
                 raise ConfigError("NOTIFY_URLS needs the optional 'apprise' package (pip install apprise)") from exc
 
-        vendors = list(dict.fromkeys(v.strip().lower() for v in env.get("VENDORS", "").split(",") if v.strip()))
+        vendors = list(dict.fromkeys(VENDOR_ALIASES.get(v.strip().lower(), v.strip().lower())
+                                     for v in env.get("VENDORS", "").split(",") if v.strip()))
         if vendors:
             unknown = [v for v in vendors if v not in VENDORS_REGISTRY]
             if unknown:
@@ -274,6 +276,7 @@ class Vuln:
     source: str = ""
     fixes: list[dict] = field(default_factory=list)  # {product, name, branch, fixed, upcoming, text}
     vendor: str = "fortinet"  # key in VENDORS_REGISTRY
+    cvss_vector: str = ""  # CVSS vector of the most severe issue, when the source gives it
 
     @property
     def keys(self) -> list[str]:
@@ -551,6 +554,340 @@ def fetch_fortiguard(cfg: Config, now: datetime | None = None, session=requests,
     return vulns
 
 
+# ── Ubiquiti (Security Advisory Bulletins RSS) ────────────────────────────────
+UBIQUITI_RSS_URL = "https://community.ui.com/rss/releases/Security/f3f45fa2-1784-4594-b48d-28baf317b208"
+UBIQUITI_BULLETIN_RE = re.compile(r"Security[\s-]+Advisory[\s-]+Bulletin[\s-]+([0-9]{1,6})", re.IGNORECASE)
+UBIQUITI_URL_RE = re.compile(r"https?://community\.ui\.com/releases/Security-Advisory-Bulletin-([0-9]{1,6})",
+                             re.IGNORECASE)
+
+# Normalised names of Ubiquiti products and devices (UniFi, UISP, airMAX, EdgeMAX...).
+UNIFI_PRODUCT_PREFIXES = (
+    "unifi", "ubiquiti", "udm", "udr", "udw", "ucg", "uck", "unvr", "unas", "envr", "efg", "efcore", "express",
+    "ubb", "udb", "airmax", "airfiber", "airos", "ltu", "edgemax", "edgeswitch", "edgerouter", "edgeos", "uisp",
+    "wifiman", "uid", "solarpoint", "solarswitch", "ucrm", "dreammachine", "dreamrouter", "dreamwall",
+    "cloudgateway", "cloudkey", "uxg",
+)
+
+# Device families named in some bulletins ('Dream Machines, Cloud Gateways...') -> the models they cover,
+# so that WATCHED_PRODUCTS=UDM-Pro or INSTALLED_VERSIONS=UDM-Pro=... also match those bulletins.
+UNIFI_FAMILIES = {
+    "dreammachines": ("UDM", "UDM-Pro", "UDM-SE", "UDM-Pro-Max", "UDM-Beast"),
+    "dreamrouters": ("UDR", "UDR7", "UDR-5G"),
+    "dreamwall": ("UDW",),
+    "enterprisefirewalls": ("EFG", "EF-Core"),
+    "cloudgateways": ("UCG-Ultra", "UCG-Max", "UCG-Fiber", "UCG-Industrial", "UXG-Pro", "UXG-Lite", "UXG-Max",
+                      "UXG-Enterprise"),
+    "unifigateways": ("UCG-Ultra", "UCG-Max", "UCG-Fiber", "UCG-Industrial", "UXG-Pro", "UXG-Lite", "UXG-Max",
+                      "UXG-Enterprise"),
+    "cloudkeys": ("UCK", "UCK-G2", "UCK-G2-Plus", "UCKP", "UCK-Enterprise"),
+    "networkvideorecorders": ("UNVR", "UNVR-Pro", "UNVR-Instant", "UNVR-G2", "UNVR-G2-Pro"),
+    "enterprisenetworkvideorecorders": ("ENVR", "ENVR-Core"),
+}
+
+_UNIFI_FLAW_RE = re.compile(r"\bexploit\s+(?:a\s+series\s+of\s+|an?\s+|the\s+)?(?:authenticated\s+)?(.{4,90}?)\s+"
+                            r"vulnerabilit", re.IGNORECASE)
+
+# Short names people use -> product name used in the bulletins (UniFi).
+UNIFI_ALIASES = {
+    "unifinetwork": "unifinetworkapplication",
+    "unifiprotect": "unifiprotectapplication",
+    "unifiaccess": "unifiaccessapplication",
+    "unifitalk": "unifitalkapplication",
+    "unificonnect": "unificonnectapplication",
+}
+
+_UNIFI_SUMMARY_RE = re.compile(r"^summary\s+[0-9]+\s+of\s+[0-9]+$", re.IGNORECASE)
+_UNIFI_SECTION_RE = re.compile(
+    r"^(affected products?|affected versions?|mitigations?|impact|reference links?|references?|notes?)\s*:\s*(.*)$",
+    re.IGNORECASE)
+_UNIFI_HEADER_RE = re.compile(r"^(?:overview$|(?:published|updated|version|revision)\s*:|security advisory bulletin\b)",
+                              re.IGNORECASE)
+_UNIFI_RANGE_RE = re.compile(
+    r"\(\s*(?:versions?\s*|v)?([0-9]+(?:\.[0-9]+)*)\s*"
+    r"(?:(and\s+(?:earlier|prior|older|below|lower))|(?:through|thru|to|-|–)\s*v?([0-9]+(?:\.[0-9]+)*))?\s*\)",
+    re.IGNORECASE)
+_UNIFI_UPDATE_RE = re.compile(r"\bupdate\s+(?:your\s+|the\s+)?(.+?)\s+to\s+(?:version\s+)?v?[0-9]+\.[0-9]",
+                              re.IGNORECASE)
+_UNIFI_UPDATE_BARE_RE = re.compile(r"\bupdate\s+(?:your\s+|the\s+)?(.+?)\s+(?:version\s+)?v?[0-9]+\.[0-9]",
+                                   re.IGNORECASE)
+_UNIFI_FIXED_RE = re.compile(r"\bversion\s+v?([0-9]+(?:\.[0-9]+)+)", re.IGNORECASE)
+_UNIFI_NUMBER_RE = re.compile(r"\b([0-9]+(?:\.[0-9]+)+)\b")
+_UNIFI_SCORE_RE = re.compile(r"base\s+score\s*:?\s*([0-9]{1,2}(?:\.[0-9])?)\s*\(?\s*([a-z]+)?", re.IGNORECASE)
+_UNIFI_VECTOR_RE = re.compile(r"\b(CVSS:[0-9.]+/[A-Za-z0-9:/]+)")
+_UNIFI_NAMED_RE = re.compile(r"\b[Uu]ni[Ff]i(?:\s+[A-Z][\w/-]*){1,4}")
+_UNIFI_STOP_WORDS = {"in", "on", "of", "found", "affecting", "affects", "the", "a", "an", "within", "via", "by",
+                     "with", "from", "into"}
+
+
+def unifi_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Ubiquiti one (never a 'forti*' name)."""
+    return not name.startswith("forti") and (name == "ux" or name.startswith(UNIFI_PRODUCT_PREFIXES))
+
+
+def unifi_text(raw: str) -> str:
+    """Bulletin HTML -> plain text with one line per paragraph, line break or list item."""
+    text = re.sub(r"(?i)<br\s*/?>|</(?:p|li|div|h[1-6]|tr|ul|ol)\s*>", "\n", raw or "")
+    text = html.unescape(re.sub(r"<[^>]*>", "", text))
+    lines = (re.sub(r"\s+", " ", line).strip() for line in text.replace("\xa0", " ").splitlines())
+    return "\n".join(line for line in lines if line)
+
+
+def _unifi_models(label: str) -> list[str]:
+    """'UDM, UDM-Pro and UCG-Max' -> ['UDM', 'UDM-Pro', 'UCG-Max']; 'UDB-Pro/UDB-Pro-Sector' -> both names.
+    'Audio/Video Bridge' is kept whole: a '/' splits only single words or ' / '."""
+    models = []
+    for part in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+|\s+/\s+", label):
+        part = part.strip(" .;:")
+        if "/" in part and not re.search(r"\s", part):
+            models.extend(x for x in part.split("/") if x)
+        elif part:
+            models.append(part)
+    models += [x for m in models for x in UNIFI_FAMILIES.get(norm_product(m), ())]
+    return [m for m in dict.fromkeys(models) if norm_product(m)]
+
+
+def parse_unifi_affected(line: str) -> tuple[str, list[str], dict] | None:
+    """'UniFi Access Application (Version 4.3.22 and earlier)' -> (label, models, version range), or None.
+
+    A channel prefix ('Official Release: ...', 'UniFi Express (UX): ...') is dropped from the label.
+    """
+    matches = list(_UNIFI_RANGE_RE.finditer(line or ""))
+    if not matches:
+        return None
+    m = matches[-1]
+    label = line[: m.start()].rsplit(":", 1)[-1].strip(" .,;")
+    models = _unifi_models(label)
+    if not label or not models:
+        return None
+    if m.group(2):
+        rng = {"end_incl": m.group(1)}
+    elif m.group(3):
+        rng = {"start_incl": m.group(1), "end_incl": m.group(3)}
+    else:
+        rng = {"exact": m.group(1)}
+    return label, models, rng
+
+
+def parse_unifi_mitigation(line: str) -> tuple[str, list[str], str] | None:
+    """'Update your UniFi Access Application to Version 4.3.24 or later.' -> (label, models, fixed version).
+
+    The fixed version is the last 'Version Y' of the line (or its last version number). None if the line
+    names no version.
+    """
+    line = line or ""
+    fixed = _UNIFI_FIXED_RE.findall(line) or _UNIFI_NUMBER_RE.findall(line)
+    if not fixed:
+        return None
+    m = _UNIFI_UPDATE_RE.search(line) or _UNIFI_UPDATE_BARE_RE.search(line)
+    label = m.group(1).strip(" .,;") if m else ""
+    return label, _unifi_models(label) if label else [], fixed[-1]
+
+
+def _unifi_branch(rng: dict) -> str:
+    """Major.minor of the upper bound of a range: {'end_incl': '9.0.114'} -> '9.0'."""
+    bound = rng.get("end_incl") or rng.get("exact") or rng.get("start_incl") or ""
+    return ".".join(bound.split(".")[:2])
+
+
+def _unifi_block(lines: list[str]) -> dict:
+    """Parse one 'Summary N of M' block (or a whole single-issue bulletin)."""
+    parts: dict[str, list[str]] = {"summary": [], "affected": [], "mitigation": [], "impact": [], "other": []}
+    section = "summary"
+    for line in lines:
+        m = _UNIFI_SECTION_RE.match(line)
+        if m:
+            name = m.group(1).lower()
+            section = ("affected" if name.startswith("affected") else "mitigation" if name.startswith("mitigation")
+                       else "impact" if name == "impact" else "other")
+            line = m.group(2).strip()
+            if not line:
+                continue
+        if section == "summary" and _UNIFI_HEADER_RE.match(line):
+            continue
+        parts[section].append(line)
+
+    impact = parts["impact"] or lines
+    score, label = 0.0, ""
+    m = _UNIFI_SCORE_RE.search("\n".join(impact))
+    if m:
+        score = float(m.group(1)) if float(m.group(1)) <= 10 else 0.0
+        label = m.group(2) or ""
+    vector = _UNIFI_VECTOR_RE.search("\n".join(impact))
+    cve_lines = [x for x in impact if x.upper().startswith("CVE")]
+    cves = list(dict.fromkeys(CVE_RE.findall("\n".join(cve_lines)) or CVE_RE.findall("\n".join(impact))))
+
+    affected = [(line, parse_unifi_affected(line)) for line in parts["affected"]]
+    mitigations = [(line, parse_unifi_mitigation(line)) for line in parts["mitigation"]]
+    known = [(line, mit) for line, mit in mitigations if mit]
+    positional = len(affected) == len(mitigations)
+    fixes = []
+    for i, (_line, aff) in enumerate(affected):
+        if not aff:
+            continue
+        _label, models, rng = aff
+        for model in models:
+            key = norm_product(model)
+            if positional:
+                chosen = [mitigations[i]] if mitigations[i][1] else []
+            else:
+                chosen = [x for x in known if key in {norm_product(n) for n in x[1][1]}][:1] or known
+            for text, mit in chosen:
+                fix = {"product": key, "name": model, "branch": _unifi_branch(rng), "fixed": mit[2],
+                       "upcoming": False, "text": text}
+                if fix not in fixes:
+                    fixes.append(fix)
+    return {
+        "summary": " ".join(parts["summary"]),
+        "affected": [aff for _line, aff in affected if aff],
+        "affected_lines": parts["affected"],
+        "unparsed": [line for line, parsed in affected + mitigations if parsed is None],
+        "fixes": fixes,
+        "score": score,
+        "severity": _severity(score, label),
+        "vector": vector.group(1) if vector else "",
+        "cves": cves,
+    }
+
+
+def parse_unifi_bulletin(text: str) -> list[dict]:
+    """Split a bulletin's text into its issues ('Summary 1 of 7'...; a single block when absent).
+
+    Each block: summary, affected [(label, models, range)], affected_lines, unparsed (affected and
+    mitigation lines that were not understood), fixes, score, severity, vector, cves.
+    """
+    chunks: list[list[str]] = [[]]
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if _UNIFI_SUMMARY_RE.match(line):
+            chunks.append([])
+        else:
+            chunks[-1].append(line)
+    if len(chunks) > 1 and not any(_UNIFI_SECTION_RE.match(x) for x in chunks[0]):
+        chunks = chunks[1:]  # overview before 'Summary 1 of N'
+    blocks = [_unifi_block(chunk) for chunk in chunks]
+    return [b for b in blocks if b["affected_lines"] or b["cves"]]
+
+
+def vulns_from_unifi_item(title: str, link: str, description: str, published: str = "") -> list[Vuln]:
+    """Vulns of one bulletin: one per group of issues that affect the same set of products.
+
+    ID: 'UI-SAB-073' when the bulletin has a single group, else 'UI-SAB-073/<first CVE of the group>'.
+    Returns [] when the item has no bulletin number or no usable content.
+    """
+    m = UBIQUITI_BULLETIN_RE.search(title or "") or UBIQUITI_BULLETIN_RE.search(link or "")
+    if not m:
+        return []
+    number = f"{int(m.group(1)):03d}"
+    bulletin = f"UI-SAB-{number}"
+    text = unifi_text(description)
+    blocks = parse_unifi_bulletin(text)
+    for block in blocks:
+        for line in block["unparsed"]:
+            print(f"[WARN] {bulletin}: line not understood: {_truncate(line, 120)}")
+
+    groups: dict[frozenset, list[dict]] = {}
+    for block in blocks:
+        key = frozenset(norm_product(x) for _label, models, _rng in block["affected"] for x in models)
+        groups.setdefault(key or frozenset(x.lower() for x in block["affected_lines"]), []).append(block)
+
+    refs = list(dict.fromkeys(([link] if link else []) + re.findall(r"https://[^\s<>\"']+", text)))
+    vulns: list[Vuln] = []
+    for group in groups.values():
+        worst = max(group, key=lambda b: (SEVERITY_ORDER.get(b["severity"], 0), b["score"]))
+        v = Vuln(id=bulletin, title="", description=worst["summary"], severity=worst["severity"],
+                 score=max(b["score"] for b in group), published=published, references=list(refs),
+                 advisory=(bulletin, link) if link else None, source="ubiquiti", vendor="unifi",
+                 cvss_vector=worst["vector"])
+        for block in group:
+            v.cves.extend(c for c in block["cves"] if c not in v.cves)
+            v.fixes.extend(f for f in block["fixes"] if f not in v.fixes)
+            for label, models, rng in block["affected"]:
+                if label not in v.products:
+                    v.products.append(label)
+                for model in models:
+                    if (norm_product(model), rng) not in v.affected:
+                        v.affected.append((norm_product(model), rng))
+        if len(groups) > 1:
+            suffix = v.cves[0] if v.cves else (sorted(norm_product(x) for x in v.products) or ["other"])[0]
+            v.id = f"{bulletin}/{suffix}"
+            while v.id in {x.id for x in vulns}:
+                v.id += "+"
+        # The alert title already names the product: give the kind of flaw, then the bulletin.
+        flaw = _UNIFI_FLAW_RE.search(v.description)
+        v.title = (f"{flaw.group(1).strip()} (Bulletin {number})" if flaw
+                   else f"Security Advisory Bulletin {number}")
+        vulns.append(v)
+    return vulns
+
+
+def fetch_unifi(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Bulletins published in Ubiquiti's Security Advisory RSS feed during the last `cfg.days_back` days."""
+    now = now or datetime.now(timezone.utc)
+    start = now - timedelta(days=cfg.days_back)
+    r = http_get(session, UBIQUITI_RSS_URL, sleep=sleep, what="Ubiquiti RSS")
+    try:
+        root = ElementTree.fromstring(r.content)
+    except Exception as exc:  # defusedxml raises several exception types
+        raise SourceError(f"Ubiquiti RSS is not valid XML: {type(exc).__name__}") from exc
+
+    vulns = []
+    for item in root.findall("./channel/item"):
+        title = (item.findtext("title") or "").strip()
+        try:
+            published = parsedate_to_datetime(item.findtext("pubDate") or "")
+        except (TypeError, ValueError, IndexError, OverflowError):
+            published = None
+        if published is None:
+            print(f"[WARN] Ubiquiti RSS: item '{_truncate(title, 60)}' has no valid pubDate, skipped")
+            continue
+        if published.tzinfo is None:
+            published = published.replace(tzinfo=timezone.utc)
+        if published < start:
+            continue
+        link = (item.findtext("link") or "").strip()
+        try:
+            found = vulns_from_unifi_item(title, link, item.findtext("description") or "",
+                                          published.strftime("%Y-%m-%d"))
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] Ubiquiti RSS: item '{_truncate(title, 60)}' unusable ({type(exc).__name__}), skipped")
+            continue
+        if not found:
+            print(f"[WARN] Ubiquiti RSS: item '{_truncate(title, 60)}' is not a readable bulletin, skipped")
+        vulns.extend(found)
+    return vulns
+
+
+def enrich_unifi_nvd(v: Vuln) -> None:
+    """NVD records of Ubiquiti CVEs often have no CPE configuration: read the products and version
+    ranges from the description ('... found in UniFi Network Application (Version 9.0.114 and earlier)')."""
+    if v.affected:
+        return
+    text = v.description or ""
+    previous_end = 0
+    for m in _UNIFI_RANGE_RE.finditer(text):
+        words = text[previous_end: m.start()].split()[-12:]
+        previous_end = m.end()
+        stops = [i for i, w in enumerate(words) if w.lower().strip(",.;:") in _UNIFI_STOP_WORDS]
+        words = words[stops[-1] + 1:] if stops else words
+        first = next((i for i, w in enumerate(words) if unifi_product_hint(norm_product(w))), None)
+        parsed = parse_unifi_affected(" ".join(words[first:]) + " " + m.group(0)) if first is not None else None
+        if not parsed:
+            continue
+        label, models, rng = parsed
+        if label not in v.products:
+            v.products.append(label)
+        for model in models:
+            if (norm_product(model), rng) not in v.affected:
+                v.affected.append((norm_product(model), rng))
+    known = {norm_product(p) for p in v.products}
+    for name in _UNIFI_NAMED_RE.findall(text):
+        if norm_product(name) not in known:
+            known.add(norm_product(name))
+            v.products.append(name)
+
+
 # ── Vendors ───────────────────────────────────────────────────────────────────
 @dataclass(frozen=True)
 class Vendor:
@@ -569,6 +906,8 @@ class Vendor:
     advisory_url: str = ""  # advisory link built from the ID ('{}'); empty = keep the reference URL
     default_products: tuple[str, ...] = ()  # watched when WATCHED_PRODUCTS names none of them; empty = all
     aliases: dict[str, str] = field(default_factory=dict)  # normalised device name -> advisory product name
+    advisory_id: str = "{}"  # advisory ID built from advisory_url_re's group(1)
+    enrich_nvd: Callable[[Vuln], None] | None = None  # completes a Vuln read from NVD (e.g. no CPE data)
 
 
 VENDORS_REGISTRY: dict[str, Vendor] = {
@@ -586,6 +925,22 @@ VENDORS_REGISTRY: dict[str, Vendor] = {
         advisory_url="https://fortiguard.fortinet.com/psirt/{}",
         default_products=tuple(DEFAULT_PRODUCTS),
         aliases=PRODUCT_ALIASES,
+    ),
+    "unifi": Vendor(
+        key="unifi",
+        name="Ubiquiti",
+        advisory_source="ubiquiti",
+        fetch_advisories=fetch_unifi,
+        source_name="Ubiquiti Security Advisories",
+        advisory_label={"en": "Ubiquiti bulletin", "fr": "Bulletin Ubiquiti"},
+        nvd_keyword="ubiquiti",
+        kev_vendor="Ubiquiti",
+        product_hint=unifi_product_hint,
+        advisory_url_re=UBIQUITI_URL_RE,
+        advisory_id="UI-SAB-{}",
+        default_products=(),
+        aliases=UNIFI_ALIASES,
+        enrich_nvd=enrich_unifi_nvd,
     ),
 }
 
@@ -655,7 +1010,7 @@ def vuln_from_cve5(record: dict, vendor: Vendor | None = None) -> Vuln:
     for url in v.references:
         m = vendor.advisory_url_re.match(url)
         if m:
-            v.advisory = (m.group(1).upper(), url)
+            v.advisory = (vendor.advisory_id.format(m.group(1).upper()), url)
             break
     return v
 
@@ -781,12 +1136,14 @@ def vuln_from_nvd(cve_item: dict, vendor: Vendor | None = None) -> Vuln:
     for url in v.references:
         m = vendor.advisory_url_re.match(url)
         if m:
-            adv_id = m.group(1).upper()
+            adv_id = vendor.advisory_id.format(m.group(1).upper())
             v.advisory = (adv_id, vendor.advisory_url.format(adv_id) if vendor.advisory_url else url)
             break
     if cve.get("cisaExploitAdd"):
         v.kev = {"added": cve.get("cisaExploitAdd"), "due": cve.get("cisaActionDue"),
                  "name": cve.get("cisaVulnerabilityName")}
+    if vendor.enrich_nvd:
+        vendor.enrich_nvd(v)
     return v
 
 
