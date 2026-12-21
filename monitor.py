@@ -1492,6 +1492,314 @@ def fetch_paloalto(cfg: Config, now: datetime | None = None, session=requests, s
     return vulns
 
 
+# ── Stormshield (security advisories RSS + advisory pages) ────────────────────
+STORMSHIELD_RSS_URL = "https://advisories.stormshield.eu/feed/"
+STORMSHIELD_ADVISORY_URL = "https://advisories.stormshield.eu/{}/"  # '2026-020'
+STORMSHIELD_FEED_SIZE = 10  # the feed lists the latest advisories only and has no working pagination
+STORMSHIELD_LINK_RE = re.compile(r"^https?://advisories\.stormshield\.eu/(?:[a-z]{2}/)?([0-9]{4})-([0-9]{3,4})/?$",
+                                 re.IGNORECASE)
+STORMSHIELD_URL_RE = re.compile(r"https?://advisories\.stormshield\.eu/(?:[a-z]{2}/)?([0-9]{4}-[0-9]{3,4})(?![0-9])",
+                                re.IGNORECASE)
+STORMSHIELD_PAGE_MAX_CHARS = 400_000  # real pages are about 60 000 characters
+STORMSHIELD_MAX_SECTIONS = 20
+STORMSHIELD_SEVERITY = {"critical": "CRITICAL", "high": "HIGH", "medium": "MEDIUM", "low": "LOW"}
+
+# Stormshield product lines: long name of the advisories -> short name people use.
+STORMSHIELD_ALIASES = {
+    "stormshieldnetworksecurity": "sns",
+    "snsfirewall": "sns",
+    "stormshieldmanagementcenter": "smc",
+    "stormshieldendpointsecurity": "ses",
+    "stormshieldendpointsecurityevolution": "ses",
+    "sesevolution": "ses",
+    "stormshielddatasecurity": "sds",
+    "stormshielddatasecurityenterprise": "sds",
+    "stormshieldvpnclient": "snvpnclient",
+    "stormshieldsslvpnclient": "snvpnclient",
+    "stormshieldnetworkvpnclient": "snvpnclient",
+    "snsslvpnclient": "snvpnclient",
+    "stormshieldlogsupervisor": "sls",
+}
+STORMSHIELD_SHORT_NAMES = {"sns", "smc", "ses", "sds", "sls", "snvpnclient"}
+
+_STORMSHIELD_VERSION = r"v?([0-9]+(?:\.[0-9]+)+)"
+_STORMSHIELD_SPAN_RE = re.compile(r"^(?:(.*?)\s+)?" + _STORMSHIELD_VERSION + r"\s*(?:to|-|–|through)\s*"
+                                  + _STORMSHIELD_VERSION + r"\b", re.IGNORECASE)
+_STORMSHIELD_BOUND_RE = re.compile(r"^(?:(.*?)\s+)?(<=|<|>=|>)\s*" + _STORMSHIELD_VERSION, re.IGNORECASE)
+_STORMSHIELD_WORDED_RE = re.compile(r"^(?:(.*?)\s+)?(?:versions?\s+)?" + _STORMSHIELD_VERSION
+                                    + r"\s+(?:and|or)\s+(?:lower|earlier|below|older|prior)\b", re.IGNORECASE)
+_STORMSHIELD_BEFORE_RE = re.compile(r"^(?:(.*?)\s+)?(?:versions?\s+)?(?:before|prior\s+to|older\s+than)\s+"
+                                    + _STORMSHIELD_VERSION, re.IGNORECASE)
+_STORMSHIELD_EXACT_RE = re.compile(r"^(?:(.*?)\s+)?" + _STORMSHIELD_VERSION + r"(?:\s+[A-Z]{2,5})?$")
+_STORMSHIELD_FIX_RE = re.compile(r"(?:^|\s)" + _STORMSHIELD_VERSION + r"(?![0-9.])")
+_STORMSHIELD_NOT_AFFECTED_RE = re.compile(r"\bnot\s+(?:impacted|affected|vulnerable)\b", re.IGNORECASE)
+_STORMSHIELD_NO_PRODUCT_RE = re.compile(r"\bno\s+stormshield\s+products?\s+(?:is|are)\s+(?:affected|impacted)\b",
+                                        re.IGNORECASE)
+# Name used in the fix lines ('SNS 4.8 → 4.8.20').
+STORMSHIELD_SHORT_LABELS = {"sns": "SNS", "smc": "SMC", "ses": "SES", "sds": "SDS", "sls": "SLS",
+                            "snvpnclient": "VPN Client"}
+
+
+def stormshield_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Stormshield one."""
+    return name.startswith("stormshield") or name in STORMSHIELD_SHORT_NAMES
+
+
+def _stormshield_product(prefix: str, default: str) -> str:
+    """Product key named at the start of a version line ('SNS 5.1.0 to 5.1.3' -> 'sns'), else `default`."""
+    key = norm_product(prefix or "")
+    return key if stormshield_product_hint(key) else default
+
+
+def _stormshield_row_after(section: str, marker: str) -> list[str]:
+    """Raw cells of the table row that follows the row holding `marker` (e.g. the 'Impacted version' header)."""
+    at = section.find(marker)
+    if at < 0:
+        return []
+    end_header = section.lower().find("</tr", at)
+    if end_header < 0:
+        return []
+    row_end = section.lower().find("</tr", end_header + 4)
+    row = section[end_header + 4: row_end if row_end > 0 else len(section)]
+    cells = []
+    for part in re.split(r"(?i)</td\s*>", row)[:-1][:10]:
+        at_td = part.lower().rfind("<td")
+        if at_td >= 0:
+            cells.append(part[at_td:].partition(">")[2][:5000])
+    return cells
+
+
+def _stormshield_lines(cell: str) -> list[str]:
+    """Text lines of a cell: one per list item, paragraph or line break."""
+    parts = re.split(r"(?i)</li\s*>|</p\s*>|<br\s*/?>", cell or "")[:100]
+    return [line for line in (_html_to_text(p) for p in parts) if line]
+
+
+def parse_stormshield_versions(lines: list[str], default: str) -> list[tuple[str, dict]] | None:
+    """Affected versions of an 'Impacted version' cell -> [(product key, range)].
+
+    'SNS 5.1.0 to 5.1.3' -> start_incl/end_incl; '<= 3.9.2', '3.9.2 and lower' -> end_incl; 'before 3.9.3' ->
+    end_excl; 'SNS 4.3.12' -> exact; 'All versions' -> all. None when the cell says that the product is not
+    impacted (its fixed versions are then only a recommendation)."""
+    if any(_STORMSHIELD_NOT_AFFECTED_RE.search(line) for line in lines):
+        return None
+    out: list[tuple[str, dict]] = []
+    for line in lines:
+        line = line[:300]
+        rng: dict
+        m = _STORMSHIELD_SPAN_RE.match(line)
+        if m:
+            key, rng = _stormshield_product(m.group(1), default), {"start_incl": m.group(2), "end_incl": m.group(3)}
+        elif (m := _STORMSHIELD_BOUND_RE.match(line)):
+            ops = {"<=": "end_incl", "<": "end_excl", ">=": "start_incl", ">": "start_excl"}
+            key, rng = _stormshield_product(m.group(1), default), {ops[m.group(2)]: m.group(3)}
+        elif (m := _STORMSHIELD_WORDED_RE.match(line)):
+            key, rng = _stormshield_product(m.group(1), default), {"end_incl": m.group(2)}
+        elif (m := _STORMSHIELD_BEFORE_RE.match(line)):
+            key, rng = _stormshield_product(m.group(1), default), {"end_excl": m.group(2)}
+        elif re.search(r"\ball\s+versions?\b", line, re.IGNORECASE):
+            key, rng = _stormshield_product(line.split(" ", 1)[0], default), {"all": True}
+        elif (m := _STORMSHIELD_EXACT_RE.match(line)):
+            key, rng = _stormshield_product(m.group(1), default), {"exact": m.group(2)}
+        else:
+            continue
+        if key and (key, rng) not in out:
+            out.append((key, rng))
+    return out
+
+
+def parse_stormshield_fixes(lines: list[str], default: str, name: str) -> list[dict]:
+    """Fixed versions of a 'Solution' cell: 'SNS 4.8.20 LTSB', 'The 3.9.4 update will fix this vulnerability.'"""
+    fixes: list[dict] = []
+    for line in lines:
+        line = line[:300]
+        versions = _STORMSHIELD_FIX_RE.findall(line)[:20]
+        if not versions:
+            continue
+        key = _stormshield_product(line.split(" ", 1)[0], default)
+        label = STORMSHIELD_SHORT_LABELS.get(key, name)
+        for version in versions:
+            fix = {"product": key, "name": label, "branch": ".".join(version.split(".")[:2]), "fixed": version,
+                   "upcoming": False, "text": line}
+            if fix not in fixes:
+                fixes.append(fix)
+    return fixes
+
+
+def _stormshield_ranges_from_fixes(key: str, fixes: list[dict]) -> list[tuple[str, dict]]:
+    """Affected ranges when the advisory gives only fixed versions: below the fix of each branch, and
+    every version older than the oldest listed branch."""
+    mine = sorted((f["fixed"] for f in fixes if f["product"] == key and f["fixed"]), key=_vtuple)
+    if len(mine) == 1:
+        return [(key, {"end_excl": mine[0]})]
+    out = [(key, {"start_incl": ".".join(v.split(".")[:2]), "end_excl": v}) for v in mine]
+    if mine:
+        out.append((key, {"end_excl": ".".join(mine[0].split(".")[:2])}))
+    return out
+
+
+def stormshield_products_table(article: str) -> list[tuple[str, bool, str]]:
+    """Rows of the 'Impacted products' table: (product, affected, Stormshield severity or UNKNOWN)."""
+    lower = article.lower()
+    at = lower.find("impacted products")
+    if at < 0:
+        return []
+    start = lower.find("<table", at)
+    end = lower.find("</table", start) if start >= 0 else -1
+    if start < 0:
+        return []
+    rows = []
+    for chunk in re.split(r"(?i)</tr\s*>", article[start: end if end > 0 else len(article)])[:50]:
+        cells = []
+        for part in re.split(r"(?i)</td\s*>", chunk)[:-1]:
+            at_td = part.lower().rfind("<td")
+            if at_td >= 0:
+                cells.append(_html_to_text(part[at_td:].partition(">")[2][:2000]))
+        if len(cells) < 2 or not cells[0]:
+            continue
+        detail = cells[-1] if len(cells) > 2 else ""
+        rows.append((cells[0], not _STORMSHIELD_NOT_AFFECTED_RE.search(detail),
+                     STORMSHIELD_SEVERITY.get(cells[1].strip().lower(), "UNKNOWN")))
+    return rows
+
+
+def _stormshield_article(page: str) -> str:
+    """The advisory itself (<article>...</article>), without the site's menus."""
+    page = (page or "")[:STORMSHIELD_PAGE_MAX_CHARS]
+    lower = page.lower()
+    start = lower.find("<article")
+    end = lower.find("</article", start) if start >= 0 else -1
+    return page[start: end if end > 0 else len(page)] if start >= 0 else page
+
+
+def vuln_from_stormshield(adv_id: str, title: str, link: str, published: str = "", page: str | None = None) -> Vuln:
+    """Build a Vuln from one RSS item and, when it could be read, the advisory page: affected products and
+    versions, fixed versions, CVSS base score and vector, CVEs. Without the page the Vuln has no severity:
+    it is retried on later runs."""
+    v = Vuln(id=adv_id, title=re.sub(r"\s+", " ", title or "").strip()[:300], published=published,
+             advisory=(adv_id, link), references=[link], source="stormshield", vendor="stormshield")
+    article = _stormshield_article(page or "")
+    header_end = article.lower().find("</table")
+    header = article[: header_end if header_end > 0 else 0]
+    v.cves = list(dict.fromkeys(CVE_RE.findall(header)))[:200]
+    label = re.search(r"class=[\"'][^\"']*\bseverity\b[^\"']*[\"']\s*>\s*([A-Za-z]+)", header)
+    own = STORMSHIELD_SEVERITY.get(label.group(1).lower(), "UNKNOWN") if label else "UNKNOWN"
+    details = re.search(r"(?is)Vulnerability details\s*</h2>(.{0,20000}?)<h2", article)
+    v.description = _html_to_text(details.group(1))[:3000] if details else ""
+
+    table = stormshield_products_table(article)
+    names: dict[str, str] = {}
+    for name, affected, _severity in table:
+        if affected:
+            names.setdefault(norm_product(name), name)
+    # One section per product: '<h2 class="product">Stormshield Network Security</h2>' ... up to the next one.
+    heads = [m for m in re.finditer(r"(?is)<h2[^>]*class=[\"']product[\"'][^>]*>(.{0,500}?)</h2", article)
+             if not _html_to_text(m.group(1)).lower().startswith("cvss")][:STORMSHIELD_MAX_SECTIONS]
+    scores: list[tuple[float, str]] = []
+    for i, head in enumerate(heads):
+        section = article[head.start(): heads[i + 1].start() if i + 1 < len(heads) else len(article)]
+        name = _html_to_text(head.group(1))[:100]
+        key = norm_product(name)
+        if not key or (table and key not in names):
+            continue  # a section of a product the table lists as not impacted
+        versions = parse_stormshield_versions(_stormshield_lines((_stormshield_row_after(section, "Impacted version")
+                                                                  or [""])[-1]), key)
+        fixes = parse_stormshield_fixes(_stormshield_lines((_stormshield_row_after(section, ">Solution<")
+                                                            or [""])[-1]), key, name)
+        if versions is None:  # the page says this product is not impacted
+            continue
+        if not versions:
+            versions = _stormshield_ranges_from_fixes(key, fixes)
+        names.setdefault(key, name)
+        for item in versions:
+            if item not in v.affected:
+                v.affected.append(item)
+        v.fixes += [f for f in fixes if f not in v.fixes]
+        base = re.search(r"CVSS Base score:\s*([0-9]{1,2}(?:\.[0-9])?)(?![0-9.])", section, re.IGNORECASE)
+        if base:
+            version = re.search(r"CVSS v([0-9.]+) Overall", section)
+            vector = re.search(r"CVSS Vector:.{0,300}?\((AV:[A-Za-z:/]+)\)", section[base.end():], re.DOTALL)
+            prefix = f"CVSS:{version.group(1)}/" if version else ""
+            scores.append((_score(base.group(1)), prefix + vector.group(1) if vector else ""))
+    v.products = list(names.values())
+    if scores:
+        v.score, v.cvss_vector = max(scores)
+    worst = max((s for _n, affected, s in table if affected), key=lambda x: SEVERITY_ORDER.get(x, 0), default=own)
+    v.severity = severity_from_score(v.score) if v.score else (worst if worst in SEVERITY_ORDER else own)
+    return v
+
+
+def stormshield_not_affected(page: str) -> bool:
+    """True when an advisory page says that no Stormshield product is affected: an 'Impacted products' table
+    with only 'not impacted' rows, or no product table and a severity of 'None' (news about a third-party flaw)."""
+    article = _stormshield_article(page or "")
+    table = stormshield_products_table(article)
+    if table:
+        return not any(affected for _n, affected, _s in table)
+    if _STORMSHIELD_NO_PRODUCT_RE.search(_html_to_text(article[:50_000])):
+        return True
+    header_end = article.lower().find("</table")
+    header = article[: header_end if header_end > 0 else 0]
+    label = re.search(r"class=[\"'][^\"']*\bseverity\b[^\"']*[\"']\s*>\s*([A-Za-z]+)", header)
+    return bool(label and label.group(1).lower() == "none") and not re.search(
+        r"(?i)<h2[^>]*class=[\"']product[\"']", article)
+
+
+def fetch_stormshield(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories published in Stormshield's security advisories feed during the last `cfg.days_back` days."""
+    now = now or datetime.now(timezone.utc)
+    start = now - timedelta(days=cfg.days_back)
+    r = http_get(session, STORMSHIELD_RSS_URL, sleep=sleep, what="Stormshield RSS")
+    try:
+        root = ElementTree.fromstring(r.content)
+    except Exception as exc:  # defusedxml raises several exception types
+        raise SourceError(f"Stormshield RSS is not valid XML: {type(exc).__name__}") from exc
+
+    vulns = []
+    items = root.findall("./channel/item")
+    in_window = 0
+    for item in items:
+        title = (item.findtext("title") or "").strip()
+        try:
+            published = parsedate_to_datetime(item.findtext("pubDate") or "")
+        except (TypeError, ValueError, IndexError, OverflowError):
+            print(f"[WARN] Stormshield RSS: item '{_truncate(title, 60)}' has no valid pubDate, skipped")
+            continue
+        if published.tzinfo is None:
+            published = published.replace(tzinfo=timezone.utc)
+        if published < start:
+            continue
+        in_window += 1
+        m = STORMSHIELD_LINK_RE.match((item.findtext("link") or "").strip())
+        if not m:
+            print(f"[WARN] Stormshield RSS: item '{_truncate(title, 60)}' has no advisory number, skipped")
+            continue
+        number = f"{m.group(1)}-{m.group(2)}"
+        adv_id = f"STORM-{number}"
+        # The page address is built from the advisory number, never taken from the feed.
+        link = STORMSHIELD_ADVISORY_URL.format(number)
+        page = None
+        try:
+            page = http_get(session, link, attempts=2, sleep=sleep, what=f"Stormshield {adv_id}").text
+        except SourceError as exc:
+            print(f"[WARN] {exc}, using the RSS text")
+        try:
+            if page is not None and stormshield_not_affected(page):
+                print(f"[SKIP] {adv_id}: Stormshield states that none of its products is affected")
+                continue
+            vuln = vuln_from_stormshield(adv_id, title, link, published.strftime("%Y-%m-%d"), page)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] Stormshield RSS: item '{_truncate(title, 60)}' unusable ({type(exc).__name__}), skipped")
+            continue
+        if page is not None and not vuln.affected:
+            print(f"[WARN] {adv_id}: no affected version could be read from the advisory page")
+        vulns.append(vuln)
+    if items and in_window >= STORMSHIELD_FEED_SIZE and in_window == len(items):
+        print(f"[WARN] Stormshield: the {len(items)} advisories of the feed all fall in the look-back window; "
+              "older ones of the window are not listed by Stormshield")
+    return vulns
+
+
 # ── Vendors ───────────────────────────────────────────────────────────────────
 @dataclass(frozen=True)
 class Vendor:
@@ -1575,6 +1883,21 @@ VENDORS_REGISTRY: dict[str, Vendor] = {
         advisory_url=PALOALTO_ADVISORY_URL,
         default_products=PALOALTO_DEFAULT_PRODUCTS,
         aliases=PALOALTO_ALIASES,
+    ),
+    "stormshield": Vendor(
+        key="stormshield",
+        name="Stormshield",
+        advisory_source="stormshield",
+        fetch_advisories=fetch_stormshield,
+        source_name="Stormshield Security Advisories",
+        advisory_label={"en": "Stormshield advisory", "fr": "Avis Stormshield"},
+        nvd_keyword="stormshield",
+        kev_vendor="Stormshield",
+        product_hint=stormshield_product_hint,
+        advisory_url_re=STORMSHIELD_URL_RE,
+        advisory_id="STORM-{}",
+        default_products=(),
+        aliases=STORMSHIELD_ALIASES,
     ),
 }
 

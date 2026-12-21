@@ -2435,3 +2435,252 @@ def test_paloalto_parsing_stays_fast_on_a_huge_advisory():
     v = monitor.vuln_from_paloalto(item)
     assert time.perf_counter() - started < 3.0
     assert v is not None and len({r["start_incl"].split(".")[0] for _p, r in v.affected}) <= monitor.PALOALTO_MAX_ROWS
+
+
+# ── Stormshield ──────────────────────────────────────────────────────────────────────────────────
+def storm_section(name, versions, solution, base="7.5", vector="AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"):
+    """One product section of a Stormshield advisory page (fictitious data, same HTML shape as the site)."""
+    items = "".join(f"<li>{x}</li>" for x in versions)
+    fixes = "".join(f"<li>{x}</li>" for x in solution)
+    return f"""<table><tr bgcolor="#009FE3"><td><h2 class="product"><a id="x"></a>{name}</h2></td>
+    <td><h2 class="product">CVSS v3.1 Overall Score: 6.1 <img src="/x.png"></h2></td></tr></table>
+    <table><tr><td width="75%"><h2>Analysis</h2></td><td width="25%"><h2>Impacted version</h2></td></tr>
+    <tr><td><p>An attacker can do things.</p></td><td><ul>{items}</ul></td></tr></table>
+    <table><tr><td width="50%"><h2>Workaround solution</h2></td><td><h2>Solution</h2></td></tr>
+    <tr><td width="50%"><p>There is no workaround solution.</p></td><td>
+    <p>The following updates will fix this vulnerability:</p><ul>{fixes}</ul></td></tr></table>
+    <table class="cvss-result"><thead><tr><td>CVSS Base score: {base}</td><td align="right">CVSS Vector:
+    <a href="https://www.first.org/cvss/calculator/3.1#CVSS:3.1/{vector}">({vector})</a></td></tr></thead></table>
+    <table class="cvss-result"><thead><tr><td>CVSS Temporal score: 6.1</td></tr></thead></table>"""
+
+
+def storm_page(number, cves, severity, products, sections, details="A flaw was found in a Stormshield product."):
+    rows = "".join(f'<tr><td><a href="#x">{p}</a></td><td><span class="severity highv3">{s}</span></td>'
+                   f"<td>{d}</td></tr>" for p, s, d in products)
+    table = (f"<h2>Impacted products</h2><table><thead><tr><th>Products</th><th>Severity</th><th>Detail</th></tr>"
+             f"</thead><tbody>{rows}</tbody></table>") if products else ""
+    return f"""<html><body><nav><table><tr><td>menu</td></tr></table></nav>
+    <article class="post"><h1 class="entry-title">Title</h1><table><tr><th>Advisory ID</th><th>CVE Number</th>
+    <th>Date discovered</th><th>Severity</th><th>Advisory revision</th></tr><tr>
+    <td><a href="https://advisories.stormshield.eu/{number}">STORM-{number}</a></td>
+    <td>{" , ".join(f'<a href="https://cve.mitre.org/?name={c}">{c}</a>' for c in cves)}</td><td>01/02/2099</td>
+    <td><span class="severity highv3">{severity}</span></td><td>v1</td></tr></table>
+    <h2>Vulnerability details</h2><p class="detail"> </p><p>{details}</p>{table}
+    <h2>Revisions</h2><table><tr><td>v1</td><td>01/09/2099</td><td>Initial release</td></tr></table>
+    {"".join(sections)}</article></body></html>"""
+
+
+def storm_rss(items):
+    body = "".join(f"<item><title>{title}</title><link>{link}</link><pubDate>{date}</pubDate>"
+                   f"<category><![CDATA[Advisories]]></category><description><![CDATA[]]></description></item>"
+                   for title, link, date in items)
+    return (f'<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>S</title>{body}'
+            "</channel></rss>").encode()
+
+
+STORM_SNS_PAGE = storm_page("2099-011", ["CVE-2099-0801"], "high", [("Stormshield Network Security", "high",
+                                                                        "SNS is impacted.")], [storm_section(
+    "Stormshield Network Security",
+    ["SNS 5.1.0 to 5.1.3", "SNS 5.0.0 to 5.0.9", "SNS 4.8.0 to 4.8.19", "SNS 4.3.0 to 4.3.44"],
+    ["SNS 5.1.4 EA", "SNS 5.0.10", "SNS 4.8.20 LTSB", "SNS 4.3.45 QS"], base="8.1")])
+STORM_SMC_PAGE = storm_page("2099-012", ["CVE-2099-0802", "CVE-2099-0803"], "medium", [
+    ("Stormshield Management Center", "medium", "SMC is impacted"),
+    ("Stormshield Network Security", "medium", "SNS is not impacted")], [storm_section(
+        "Stormshield Management Center", ["&lt;= 3.9.2"], ["The 3.9.3 update will fix this vulnerability."],
+        base="5.9", vector="AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:L/A:L")])
+STORM_NEWS_PAGE = storm_page("2099-013", ["CVE-2099-0804"], "None", [], [],
+                             details="No Stormshield product is affected by vulnerability CVE-2099-0804.")
+STORM_RSS = storm_rss([
+    ("XSS in the example portal", "https://advisories.stormshield.eu/2099-011", "Fri, 09 Jan 2099 14:00:00 +0000"),
+    ("Several vulnerabilities in ExampleDB", "https://advisories.stormshield.eu/2099-012/",
+     "Thu, 08 Jan 2099 14:00:00 +0000"),
+    ("ExampleLib CVE-2099-0804", "https://advisories.stormshield.eu/2099-013", "Thu, 08 Jan 2099 10:00:00 +0000"),
+    ("Old advisory", "https://advisories.stormshield.eu/2098-090", "Mon, 01 Dec 2098 10:00:00 +0000"),
+    ("Not an advisory", "https://advisories.stormshield.eu/legal-terms/", "Fri, 09 Jan 2099 11:00:00 +0000"),
+    ("Broken date", "https://advisories.stormshield.eu/2099-014", "not a date"),
+])
+
+
+def storm_routes(**kwargs):
+    r = routes(rss_content=rss([]), **kwargs)
+    r[monitor.STORMSHIELD_RSS_URL] = FakeResponse(content=STORM_RSS)
+    for number, page in (("2099-011", STORM_SNS_PAGE), ("2099-012", STORM_SMC_PAGE), ("2099-013", STORM_NEWS_PAGE)):
+        r[monitor.STORMSHIELD_ADVISORY_URL.format(number)] = FakeResponse(content=page.encode())
+    return r
+
+
+def storm_vulns(cfg):
+    cfg.vendors = ["stormshield"]
+    return {v.id: v for v in monitor.fetch_stormshield(cfg, now=NOW, session=FakeSession(storm_routes()))}
+
+
+def test_fetch_stormshield_window_skips_and_page_address(cfg, capsys):
+    session = FakeSession(storm_routes())
+    vulns = monitor.fetch_stormshield(cfg, now=NOW, session=session)
+    assert [v.id for v in vulns] == ["STORM-2099-011", "STORM-2099-012"]
+    out = capsys.readouterr().out
+    assert "[SKIP] STORM-2099-013: Stormshield states that none of its products is affected" in out
+    assert "'Not an advisory' has no advisory number" in out and "'Broken date' has no valid pubDate" in out
+    fetched = [url for url, _ in session.gets]
+    assert monitor.STORMSHIELD_ADVISORY_URL.format("2098-090") not in fetched
+    assert all(u == monitor.STORMSHIELD_RSS_URL or u.startswith("https://advisories.stormshield.eu/2099-")
+               for u in fetched)
+
+
+def test_fetch_stormshield_never_fetches_an_address_taken_from_the_feed(cfg, capsys):
+    feed = storm_rss([("x", "https://attacker.example.invalid/2099-011", "Fri, 09 Jan 2099 14:00:00 +0000")])
+    r = storm_routes()
+    r[monitor.STORMSHIELD_RSS_URL] = FakeResponse(content=feed)
+    session = FakeSession(r)
+    assert monitor.fetch_stormshield(cfg, now=NOW, session=session) == []
+    assert not any("attacker" in url for url, _ in session.gets)
+    assert "has no advisory number" in capsys.readouterr().out
+
+
+def test_stormshield_sns_advisory(cfg):
+    v = storm_vulns(cfg)["STORM-2099-011"]
+    assert v.products == ["Stormshield Network Security"] and v.title == "XSS in the example portal"
+    assert (v.score, v.severity) == (8.1, "HIGH")  # the CVSS base score, not the environmental "overall" score
+    assert v.cvss_vector == "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+    assert v.cves == ["CVE-2099-0801"] and v.description == "A flaw was found in a Stormshield product."
+    assert v.advisory == ("STORM-2099-011", "https://advisories.stormshield.eu/2099-011/")
+    for version, expected in [("4.3.44", "affected"), ("4.3.45", "not_affected"), ("4.8.19", "affected"),
+                              ("4.8.20", "not_affected"), ("5.0.0", "affected"), ("5.1.4", "not_affected"),
+                              ("4.7.3", "not_affected"), ("4.3.12.1", "affected")]:
+        assert monitor.version_status(v, {"sns": version}) == expected, version
+    assert monitor.advice(v, {}) == "SNS 5.1 → 5.1.4; SNS 5.0 → 5.0.10; SNS 4.8 → 4.8.20; SNS 4.3 → 4.3.45"
+    assert monitor.advice(v, {"sns": "4.8.12"}, "fr") == \
+        "Mettre à jour Stormshield Network Security 4.8.12 → **4.8.20** ou plus récent"
+
+
+def test_stormshield_smc_advisory_and_product_not_impacted(cfg):
+    v = storm_vulns(cfg)["STORM-2099-012"]
+    assert v.products == ["Stormshield Management Center"]  # SNS is listed as not impacted
+    assert (v.score, v.severity, v.cves) == (5.9, "MEDIUM", ["CVE-2099-0802", "CVE-2099-0803"])
+    assert monitor.version_status(v, {"smc": "3.9.2"}) == "affected"
+    assert monitor.version_status(v, {"smc": "3.9.3"}) == "not_affected"
+    assert monitor.version_status(v, {"sns": "4.8.1"}) == "unknown"
+    assert monitor.advice(v, {}) == "SMC 3.9 → 3.9.3"
+
+
+@pytest.mark.parametrize("lines,expected", [
+    (["SNS 5.1.0 to 5.1.3"], [("sns", {"start_incl": "5.1.0", "end_incl": "5.1.3"})]),
+    (["<= 3.9.2"], [("smc", {"end_incl": "3.9.2"})]),
+    (["SMC < 3.9.3"], [("smc", {"end_excl": "3.9.3"})]),
+    (["SNS 4.3.12 and lower"], [("sns", {"end_incl": "4.3.12"})]),
+    (["Versions before 3.8.1"], [("smc", {"end_excl": "3.8.1"})]),
+    (["SNS 4.3.12"], [("sns", {"exact": "4.3.12"})]),
+    (["All versions"], [("smc", {"all": True})]),
+    (["SMC"], []),
+    (["After further investigation, SNS versions are not impacted", "SNS 2.7.0 to 4.3.15"], None),
+])
+def test_parse_stormshield_versions(lines, expected):
+    assert monitor.parse_stormshield_versions(lines, "smc") == expected
+
+
+def test_stormshield_ranges_from_fixes_when_no_version_is_listed():
+    page = storm_page("2099-015", [], "high", [], [storm_section("Stormshield Network Security", [],
+                                                                 ["SNS 4.8.20 LTSB", "SNS 4.3.45"])])
+    v = monitor.vuln_from_stormshield("STORM-2099-015", "t", "https://x.invalid", "2099-01-09", page)
+    for version, expected in [("4.8.19", "affected"), ("4.8.20", "not_affected"), ("4.3.44", "affected"),
+                              ("4.2.1", "affected"), ("5.0.1", "not_affected")]:
+        assert monitor.version_status(v, {"sns": version}) == expected, version
+
+
+def test_fetch_stormshield_page_unavailable_keeps_the_rss_text_and_no_severity(cfg, capsys):
+    r = storm_routes()
+    r[monitor.STORMSHIELD_ADVISORY_URL.format("2099-011")] = FakeResponse(404)
+    v = {v.id: v for v in monitor.fetch_stormshield(cfg, now=NOW, session=FakeSession(r))}["STORM-2099-011"]
+    assert v.severity == "UNKNOWN" and v.affected == [] and v.title == "XSS in the example portal"
+    assert "using the RSS text" in capsys.readouterr().out
+
+
+def test_fetch_stormshield_invalid_xml_and_full_feed_warning(cfg, capsys):
+    session = FakeSession({monitor.STORMSHIELD_RSS_URL: FakeResponse(content=b"<rss><channel>")})
+    with pytest.raises(monitor.SourceError, match="Stormshield RSS is not valid XML"):
+        monitor.fetch_stormshield(cfg, now=NOW, session=session)
+    feed = storm_rss([(f"A{i}", f"https://advisories.stormshield.eu/2099-1{i:02d}", "Fri, 09 Jan 2099 14:00:00 +0000")
+                      for i in range(10)])
+    r = {monitor.STORMSHIELD_RSS_URL: FakeResponse(content=feed),
+         "https://advisories.stormshield.eu/": FakeResponse(content=STORM_SNS_PAGE.encode())}
+    assert len(monitor.fetch_stormshield(cfg, now=NOW, session=FakeSession(r))) == 10
+    assert "older ones of the window are not listed by Stormshield" in capsys.readouterr().out
+
+
+def test_stormshield_names_owner_and_vendor():
+    assert monitor.parse_installed_versions("SNS=4.8.12, Stormshield Management Center=3.9.2") == {
+        "sns": "4.8.12", "smc": "3.9.2"}
+    assert monitor.norm_product("Stormshield Network Security") == "sns"
+    assert monitor.product_owner("SNS") == "stormshield" and monitor.product_owner("SMC") == "stormshield"
+    assert monitor.product_owner("Stormshield Endpoint Security Evolution") == "stormshield"
+    assert monitor.product_owner("SNMP") is None
+    assert Config.from_env({"DRY_RUN": "true", "VENDORS": "Stormshield"}).vendors == ["stormshield"]
+
+
+def test_run_stormshield(cfg):
+    cfg.vendors, cfg.installed_versions = ["stormshield"], {"sns": "4.8.20", "smc": "3.9.1"}
+    session = FakeSession(storm_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    alerts = [p["embeds"][0] for p in session.posts if "embeds" in p]
+    assert len(alerts) == 1  # SNS 4.8.20 is fixed, SMC 3.9.1 is not
+    alert = alerts[0]
+    assert alert["title"] == "🟡 MEDIUM · Stormshield Management Center — Several vulnerabilities in ExampleDB"
+    assert alert["author"]["name"] == "Stormshield Security Advisories · STORM-2099-012"
+    assert alert["footer"]["text"] == "Stormshield Security Monitor"
+    assert "[Stormshield advisory](https://advisories.stormshield.eu/2099-012/)" in alert["fields"][-1]["value"]
+    assert "**3.9.3**" in alert["description"]
+
+
+def test_collect_stormshield_falls_back_to_nvd(cfg):
+    cfg.vendors = ["stormshield"]
+    item = make_nvd_item(cve_id="CVE-2099-0820", desc="A flaw in Stormshield Network Security before 4.8.20.")
+    item["cve"]["references"] = [{"url": "https://advisories.stormshield.eu/2099-020/"}]
+    session = FakeSession({monitor.STORMSHIELD_RSS_URL: requests.ConnectionError("down"),
+                           monitor.NVD_URL: FakeResponse(payload={"totalResults": 1, "vulnerabilities": [item]})})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    assert [(v.id, v.vendor, v.source) for v in vulns] == [("CVE-2099-0820", "stormshield", "nvd")]
+    assert vulns[0].advisory == ("STORM-2099-020", "https://advisories.stormshield.eu/2099-020/")
+    assert session.gets[-1][1]["keywordSearch"] == "stormshield"
+
+
+def test_fetch_kev_stormshield():
+    feed = kev_feed(("CVE-2099-0830", "Stormshield", "2099-01-09"), ("CVE-2099-0001", "Fortinet", "2099-01-09"))
+    kev = monitor.fetch_kev(session=FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)}), vendors=["stormshield"])
+    assert list(kev) == ["CVE-2099-0830"] and kev["CVE-2099-0830"]["vendor"] == "stormshield"
+
+
+def test_stormshield_parsers_mini_fuzz():
+    import random
+    rng = random.Random(2099)
+    pieces = ["<table>", "</table>", "<tr>", "</tr>", "<td>", "</td>", "<li>", "</li>", "<article>", "</article>",
+              '<h2 class="product">', "</h2>", "Impacted version", ">Solution<", "Impacted products", "SNS ",
+              "5.1.0", " to ", "&lt;=", "<=", "not impacted", "CVSS Base score: ", "99.9", "CVE-2099-0001",
+              "9" * 40, ".", "-", "\x00", "é", "<", ">", "severity", "class=\"severity high\">high"]
+    for _ in range(400):
+        page = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 80)))
+        assert isinstance(monitor.stormshield_not_affected(page), bool)
+        v = monitor.vuln_from_stormshield("STORM-2099-099", page[:30], "https://x.invalid", "2099-01-09", page)
+        assert 0.0 <= v.score <= 10.0
+        for _product, rng_ in v.affected:
+            assert isinstance(monitor.in_range("4.8.12", rng_), bool)
+        assert isinstance(monitor.advice(v, {"sns": "4.8.12"}), str)
+
+
+@pytest.mark.parametrize("page", [
+    "<article>" + "<h2 class=\"product\">SNS</h2>" * 50_000 + "</article>",
+    "<article>" + "Impacted version</tr><tr><td><li>SNS 1.0 to 2.0</li>" * 20_000,
+    "<" * 300_000, "CVSS Base score: 9.8 " * 30_000,
+])
+def test_stormshield_page_parsing_stays_fast_on_a_malformed_page(page):
+    started = time.perf_counter()
+    monitor.stormshield_not_affected(page)
+    monitor.vuln_from_stormshield("STORM-2099-098", "x", "https://x.invalid", "2099-01-09", page)
+    assert time.perf_counter() - started < 3.0
+
+
+def test_stormshield_reads_an_unescaped_less_than_sign():
+    # The site writes '<p><= 3.9.2</p>' without escaping '<'.
+    page = storm_page("2099-016", [], "high", [], [storm_section("Stormshield Management Center", ["<= 3.9.2"],
+                                                                 ["The 3.9.3 update will fix this vulnerability."])])
+    v = monitor.vuln_from_stormshield("STORM-2099-016", "t", "https://x.invalid", "2099-01-09", page)
+    assert v.affected == [("smc", {"end_incl": "3.9.2"})]

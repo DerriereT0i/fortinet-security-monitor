@@ -73,6 +73,13 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 (name required by Atheris)
         for _product, pan_rng in pan.affected:
             assert isinstance(monitor.in_range(version, pan_rng), bool)
 
+    # Stormshield advisory pages: products table, product sections, version and solution lines.
+    assert isinstance(monitor.stormshield_not_affected(rest), bool)
+    storm = monitor.vuln_from_stormshield("STORM-2099-001", range_text, "https://example.invalid", "2099-01-01", rest)
+    assert 0.0 <= storm.score <= 10.0
+    for _product, storm_rng in storm.affected + (monitor.parse_stormshield_versions([range_text], "sns") or []):
+        assert isinstance(monitor.in_range(version, storm_rng), bool)
+
 
 def main() -> None:
     atheris.Setup(sys.argv, TestOneInput)

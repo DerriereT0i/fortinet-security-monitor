@@ -20,8 +20,8 @@ Vous préférez remplir un formulaire ? Le [configurateur](../configurator.html)
 Deux fois par jour (ou à l'intervalle choisi), le bot :
 
 1. lit **les avis de sécurité des éditeurs que vous avez choisis** : Fortinet (flux PSIRT de FortiGuard et ses
-   fichiers CSAF lisibles par machine), Ubiquiti (bulletins de sécurité pour UniFi), Synology (avis de sécurité) et
-   Palo Alto Networks (avis de sécurité) ;
+   fichiers CSAF lisibles par machine), Ubiquiti (bulletins de sécurité pour UniFi), Synology (avis de sécurité),
+   Palo Alto Networks et Stormshield (avis de sécurité) ;
    si un flux ne répond pas, il passe par la base NVD ;
 2. ne garde que les avis qui concernent **vos produits**, **vos versions** et la **sévérité** choisie ;
 3. ajoute deux indicateurs : **vulnérabilité exploitée** (catalogue KEV de la CISA) et **EPSS**, la probabilité d'exploitation dans les 30 jours ;
@@ -81,8 +81,8 @@ Créez ces réglages comme **Variables** sur GitHub, ou dans votre fichier `.env
 
 | Réglage | Exemple | Effet |
 |---|---|---|
-| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez, séparés par des virgules : `fortinet` (par défaut), `unifi`, `synology`, `paloalto`. |
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet, tous les produits UniFi et Synology, et les produits Palo Alto Networks sauf Idira. Chaque nom compte pour son propre éditeur. |
+| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez, séparés par des virgules : `fortinet` (par défaut), `unifi`, `synology`, `paloalto`, `stormshield`. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet, tous les produits UniFi, Synology et Stormshield, et les produits Palo Alto Networks sauf Idira. Chaque nom compte pour son propre éditeur. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Vos versions. Un avis qui ne les touche pas est ignoré. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` ou `CRITICAL`. Les vulnérabilités exploitées (KEV) sont toujours envoyées. |
 | `ALERT_LANGUAGE` | `fr` | Langue des alertes : `en` (par défaut) ou `fr`. |
@@ -117,6 +117,11 @@ Version*) ou en ligne de commande avec `show system info`, correctif à chaud co
 *Settings → About*). Par défaut, tous les produits réseau et sécurité de Palo Alto Networks sont surveillés ; les
 produits d'accès à privilèges **Idira** (ex-CyberArk) seulement si vous les nommez dans `WATCHED_PRODUCTS` (par
 exemple `Idira PAM Self-Hosted`). Les bulletins d'information ne sont pas envoyés.
+
+**Stormshield.** Ajoutez `stormshield` à `VENDORS` (par exemple `VENDORS=fortinet,stormshield`). Écrivez le nom court
+de la gamme et sa version : `SNS=4.8.12` pour un pare-feu Stormshield Network Security (version sur le tableau de
+bord de l'interface d'administration), `SMC=3.9.2` pour Stormshield Management Center. Les avis où Stormshield
+indique qu'aucun de ses produits n'est touché ne sont pas envoyés.
 
 > Si un avis ne donne aucune information de version, il est quand même envoyé (mieux vaut un message de trop qu'une faille manquée).
 

@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   and "Portfolio Status" advisories in which no product is affected are skipped. By default every network and
   security product is watched, the Idira privileged access products only when named. CISA KEV entries of vendor
   "Palo Alto Networks" and the NVD fallback are covered too.
+- **Stormshield support** as an optional vendor: `VENDORS=stormshield`. Reads Stormshield's security advisories
+  feed and each advisory page: affected products (SNS, SMC, SES…) and versions, fixed version of each branch, CVSS
+  base score and vector, CVEs. One alert per advisory (`STORM-2026-020`); advisories in which no Stormshield product
+  is affected are skipped. Short names (`SNS`, `SMC`) and long names are accepted. NVD fallback and CISA KEV covered.
 - `INSTALLED_VERSIONS` accepts PAN-OS hotfixes (`PAN-OS=11.1.4-h7`); `Panorama` is read as PAN-OS and
   `GlobalProtect` as the GlobalProtect app.
 

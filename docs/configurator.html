@@ -513,6 +513,13 @@ const VENDORS = [
             fr: "Palo Alto Networks : indiquez la version de PAN-OS affichée sur le tableau de bord ou par « show system info », correctif à chaud compris (11.1.4-h7) ; Panorama fonctionne sous PAN-OS. Les produits Idira ne sont surveillés que si vous les ajoutez." },
     sample: { source: "Palo Alto Networks Security Advisories", id: "CVE-2099-0701", title: "Authenticated Remote Code Execution",
               product: "PAN-OS", version: "11.1.4-h7", label: { en: "Palo Alto Networks advisory", fr: "Avis Palo Alto Networks" } } },
+  { key: "stormshield", name: "Stormshield", brand: "Stormshield", everything: true,
+    sub: { en: "SNS firewalls, SMC…", fr: "Pare-feu SNS, SMC…" },
+    products: ["SNS", "SMC", "SES", "SDS", "Stormshield VPN Client"],
+    help: { en: "Stormshield: give the version of each product line, for example SNS 4.8.12 (dashboard of the administration interface) or SMC 3.9.2.",
+            fr: "Stormshield : indiquez la version de chaque gamme, par exemple SNS 4.8.12 (tableau de bord de l'interface d'administration) ou SMC 3.9.2." },
+    sample: { source: "Stormshield Security Advisories", id: "STORM-2099-011", title: "XSS in the captive portal",
+              product: "SNS", version: "4.8.12", label: { en: "Stormshield advisory", fr: "Avis Stormshield" } } },
 ];
 
 const I18N = {
