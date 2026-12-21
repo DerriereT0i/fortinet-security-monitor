@@ -5,11 +5,11 @@ title: Home
 
 # Security Monitor
 
-Get an alert **the day Fortinet, Ubiquiti (UniFi) or Synology publishes a vulnerability** that affects *your* products and versions,
+Get an alert **the day your vendor publishes a vulnerability** (Fortinet, Palo Alto Networks, Cisco, Synology, QNAP and 10 more) that affects *your* products and versions,
 on the messaging app you already use: WhatsApp, Telegram, ntfy, Discord, e-mail, Slack, Teams,
 Signal, Home Assistant… Free, open source, no server needed.
 
-*Recevez une alerte **le jour où Fortinet, Ubiquiti (UniFi) ou Synology publie une vulnérabilité** qui touche vos produits et vos versions,
+*Recevez une alerte **le jour où votre éditeur publie une vulnérabilité** (Fortinet, Palo Alto Networks, Cisco, Synology, QNAP et 10 autres) qui touche vos produits et vos versions,
 sur la messagerie que vous utilisez déjà. Gratuit, open source, sans serveur.*
 
 <div class="cards">
@@ -32,11 +32,11 @@ sur la messagerie que vous utilisez déjà. Gratuit, open source, sans serveur.*
 
 ## What you get
 
-- Alerts from each vendor's own advisories, with the exact affected versions: **Fortinet** (FortiGuard PSIRT),
-  **Ubiquiti UniFi** (security bulletins) and **Synology** (security advisories). Pick the ones you use with `VENDORS`.
+- Alerts from each vendor's own advisories, with the exact affected versions: **Fortinet**, **Ubiquiti UniFi**, **Synology**, **Palo Alto Networks**, **Stormshield**, **Cisco**, **Cohesity (NetBackup)**, **QNAP**, **Sophos**, **Citrix (NetScaler)**, **Check Point**, **Zyxel**, **WatchGuard**, **VMware by Broadcom** and **Veeam**.
+  Pick the ones you use with `VENDORS`. Vendors without a public feed are read from the CVE records they publish.
 - Only what concerns you: filter by product, by **your installed version**, and by severity.
 - A clear flag when a vulnerability is **known to be exploited** (CISA KEV), and its exploitation probability (EPSS).
 - Quiet by default: one message per new advisory, nothing when there is nothing to report.
 
-> This project is independent and **not affiliated with Fortinet, Inc., Ubiquiti Inc. or Synology Inc.** Always read the official
-> [FortiGuard advisory](https://www.fortiguard.com/psirt), Ubiquiti bulletin or Synology advisory before acting.
+> This project is independent and **not affiliated with any of the vendors it watches**. Always read the vendor's
+> official advisory before acting.

@@ -2,8 +2,11 @@
 """
 Security Monitor.
 
-Watches the official security advisories of network and storage vendors (Fortinet,
-Ubiquiti UniFi, Synology), with the NVD API as an optional or fallback source. Alerts
+Watches the official security advisories of network, security and storage vendors
+(Fortinet, Ubiquiti UniFi, Synology, Palo Alto Networks, Stormshield, Cisco, Cohesity,
+QNAP, Sophos, Citrix, Check Point, Zyxel, WatchGuard, VMware, Veeam), from each vendor's
+own feed or, for vendors without one, from the CVE records the vendor publishes as CVE
+Numbering Authority, with the NVD API as an optional or fallback source. Alerts
 are enriched with CISA KEV (known exploited), FIRST EPSS and the affected
 versions, filtered by product, severity and installed version, and sent to
 Discord and/or any service supported by Apprise.
@@ -38,7 +41,7 @@ from typing import Any
 import requests
 from defusedxml import ElementTree
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 FORTIGUARD_RSS_URL = "https://filestore.fortinet.com/fortiguard/rss/ir.xml"
 CSAF_LINK_TAG = "{https://fortiguard.fortinet.com/rss/ns/csaf}link"
@@ -52,7 +55,12 @@ USER_AGENT = f"security-monitor/{__version__} (+https://github.com/DerriereT0i/f
 
 SOURCES = ("vendor", "nvd")
 SOURCE_ALIASES = {"fortiguard": "vendor"}  # former name of the official vendor source
-VENDOR_ALIASES = {"ubiquiti": "unifi"}  # other names accepted in VENDORS
+VENDOR_ALIASES = {  # other names accepted in VENDORS
+    "ubiquiti": "unifi", "broadcom": "vmware", "check point": "checkpoint", "check-point": "checkpoint",
+    "netscaler": "citrix",
+    "palo alto": "paloalto", "palo-alto": "paloalto", "paloaltonetworks": "paloalto",
+    "palo alto networks": "paloalto",
+}
 
 DEFAULT_PRODUCTS = [
     "FortiOS", "FortiGate", "FortiManager", "FortiAnalyzer",
@@ -141,19 +149,31 @@ def norm_product(name: str) -> str:
     return key
 
 
+INSTALLED_VERSION_RE = re.compile(
+    r"[Rr]?[0-9]+(\.[0-9]+)*[A-Za-z]?(_[Uu][0-9]+)?(-[A-Za-z]{0,7}[0-9]+(\.[0-9]+)?){0,2}"
+    # 7.4.3, 7.2.2-72806-3, 11.1.4-h7, Cohesity 6.8.1_u4 and 6.5.1d-hotfix10, NetScaler 14.1-43.50,
+    # Check Point R81.20-99 (release and Jumbo Hotfix take)
+    r"|[A-Za-z]?[0-9]+(\.[0-9]+)*[A-Za-z]{0,3}(\([0-9A-Za-z.]+\)[A-Za-z0-9]*)?( ?([Pp]atch|p) ?[0-9]+)?"
+    # Cisco: 17.9.4a, 15.2(4)M3, 10.3(4a), X15.5.3, 3.1.0 Patch 1; Zyxel: 2.90(AAHK.2)C0
+)
+
+
 def parse_installed_versions(raw: str) -> dict[str, str]:
     """Parse 'FortiOS=7.4.3, FortiProxy=7.2.1' into {'fortios': '7.4.3', 'fortiproxy': '7.2.1'}.
-    A version is numbers separated by dots, then at most two '-number' parts (Synology: 7.2.2-72806-3)."""
+    A version is numbers separated by dots, then at most two '-number' parts (Synology: 7.2.2-72806-3), each
+    possibly starting with letters (PAN-OS hotfix: 11.1.4-h7), and Cohesity's 6.8.1_u4. Cisco releases are
+    accepted as Cisco writes them (17.9.4a, 15.2(4)M3, X15.5.3, 3.1.0 Patch 1)."""
     out = {}
     for part in raw.split(","):
         part = part.strip()
         if not part:
             continue
         name, sep, version = part.partition("=")
-        if not sep or not name.strip() or not re.fullmatch(r"[0-9]+(\.[0-9]+)*(-[0-9]+){0,2}", version.strip()):
-            raise ConfigError(f"INSTALLED_VERSIONS entry must look like 'FortiOS=7.4.3' or 'DSM=7.2.2-72806-3', "
+        if not sep or not name.strip() or not INSTALLED_VERSION_RE.fullmatch(version.strip()):
+            raise ConfigError(f"INSTALLED_VERSIONS entry must look like 'FortiOS=7.4.3', 'DSM=7.2.2-72806-3' or "
+                              f"'PAN-OS=11.1.4-h7' or 'IOS XE=17.9.4a', "
                               f"got '{part}'")
-        out[norm_product(name)] = version.strip()
+        out[norm_product(name)] = re.sub(r"\s+", " ", version.strip()).lower()
     return out
 
 
@@ -174,6 +194,8 @@ class Config:
     epss: bool = True
     seen_file: str = "seen_cves.json"
     nvd_api_key: str = ""
+    cisco_client_id: str = ""
+    cisco_client_secret: str = ""
     dry_run: bool = False
     interval_minutes: int = 0
     language: str = "en"
@@ -235,6 +257,10 @@ class Config:
         cfg.epss = _env_bool(env, "EPSS", True)
         cfg.seen_file = env.get("SEEN_FILE", "seen_cves.json").strip() or "seen_cves.json"
         cfg.nvd_api_key = env.get("NVD_API_KEY", "").strip()
+        cfg.cisco_client_id = env.get("CISCO_CLIENT_ID", "").strip()
+        cfg.cisco_client_secret = env.get("CISCO_CLIENT_SECRET", "").strip()
+        if bool(cfg.cisco_client_id) != bool(cfg.cisco_client_secret):
+            raise ConfigError("the Cisco openVuln API needs both CISCO_CLIENT_ID and CISCO_CLIENT_SECRET")
         lang = env.get("ALERT_LANGUAGE", "en").strip().lower() or "en"
         if lang not in TEXTS:
             raise ConfigError(f"ALERT_LANGUAGE must be one of {', '.join(TEXTS)}, got '{lang}'")
@@ -375,10 +401,13 @@ _VERSION_PART_CAP = 10**18
 
 
 def _vtuple(version: str) -> tuple[int, ...]:
-    """'7.4.3' -> (7, 4, 3); '7.2-64570-4' -> (7, 2, 0, 64570, 4). Absurdly long numbers (a malformed
-    feed) are capped instead of raising ValueError on Python's integer string conversion limit."""
+    """'7.4.3' -> (7, 4, 3); '7.2-64570-4' -> (7, 2, 0, 64570, 4); '6.1.1c' -> (6, 1, 1, 3). Absurdly long numbers
+    (a malformed feed) are capped instead of raising ValueError on Python's integer string conversion limit."""
     head, hyphen, tail = version.partition("-")
     numbers = re.findall(r"[0-9]+", head)
+    letter = re.search(r"[0-9]([a-z])$", head.lower())
+    if letter:  # '6.1.1c' (Cohesity): a final letter comes after the bare release, 'a' first
+        numbers.append(str(ord(letter.group(1)) - 96))
     if hyphen:
         # Synology writes the first release of a branch without a third number ('7.2-64570' is 7.2.0, build
         # 64570): pad it, so that it sorts before '7.2.1-69057' instead of after.
@@ -396,11 +425,14 @@ def _cmp(a: tuple[int, ...], b: tuple[int, ...]) -> int:
 def in_range(version: str, rng: dict) -> bool:
     """True if `version` is inside a range dict.
 
-    Keys: all, prefix, exact, start_incl, start_excl, end_incl, end_excl.
+    Keys: all, prefix, exact, literal (a release written exactly so, e.g. Cisco's 15.2(4)M3), start_incl,
+    start_excl, end_incl, end_excl.
     """
-    v = _vtuple(version)
     if rng.get("all"):
         return True
+    if rng.get("literal"):
+        return cisco_literal(version) == cisco_literal(rng["literal"])
+    v = _vtuple(version)
     if rng.get("prefix"):
         p = _vtuple(rng["prefix"])
         return v[: len(p)] == p
@@ -413,7 +445,12 @@ def in_range(version: str, rng: dict) -> bool:
         ("end_excl", lambda c: c < 0),
     )
     for key, ok in checks:
-        if rng.get(key) and not ok(_cmp(v, _vtuple(rng[key]))):
+        if not rng.get(key):
+            continue
+        bound = _vtuple(rng[key])
+        # 'Up to 12.3.2 included' includes the builds of 12.3.2 (12.3.2.4165): compare on the bound's length.
+        mine = v[: len(bound)] if key == "end_incl" and bound and len(v) > len(bound) else v
+        if not ok(_cmp(mine, bound)):
             return False
     return True
 
@@ -569,7 +606,7 @@ def fixes_from_ranges(vuln: Vuln) -> list[dict]:
     for product, rng in vuln.affected:
         fixed = rng.get("end_excl")
         if fixed:
-            branch = ".".join(fixed.split(".")[:2])
+            branch = ".".join(re.findall(r"[0-9]+", fixed.partition("-")[0])[:2])  # '14.1-47.46' -> '14.1'
             fixes.append({"product": product, "name": names.get(product, product), "branch": branch,
                           "fixed": fixed, "upcoming": False, "text": ""})
     return fixes
@@ -1239,6 +1276,1759 @@ def fetch_synology(cfg: Config, now: datetime | None = None, session=requests, s
     return vulns
 
 
+# ── Palo Alto Networks (security advisories JSON) ─────────────────────────────
+PALOALTO_JSON_URL = "https://security.paloaltonetworks.com/json/"
+PALOALTO_ADVISORY_URL = "https://security.paloaltonetworks.com/{}"
+PALOALTO_LIMIT = 200  # advisories per request; the site refuses 500 (about one year at the 2026 pace)
+PALOALTO_ID_RE = re.compile(r"(?:CVE-[0-9]{4}-[0-9]{4,7}|PAN-SA-[0-9]{4}-[0-9]{4,6})", re.IGNORECASE)
+PALOALTO_URL_RE = re.compile(
+    r"https?://security\.paloaltonetworks\.com/((?:CVE-[0-9]{4}-[0-9]{4,7}|PAN-SA-[0-9]{4}-[0-9]{4,6}))\b",
+    re.IGNORECASE)
+PALOALTO_MAX_ROWS = 100
+
+# Normalised names of Palo Alto Networks products (Idira is the former CyberArk portfolio).
+PALOALTO_PRODUCT_PREFIXES = (
+    "panos", "paloalto", "globalprotect", "prisma", "cortex", "panorama", "cloudngfw", "idira", "expedition",
+    "wildfire", "strata", "checkovbyprismacloud", "bridgecrew", "useridcredentialagent", "trustprotectionfoundation",
+    "autonomousdigitalexperiencemanager",
+)
+# Watched by default: the network and security products. Idira (privileged access) only when named.
+PALOALTO_DEFAULT_PRODUCTS = (
+    "PAN-OS", "GlobalProtect", "Prisma Access", "Prisma Access Agent", "Prisma Browser", "Prisma SD-WAN",
+    "Prisma Cloud", "Cloud NGFW", "Cortex XDR", "Cortex XSOAR", "Cortex XSIAM", "Expedition", "WildFire",
+    "User-ID Credential Agent",
+)
+# Names people use -> product name used in the advisories (Palo Alto Networks).
+PALOALTO_ALIASES = {
+    "panorama": "panos",             # Panorama runs PAN-OS: its advisories list PAN-OS versions
+    "panosfirewall": "panos",
+    "paloaltonetworkspanos": "panos",
+    "globalprotect": "globalprotectapp",
+    "globalprotectclient": "globalprotectapp",
+    "globalprotectagent": "globalprotectapp",
+    "cortexxdr": "cortexxdragent",
+}
+
+_PALOALTO_ROW_RE = re.compile(r"^(.*?)\s+v?([0-9]+(?:\.[0-9]+)*)(?:-CE)?$", re.IGNORECASE)
+_PALOALTO_TOKEN_RE = re.compile(r"^(>=|<=|>|<|=)?\s*v?([0-9]+(?:\.[0-9]+)*(?:-[a-z]{0,2}[0-9]+)?)(?:-CE)?(?![0-9.])",
+                                re.IGNORECASE)
+_PALOALTO_PLATFORM_RE = re.compile(r"\s+on\s+([A-Za-z][\w ]{0,30}?)\s*$", re.IGNORECASE)
+
+
+def paloalto_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Palo Alto Networks one."""
+    return name.startswith(PALOALTO_PRODUCT_PREFIXES)
+
+
+def parse_paloalto_row(name: str) -> tuple[str, str]:
+    """Version row of an advisory -> (product, branch): 'PAN-OS 11.2' -> ('PAN-OS', '11.2'),
+    'Cortex XDR Agent 8.3-CE' -> ('Cortex XDR Agent', '8.3'), 'Prisma Access' -> ('Prisma Access', '')."""
+    name = re.sub(r"\s+", " ", name or "").strip()[:200]
+    m = _PALOALTO_ROW_RE.match(name)
+    return (m.group(1).strip(), m.group(2)) if m else (name, "")
+
+
+def _paloalto_next_release(version: str) -> str:
+    """First release after `version` and its hotfixes: '12.1.4-h16' -> '12.1.5', '11.1.3' -> '11.1.4'."""
+    parts = list(_vtuple(version.partition("-")[0])) or [0]
+    parts[-1] += 1
+    return ".".join(str(x) for x in parts)
+
+
+def parse_paloalto_cell(text: str) -> list[tuple[str, list[tuple[str, str]], bool]]:
+    """One cell of the 'affected' or 'fixed' column -> [(platform, tokens, upcoming)], one entry per platform
+    in the order of the cell.
+
+    '< 12.1.4-h16, < 12.1.7-h16' -> [('', [('<', '12.1.4-h16'), ('<', '12.1.7-h16')], False)];
+    '< 6.3.3-h15 (6.3.3-c63) on Linux, < 6.3.3-h16 on macOS' -> [('Linux', [('<', '6.3.3-h15')], False),
+    ('macOS', [('<', '6.3.3-h16')], False)]; '>= 6.0.15 on Windows (ETA: 10/29)' -> upcoming fix.
+    'All' and 'None' are tokens of their own. Footnote marks (*), alternative build numbers in brackets and
+    conditions ('without CU-2120') are dropped."""
+    groups: dict[str, tuple[list[tuple[str, str]], list[bool]]] = {}
+    for part in re.sub(r"\s+", " ", (text or "")[:2000]).split(",")[:50]:
+        upcoming = bool(re.search(r"\(\s*ETA\b", part, re.IGNORECASE))
+        part = re.sub(r"\([^()]*\)", " ", part).replace("*", " ")
+        part = re.sub(r"\s+", " ", part).strip()
+        m = _PALOALTO_PLATFORM_RE.search(part)
+        platform = m.group(1).strip() if m else ""
+        if m:
+            part = part[: m.start()].strip()
+        tokens, flags = groups.setdefault(platform, ([], []))
+        flags.append(upcoming)
+        word = part.split(" ", 1)[0].lower()
+        if word in ("all", "none"):
+            tokens.append((word.capitalize(), ""))
+            continue
+        m = _PALOALTO_TOKEN_RE.match(part)
+        if m:
+            tokens.append((m.group(1) or "=", m.group(2).lower()))
+    return [(platform, tokens, any(flags)) for platform, (tokens, flags) in groups.items()]
+
+
+def _paloalto_ranges(branch: str, tokens: list[tuple[str, str]]) -> list[dict]:
+    """Version ranges of one platform of one row, read in order (see paloalto_affected)."""
+    ranges: list[dict] = []
+    start: dict = {"start_incl": branch} if branch else {}
+    for op, version in tokens:
+        if op == "All":
+            ranges.append({"prefix": branch} if branch else {"all": True})
+        elif op in (">=", ">"):
+            start = {"start_incl" if op == ">=" else "start_excl": version}
+        elif op in ("<", "<="):
+            rng = {**start, "end_excl" if op == "<" else "end_incl": version}
+            first = rng.get("start_incl") or rng.get("start_excl")
+            if not first or _cmp(_vtuple(first), _vtuple(version)) < 0:
+                ranges.append(rng)
+            start = {"start_incl": _paloalto_next_release(version)}
+        elif op == "=":
+            ranges.append({"exact": version})
+    return ranges
+
+
+def paloalto_affected(item: dict) -> tuple[list[str], list[tuple[str, dict]], list[dict]]:
+    """(affected product names, version ranges, fixes) from the 'version', 'affected' and 'fixed' columns.
+
+    Hotfix trains are read in order: in branch 12.1, '< 12.1.4-h16, < 12.1.7-h16' means 12.1.0 up to 12.1.4-h15
+    and 12.1.5 up to 12.1.7-h15 are affected; 12.1.4-h16 and its later hotfixes are fixed. 'All' = every version
+    of the branch (of the product when the row has no version), 'None' = not affected. Each platform ('on
+    Windows') is read on its own and named in its fixes; an installed version is compared with the ranges of
+    every platform."""
+    def column(key: str) -> list:
+        value = item.get(key)
+        return value[:PALOALTO_MAX_ROWS] if isinstance(value, list) else []
+
+    def cell(values: list, i: int) -> str:
+        return values[i] if i < len(values) and isinstance(values[i], str) else ""
+
+    names, affected_cells, fixed_cells = column("version"), column("affected"), column("fixed")
+    products: dict[str, str] = {}
+    affected: list[tuple[str, dict]] = []
+    fixes: list[dict] = []
+    seen: set[tuple] = set()  # de-duplication in linear time (a malformed advisory may list thousands of ranges)
+
+    def add_once(item: tuple, target: list, value) -> None:
+        if item not in seen:
+            seen.add(item)
+            target.append(value)
+
+    for i, raw in enumerate(names):
+        if not isinstance(raw, str):
+            continue
+        product, branch = parse_paloalto_row(raw)
+        key = norm_product(product)
+        if not key:
+            continue
+        fixed_text = cell(fixed_cells, i)
+        fixed_groups = {platform: (tokens, upcoming) for platform, tokens, upcoming in parse_paloalto_cell(fixed_text)}
+        for platform, tokens, _ in parse_paloalto_cell(cell(affected_cells, i)):
+            ranges = _paloalto_ranges(branch, tokens)
+            if not ranges:
+                continue
+            products.setdefault(key, product)
+            for rng in ranges:
+                add_once(("range", key, tuple(sorted(rng.items()))), affected, (key, rng))
+            fix_tokens, upcoming = fixed_groups.get(platform) or fixed_groups.get("") or ([], False)
+            versions = [v for op, v in fix_tokens if op == ">=" and v]
+            if not versions:  # no usable 'fixed' cell: the bounds of the affected ranges are the fixes
+                versions = [rng["end_excl"] for rng in ranges if rng.get("end_excl")]
+            label = f"{product} ({platform})" if platform else product
+            for version in dict.fromkeys(versions) if versions else [None]:
+                fix = {"product": key, "name": label, "branch": branch, "fixed": version,
+                       "upcoming": upcoming if version else False, "text": fixed_text}
+                add_once(("fix", *fix.values()), fixes, fix)
+    return list(products.values()), affected, fixes
+
+
+def vuln_from_paloalto(item: dict) -> Vuln | None:
+    """Build a Vuln from one advisory of the JSON list. None for an advisory that is only informational or
+    in which no product is affected (e.g. 'Portfolio Status' bulletins listing only 'None')."""
+    raw_id = item.get("ID")
+    m = PALOALTO_ID_RE.fullmatch(raw_id.strip()) if isinstance(raw_id, str) else None
+    if not m:
+        raise ValueError("no advisory ID")
+    adv_id = m.group(0).upper()
+    label = str(item.get("baseSeverity") or "").upper()
+    score = _score(item.get("baseScore"))
+    if label == "INFORMATIONAL" and not score:
+        return None
+    link = PALOALTO_ADVISORY_URL.format(adv_id)
+    problem = item.get("problem")
+    texts = [p.get("value", "") for p in problem if isinstance(p, dict) and isinstance(p.get("value"), str)] \
+        if isinstance(problem, list) else []
+    description = re.sub(r"\s+", " ", " ".join(texts[:3]))[:5000].strip()
+    v = Vuln(id=adv_id, description=description, advisory=(adv_id, link), references=[link], source="paloalto",
+             vendor="paloalto", score=score, severity=_severity(score, label),
+             published=str(item.get("date") or "")[:10])
+    v.products, v.affected, v.fixes = paloalto_affected(item)
+    if isinstance(item.get("version"), list) and item["version"] and not v.affected:
+        return None
+    if not v.products:
+        listed = item.get("product")
+        v.products = [p.strip() for p in listed[:20] if isinstance(p, str) and p.strip()] \
+            if isinstance(listed, list) else []
+    cves = ([adv_id] if adv_id.startswith("CVE-") else []) + CVE_RE.findall(description)
+    v.cves = list(dict.fromkeys(cves))[:200]
+    title = re.sub(r"\s+", " ", str(item.get("title") or "")).strip()[:300]
+    head, sep, rest = title.partition(":")
+    known = {norm_product(p) for p in v.products}
+    # 'PAN-OS: Buffer Overflow' -> 'Buffer Overflow' when the alert already names PAN-OS.
+    lead = norm_product(head)
+    v.title = rest.strip() if sep and rest.strip() and lead and any(
+        k.startswith(lead) or lead.startswith(k) for k in known if k) else title
+    return v
+
+
+def fetch_paloalto(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories of Palo Alto Networks published during the last `cfg.days_back` days."""
+    now = now or datetime.now(timezone.utc)
+    start = (now - timedelta(days=cfg.days_back)).strftime("%Y-%m-%d")
+    r = http_get(session, PALOALTO_JSON_URL, params={"limit": PALOALTO_LIMIT}, sleep=sleep,
+                 what="Palo Alto Networks advisories")
+    try:
+        items = r.json()
+    except ValueError as exc:
+        raise SourceError("Palo Alto Networks advisories: invalid JSON") from exc
+    if not isinstance(items, list):
+        raise SourceError("Palo Alto Networks advisories: unexpected format")
+    vulns = []
+    dates = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        published = str(item.get("date") or "")[:10]
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", published):
+            print(f"[WARN] Palo Alto Networks: advisory '{_truncate(str(item.get('ID')), 40)}' has no valid date, "
+                  "skipped")
+            continue
+        dates.append(published)
+        if published < start:
+            continue
+        try:
+            vuln = vuln_from_paloalto(item)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] Palo Alto Networks: advisory '{_truncate(str(item.get('ID')), 40)}' unusable "
+                  f"({type(exc).__name__}), skipped")
+            continue
+        if vuln is None:
+            print(f"[SKIP] {str(item.get('ID')).strip().upper()}: informational, or no Palo Alto Networks product "
+                  "affected")
+            continue
+        vulns.append(vuln)
+    if len(items) >= PALOALTO_LIMIT and dates and min(dates) >= start:
+        print(f"[WARN] Palo Alto Networks: the {PALOALTO_LIMIT} latest advisories all fall in the look-back "
+              "window; older ones of the window are not read")
+    return vulns
+
+
+# ── Stormshield (security advisories RSS + advisory pages) ────────────────────
+STORMSHIELD_RSS_URL = "https://advisories.stormshield.eu/feed/"
+STORMSHIELD_ADVISORY_URL = "https://advisories.stormshield.eu/{}/"  # '2026-020'
+STORMSHIELD_FEED_SIZE = 10  # the feed lists the latest advisories only and has no working pagination
+STORMSHIELD_LINK_RE = re.compile(r"^https?://advisories\.stormshield\.eu/(?:[a-z]{2}/)?([0-9]{4})-([0-9]{3,4})/?$",
+                                 re.IGNORECASE)
+STORMSHIELD_URL_RE = re.compile(r"https?://advisories\.stormshield\.eu/(?:[a-z]{2}/)?([0-9]{4}-[0-9]{3,4})(?![0-9])",
+                                re.IGNORECASE)
+STORMSHIELD_PAGE_MAX_CHARS = 400_000  # real pages are about 60 000 characters
+STORMSHIELD_MAX_SECTIONS = 20
+STORMSHIELD_SEVERITY = {"critical": "CRITICAL", "high": "HIGH", "medium": "MEDIUM", "low": "LOW"}
+
+# Stormshield product lines: long name of the advisories -> short name people use.
+STORMSHIELD_ALIASES = {
+    "stormshieldnetworksecurity": "sns",
+    "snsfirewall": "sns",
+    "stormshieldmanagementcenter": "smc",
+    "stormshieldendpointsecurity": "ses",
+    "stormshieldendpointsecurityevolution": "ses",
+    "sesevolution": "ses",
+    "stormshielddatasecurity": "sds",
+    "stormshielddatasecurityenterprise": "sds",
+    "stormshieldvpnclient": "snvpnclient",
+    "stormshieldsslvpnclient": "snvpnclient",
+    "stormshieldnetworkvpnclient": "snvpnclient",
+    "snsslvpnclient": "snvpnclient",
+    "stormshieldlogsupervisor": "sls",
+}
+STORMSHIELD_SHORT_NAMES = {"sns", "smc", "ses", "sds", "sls", "snvpnclient"}
+
+_STORMSHIELD_VERSION = r"v?([0-9]+(?:\.[0-9]+)+)"
+_STORMSHIELD_SPAN_RE = re.compile(r"^(?:(.*?)\s+)?" + _STORMSHIELD_VERSION + r"\s*(?:to|-|–|through)\s*"
+                                  + _STORMSHIELD_VERSION + r"\b", re.IGNORECASE)
+_STORMSHIELD_BOUND_RE = re.compile(r"^(?:(.*?)\s+)?(<=|<|>=|>)\s*" + _STORMSHIELD_VERSION, re.IGNORECASE)
+_STORMSHIELD_WORDED_RE = re.compile(r"^(?:(.*?)\s+)?(?:versions?\s+)?" + _STORMSHIELD_VERSION
+                                    + r"\s+(?:and|or)\s+(?:lower|earlier|below|older|prior)\b", re.IGNORECASE)
+_STORMSHIELD_BEFORE_RE = re.compile(r"^(?:(.*?)\s+)?(?:versions?\s+)?(?:before|prior\s+to|older\s+than)\s+"
+                                    + _STORMSHIELD_VERSION, re.IGNORECASE)
+_STORMSHIELD_EXACT_RE = re.compile(r"^(?:(.*?)\s+)?" + _STORMSHIELD_VERSION + r"(?:\s+[A-Z]{2,5})?$")
+_STORMSHIELD_FIX_RE = re.compile(r"(?:^|\s)" + _STORMSHIELD_VERSION + r"(?![0-9.])")
+_STORMSHIELD_NOT_AFFECTED_RE = re.compile(r"\bnot\s+(?:impacted|affected|vulnerable)\b", re.IGNORECASE)
+_STORMSHIELD_NO_PRODUCT_RE = re.compile(r"\bno\s+stormshield\s+products?\s+(?:is|are)\s+(?:affected|impacted)\b",
+                                        re.IGNORECASE)
+# Name used in the fix lines ('SNS 4.8 → 4.8.20').
+STORMSHIELD_SHORT_LABELS = {"sns": "SNS", "smc": "SMC", "ses": "SES", "sds": "SDS", "sls": "SLS",
+                            "snvpnclient": "VPN Client"}
+
+
+def stormshield_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Stormshield one."""
+    return name.startswith("stormshield") or name in STORMSHIELD_SHORT_NAMES
+
+
+def _stormshield_product(prefix: str, default: str) -> str:
+    """Product key named at the start of a version line ('SNS 5.1.0 to 5.1.3' -> 'sns'), else `default`."""
+    key = norm_product(prefix or "")
+    return key if stormshield_product_hint(key) else default
+
+
+def _stormshield_row_after(section: str, marker: str) -> list[str]:
+    """Raw cells of the table row that follows the row holding `marker` (e.g. the 'Impacted version' header)."""
+    at = section.find(marker)
+    if at < 0:
+        return []
+    end_header = section.lower().find("</tr", at)
+    if end_header < 0:
+        return []
+    row_end = section.lower().find("</tr", end_header + 4)
+    row = section[end_header + 4: row_end if row_end > 0 else len(section)]
+    cells = []
+    for part in re.split(r"(?i)</td\s*>", row)[:-1][:10]:
+        at_td = part.lower().rfind("<td")
+        if at_td >= 0:
+            cells.append(part[at_td:].partition(">")[2][:5000])
+    return cells
+
+
+def _stormshield_lines(cell: str) -> list[str]:
+    """Text lines of a cell: one per list item, paragraph or line break."""
+    parts = re.split(r"(?i)</li\s*>|</p\s*>|<br\s*/?>", cell or "")[:100]
+    return [line for line in (_html_to_text(p) for p in parts) if line]
+
+
+def parse_stormshield_versions(lines: list[str], default: str) -> list[tuple[str, dict]] | None:
+    """Affected versions of an 'Impacted version' cell -> [(product key, range)].
+
+    'SNS 5.1.0 to 5.1.3' -> start_incl/end_incl; '<= 3.9.2', '3.9.2 and lower' -> end_incl; 'before 3.9.3' ->
+    end_excl; 'SNS 4.3.12' -> exact; 'All versions' -> all. None when the cell says that the product is not
+    impacted (its fixed versions are then only a recommendation)."""
+    if any(_STORMSHIELD_NOT_AFFECTED_RE.search(line) for line in lines):
+        return None
+    out: list[tuple[str, dict]] = []
+    for line in lines:
+        line = line[:300]
+        rng: dict
+        m = _STORMSHIELD_SPAN_RE.match(line)
+        if m:
+            key, rng = _stormshield_product(m.group(1), default), {"start_incl": m.group(2), "end_incl": m.group(3)}
+        elif (m := _STORMSHIELD_BOUND_RE.match(line)):
+            ops = {"<=": "end_incl", "<": "end_excl", ">=": "start_incl", ">": "start_excl"}
+            key, rng = _stormshield_product(m.group(1), default), {ops[m.group(2)]: m.group(3)}
+        elif (m := _STORMSHIELD_WORDED_RE.match(line)):
+            key, rng = _stormshield_product(m.group(1), default), {"end_incl": m.group(2)}
+        elif (m := _STORMSHIELD_BEFORE_RE.match(line)):
+            key, rng = _stormshield_product(m.group(1), default), {"end_excl": m.group(2)}
+        elif re.search(r"\ball\s+versions?\b", line, re.IGNORECASE):
+            key, rng = _stormshield_product(line.split(" ", 1)[0], default), {"all": True}
+        elif (m := _STORMSHIELD_EXACT_RE.match(line)):
+            key, rng = _stormshield_product(m.group(1), default), {"exact": m.group(2)}
+        else:
+            continue
+        if key and (key, rng) not in out:
+            out.append((key, rng))
+    return out
+
+
+def parse_stormshield_fixes(lines: list[str], default: str, name: str) -> list[dict]:
+    """Fixed versions of a 'Solution' cell: 'SNS 4.8.20 LTSB', 'The 3.9.4 update will fix this vulnerability.'"""
+    fixes: list[dict] = []
+    for line in lines:
+        line = line[:300]
+        versions = _STORMSHIELD_FIX_RE.findall(line)[:20]
+        if not versions:
+            continue
+        key = _stormshield_product(line.split(" ", 1)[0], default)
+        label = STORMSHIELD_SHORT_LABELS.get(key, name)
+        for version in versions:
+            fix = {"product": key, "name": label, "branch": ".".join(version.split(".")[:2]), "fixed": version,
+                   "upcoming": False, "text": line}
+            if fix not in fixes:
+                fixes.append(fix)
+    return fixes
+
+
+def _stormshield_ranges_from_fixes(key: str, fixes: list[dict]) -> list[tuple[str, dict]]:
+    """Affected ranges when the advisory gives only fixed versions: below the fix of each branch, and
+    every version older than the oldest listed branch."""
+    mine = sorted((f["fixed"] for f in fixes if f["product"] == key and f["fixed"]), key=_vtuple)
+    if len(mine) == 1:
+        return [(key, {"end_excl": mine[0]})]
+    out = [(key, {"start_incl": ".".join(v.split(".")[:2]), "end_excl": v}) for v in mine]
+    if mine:
+        out.append((key, {"end_excl": ".".join(mine[0].split(".")[:2])}))
+    return out
+
+
+def stormshield_products_table(article: str) -> list[tuple[str, bool, str]]:
+    """Rows of the 'Impacted products' table: (product, affected, Stormshield severity or UNKNOWN)."""
+    lower = article.lower()
+    at = lower.find("impacted products")
+    if at < 0:
+        return []
+    start = lower.find("<table", at)
+    end = lower.find("</table", start) if start >= 0 else -1
+    if start < 0:
+        return []
+    rows = []
+    for chunk in re.split(r"(?i)</tr\s*>", article[start: end if end > 0 else len(article)])[:50]:
+        cells = []
+        for part in re.split(r"(?i)</td\s*>", chunk)[:-1]:
+            at_td = part.lower().rfind("<td")
+            if at_td >= 0:
+                cells.append(_html_to_text(part[at_td:].partition(">")[2][:2000]))
+        if len(cells) < 2 or not cells[0]:
+            continue
+        detail = cells[-1] if len(cells) > 2 else ""
+        rows.append((cells[0], not _STORMSHIELD_NOT_AFFECTED_RE.search(detail),
+                     STORMSHIELD_SEVERITY.get(cells[1].strip().lower(), "UNKNOWN")))
+    return rows
+
+
+def _stormshield_article(page: str) -> str:
+    """The advisory itself (<article>...</article>), without the site's menus."""
+    page = (page or "")[:STORMSHIELD_PAGE_MAX_CHARS]
+    lower = page.lower()
+    start = lower.find("<article")
+    end = lower.find("</article", start) if start >= 0 else -1
+    return page[start: end if end > 0 else len(page)] if start >= 0 else page
+
+
+def vuln_from_stormshield(adv_id: str, title: str, link: str, published: str = "", page: str | None = None) -> Vuln:
+    """Build a Vuln from one RSS item and, when it could be read, the advisory page: affected products and
+    versions, fixed versions, CVSS base score and vector, CVEs. Without the page the Vuln has no severity:
+    it is retried on later runs."""
+    v = Vuln(id=adv_id, title=re.sub(r"\s+", " ", title or "").strip()[:300], published=published,
+             advisory=(adv_id, link), references=[link], source="stormshield", vendor="stormshield")
+    article = _stormshield_article(page or "")
+    header_end = article.lower().find("</table")
+    header = article[: header_end if header_end > 0 else 0]
+    v.cves = list(dict.fromkeys(CVE_RE.findall(header)))[:200]
+    label = re.search(r"class=[\"'][^\"']*\bseverity\b[^\"']*[\"']\s*>\s*([A-Za-z]+)", header)
+    own = STORMSHIELD_SEVERITY.get(label.group(1).lower(), "UNKNOWN") if label else "UNKNOWN"
+    details = re.search(r"(?is)Vulnerability details\s*</h2>(.{0,20000}?)<h2", article)
+    v.description = _html_to_text(details.group(1))[:3000] if details else ""
+
+    table = stormshield_products_table(article)
+    names: dict[str, str] = {}
+    for name, affected, _severity in table:
+        if affected:
+            names.setdefault(norm_product(name), name)
+    # One section per product: '<h2 class="product">Stormshield Network Security</h2>' ... up to the next one.
+    heads = [m for m in re.finditer(r"(?is)<h2[^>]*class=[\"']product[\"'][^>]*>(.{0,500}?)</h2", article)
+             if not _html_to_text(m.group(1)).lower().startswith("cvss")][:STORMSHIELD_MAX_SECTIONS]
+    scores: list[tuple[float, str]] = []
+    for i, head in enumerate(heads):
+        section = article[head.start(): heads[i + 1].start() if i + 1 < len(heads) else len(article)]
+        name = _html_to_text(head.group(1))[:100]
+        key = norm_product(name)
+        if not key or (table and key not in names):
+            continue  # a section of a product the table lists as not impacted
+        versions = parse_stormshield_versions(_stormshield_lines((_stormshield_row_after(section, "Impacted version")
+                                                                  or [""])[-1]), key)
+        fixes = parse_stormshield_fixes(_stormshield_lines((_stormshield_row_after(section, ">Solution<")
+                                                            or [""])[-1]), key, name)
+        if versions is None:  # the page says this product is not impacted
+            continue
+        if not versions:
+            versions = _stormshield_ranges_from_fixes(key, fixes)
+        names.setdefault(key, name)
+        for item in versions:
+            if item not in v.affected:
+                v.affected.append(item)
+        v.fixes += [f for f in fixes if f not in v.fixes]
+        base = re.search(r"CVSS Base score:\s*([0-9]{1,2}(?:\.[0-9])?)(?![0-9.])", section, re.IGNORECASE)
+        if base:
+            version = re.search(r"CVSS v([0-9.]+) Overall", section)
+            vector = re.search(r"CVSS Vector:.{0,300}?\((AV:[A-Za-z:/]+)\)", section[base.end():], re.DOTALL)
+            prefix = f"CVSS:{version.group(1)}/" if version else ""
+            scores.append((_score(base.group(1)), prefix + vector.group(1) if vector else ""))
+    v.products = list(names.values())
+    if scores:
+        v.score, v.cvss_vector = max(scores)
+    worst = max((s for _n, affected, s in table if affected), key=lambda x: SEVERITY_ORDER.get(x, 0), default=own)
+    v.severity = severity_from_score(v.score) if v.score else (worst if worst in SEVERITY_ORDER else own)
+    return v
+
+
+def stormshield_not_affected(page: str) -> bool:
+    """True when an advisory page says that no Stormshield product is affected: an 'Impacted products' table
+    with only 'not impacted' rows, or no product table and a severity of 'None' (news about a third-party flaw)."""
+    article = _stormshield_article(page or "")
+    table = stormshield_products_table(article)
+    if table:
+        return not any(affected for _n, affected, _s in table)
+    if _STORMSHIELD_NO_PRODUCT_RE.search(_html_to_text(article[:50_000])):
+        return True
+    header_end = article.lower().find("</table")
+    header = article[: header_end if header_end > 0 else 0]
+    label = re.search(r"class=[\"'][^\"']*\bseverity\b[^\"']*[\"']\s*>\s*([A-Za-z]+)", header)
+    return bool(label and label.group(1).lower() == "none") and not re.search(
+        r"(?i)<h2[^>]*class=[\"']product[\"']", article)
+
+
+def fetch_stormshield(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories published in Stormshield's security advisories feed during the last `cfg.days_back` days."""
+    now = now or datetime.now(timezone.utc)
+    start = now - timedelta(days=cfg.days_back)
+    r = http_get(session, STORMSHIELD_RSS_URL, sleep=sleep, what="Stormshield RSS")
+    try:
+        root = ElementTree.fromstring(r.content)
+    except Exception as exc:  # defusedxml raises several exception types
+        raise SourceError(f"Stormshield RSS is not valid XML: {type(exc).__name__}") from exc
+
+    vulns = []
+    items = root.findall("./channel/item")
+    in_window = 0
+    for item in items:
+        title = (item.findtext("title") or "").strip()
+        try:
+            published = parsedate_to_datetime(item.findtext("pubDate") or "")
+        except (TypeError, ValueError, IndexError, OverflowError):
+            print(f"[WARN] Stormshield RSS: item '{_truncate(title, 60)}' has no valid pubDate, skipped")
+            continue
+        if published.tzinfo is None:
+            published = published.replace(tzinfo=timezone.utc)
+        if published < start:
+            continue
+        in_window += 1
+        m = STORMSHIELD_LINK_RE.match((item.findtext("link") or "").strip())
+        if not m:
+            print(f"[WARN] Stormshield RSS: item '{_truncate(title, 60)}' has no advisory number, skipped")
+            continue
+        number = f"{m.group(1)}-{m.group(2)}"
+        adv_id = f"STORM-{number}"
+        # The page address is built from the advisory number, never taken from the feed.
+        link = STORMSHIELD_ADVISORY_URL.format(number)
+        page = None
+        try:
+            page = http_get(session, link, attempts=2, sleep=sleep, what=f"Stormshield {adv_id}").text
+        except SourceError as exc:
+            print(f"[WARN] {exc}, using the RSS text")
+        try:
+            if page is not None and stormshield_not_affected(page):
+                print(f"[SKIP] {adv_id}: Stormshield states that none of its products is affected")
+                continue
+            vuln = vuln_from_stormshield(adv_id, title, link, published.strftime("%Y-%m-%d"), page)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] Stormshield RSS: item '{_truncate(title, 60)}' unusable ({type(exc).__name__}), skipped")
+            continue
+        if page is not None and not vuln.affected:
+            print(f"[WARN] {adv_id}: no affected version could be read from the advisory page")
+        vulns.append(vuln)
+    if items and in_window >= STORMSHIELD_FEED_SIZE and in_window == len(items):
+        print(f"[WARN] Stormshield: the {len(items)} advisories of the feed all fall in the look-back window; "
+              "older ones of the window are not listed by Stormshield")
+    return vulns
+
+
+# ── Cisco (PSIRT RSS + CSAF, optional openVuln API) ───────────────────────────
+CISCO_RSS_URL = "https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml"
+CISCO_ADVISORY_URL = "https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/{}"
+CISCO_CSAF_URL = "https://sec.cloudapps.cisco.com/security/center/contentjson/CiscoSecurityAdvisory/{0}/csaf/{0}.json"
+CISCO_TOKEN_URL = "https://id.cisco.com/oauth2/default/v1/token"
+CISCO_OPENVULN_URL = "https://apix.cisco.com/security/advisories/v2/OSType/{}"
+CISCO_ID_RE = re.compile(r"(cisco-sa-[A-Za-z0-9][A-Za-z0-9-]{2,80})")
+CISCO_URL_RE = re.compile(r"https?://(?:sec\.cloudapps|tools)\.cisco\.com/security/center/content/"
+                          r"CiscoSecurityAdvisory/(cisco-sa-[A-Za-z0-9][A-Za-z0-9-]{2,80})", re.IGNORECASE)
+CISCO_MAX_PRODUCTS = 20_000  # an IOS advisory lists about 3 500 affected releases
+CISCO_SEVERITY = {"critical": "CRITICAL", "high": "HIGH", "medium": "MEDIUM", "low": "LOW"}
+# Watched by default: routing, switching, firewalls, VPN, identity and the most common network products.
+CISCO_DEFAULT_PRODUCTS = (
+    "IOS Software", "IOS XE", "IOS XR", "NX-OS", "Adaptive Security Appliance", "Firepower", "Secure Firewall",
+    "FXOS", "Identity Services Engine", "Secure Client", "AnyConnect", "Meraki", "SD-WAN", "Catalyst Center",
+    "Wireless LAN Controller", "Small Business", "Expressway", "Unified Communications Manager", "Secure Email",
+)
+# Names of the CSAF product families and names people use -> one short name per software.
+CISCO_ALIASES = {
+    "ciscoios": "ios", "ciscoiossoftware": "ios", "iossoftware": "ios",
+    "ciscoiosxe": "iosxe", "ciscoiosxesoftware": "iosxe", "iosxesoftware": "iosxe",
+    "ciscoiosxr": "iosxr", "ciscoiosxrsoftware": "iosxr", "iosxrsoftware": "iosxr",
+    "cisconxos": "nxos", "cisconxossoftware": "nxos", "nxossoftware": "nxos",
+    "ciscoasa": "asa", "asasoftware": "asa", "adaptivesecurityappliance": "asa",
+    "ciscoadaptivesecurityapplianceasasoftware": "asa",
+    "ciscosecurefirewalladaptivesecurityapplianceasasoftware": "asa",
+    "ciscoftd": "ftd", "firepowerthreatdefense": "ftd", "securefirewallthreatdefense": "ftd",
+    "ciscofirepowerthreatdefensesoftware": "ftd", "ciscofirepowerthreatdefenseftdsoftware": "ftd",
+    "ciscosecurefirewallthreatdefenseftdsoftware": "ftd",
+    "ciscofmc": "fmc", "firepowermanagementcenter": "fmc", "securefirewallmanagementcenter": "fmc",
+    "ciscofirepowermanagementcentersoftware": "fmc", "ciscofirepowermanagementcenterfmcsoftware": "fmc",
+    "ciscosecurefirewallmanagementcenterfmcsoftware": "fmc",
+    "ciscofxos": "fxos", "ciscofxossoftware": "fxos", "ciscofirepowerextensibleoperatingsystemfxos": "fxos",
+    "ciscoise": "ise", "identityservicesengine": "ise", "ciscoidentityservicesengine": "ise",
+    "ciscoidentityservicesenginesoftware": "ise",
+    "anyconnect": "secureclient", "ciscosecureclient": "secureclient",
+    "ciscoanyconnectsecuremobilityclient": "secureclient",
+    "expressway": "expressway",  # listed so that 'Expressway' alone is Cisco's, not a UniFi Express
+    "ciscoexpressway": "expressway", "ciscoexpresswayseries": "expressway",
+    "ciscotelepresencevideocommunicationservervcsexpressway": "expressway",
+}
+CISCO_SHORT_NAMES = {"ios", "iosxe", "iosxr", "nxos", "asa", "ftd", "fmc", "fxos", "ise", "secureclient", "expressway"}
+CISCO_SHORT_LABELS = {"ios": "IOS", "iosxe": "IOS XE", "iosxr": "IOS XR", "nxos": "NX-OS", "asa": "ASA", "ftd": "FTD",
+                      "fmc": "FMC", "fxos": "FXOS", "ise": "ISE", "secureclient": "Secure Client",
+                      "expressway": "Expressway"}
+# Short name -> OS type of the openVuln API (the only products for which it gives the first fixed release).
+CISCO_OS_TYPES = {"ios": "ios", "iosxe": "iosxe", "nxos": "nxos", "asa": "asa", "ftd": "ftd", "fmc": "fmc",
+                  "fxos": "fxos"}
+_CISCO_NOT_FIXED_RE = re.compile(r"\b(?:migrate|not\s+(?:vulnerable|affected)|no\s+fix|end[- ]of|contact)\b",
+                                 re.IGNORECASE)
+_CISCO_RELEASE = r"[A-Za-z]?[0-9]+(?:[.()][0-9A-Za-z]+)*(?:\s*(?:patch|p)\s*[0-9]+)?"
+_CISCO_VERSION_RE = re.compile(r"^" + _CISCO_RELEASE + r"$", re.IGNORECASE)
+_CISCO_RELEASE_RE = re.compile(r"(?<![0-9A-Za-z.])" + _CISCO_RELEASE + r"(?![0-9A-Za-z])", re.IGNORECASE)
+_CISCO_STOP_WORDS = {"cisco", "release", "releases", "and", "series", "software", "the", "for", "of"}
+
+
+def cisco_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Cisco one."""
+    return name.startswith(("cisco", "meraki", "webex", "catalyst", "nexus", "firepower", "anyconnect")) \
+        or name in CISCO_SHORT_NAMES
+
+
+def cisco_literal(version: str) -> str:
+    """A Cisco release written one way only: '3.3 Patch 1', '3.3.0 p1' -> '3.3p1'; '17.9.0' -> '17.9'
+    (Cisco writes the same ISE release both ways in one advisory)."""
+    text = re.sub(r"\s+", "", (version or "").lower()[:100]).replace("patch", "p").lstrip("v")
+    return re.sub(r"(?:\.0)+(?=p[0-9]|$)", "", text)
+
+
+def _cisco_csaf_products(doc: dict) -> dict[str, tuple[str, str]]:
+    """{product_id: (product family, release)} of a Cisco CSAF product tree. An 'X:Y' ID (release X installed
+    on platform Y) is read as release X."""
+    names: dict[str, tuple[str, str]] = {}
+    count = 0
+
+    def walk(branches, family="", release=""):
+        nonlocal count
+        for b in (branches if isinstance(branches, list) else [])[:5000]:
+            if not isinstance(b, dict) or count > CISCO_MAX_PRODUCTS:
+                return
+            count += 1
+            cat, name = b.get("category"), str(b.get("name") or "")[:200]
+            fam = name if cat in ("product_family", "product_name") else family
+            rel = name if cat in ("service_pack", "product_version") else release
+            pid = (b.get("product") or {}).get("product_id") if isinstance(b.get("product"), dict) else None
+            if isinstance(pid, str) and fam:
+                names[pid] = (fam, rel if cat in ("service_pack", "product_version") else "")
+            walk(b.get("branches"), fam, rel)
+
+    walk((doc.get("product_tree") or {}).get("branches"))
+    for rel in ((doc.get("product_tree") or {}).get("relationships") or [])[:CISCO_MAX_PRODUCTS]:
+        full = (rel.get("full_product_name") or {}).get("product_id") if isinstance(rel, dict) else None
+        ref = rel.get("product_reference") if isinstance(rel, dict) else None
+        if isinstance(full, str) and isinstance(ref, str) and ref in names:
+            names[full] = names[ref]
+    return names
+
+
+def parse_cisco_fixed_releases(text: str) -> list[tuple[str, str, str]]:
+    """'First Fixed Release' tables of the 'Fixed Software' note, flattened by Cisco into one line per table:
+    'Cisco ISE Release  First Fixed Release   3.2 and earlier  Migrate to fixed release.   3.3  3.3 Patch 12'
+    -> [('Cisco ISE', '3.3', '3.3 Patch 12')]: (table label, release, first fixed release)."""
+    out: list[tuple[str, str, str]] = []
+    for line in (text or "")[:200_000].splitlines()[:2000]:
+        label, sep, rest = line.partition("First Fixed Release")
+        if not sep:
+            continue
+        label = re.sub(r"\s+Release\s*$", "", label.strip())[:200]
+        cells = [_html_to_text(re.sub(r"\(\s*<sup>.*?</sup>\s*\)", "", c))
+                 for c in re.split(r"\s{2,}", rest.strip())[:200]]
+        for release, fixed in zip(cells[0::2], cells[1::2], strict=False):
+            fixed = re.sub(r"\s*\([0-9]\)$", "", fixed).strip()
+            if not fixed or _CISCO_NOT_FIXED_RE.search(fixed) or not re.search(r"[0-9]", fixed):
+                continue
+            release = re.sub(r"\s*\([0-9]\)$", "", release).strip()
+            branch = release if _CISCO_VERSION_RE.match(release) else ""
+            first = _CISCO_RELEASE_RE.search(fixed)  # '7.9.2 and SMU asr9k-x64-7.9.2.CSCwn39554' -> '7.9.2'
+            if first:
+                out.append((label, branch, first.group(0)[:60]))
+    return out
+
+
+def vuln_from_cisco(adv_id: str, title: str, description: str, rating: str, published: str = "",
+                    doc: dict | None = None) -> Vuln:
+    """Build a Vuln from one RSS item and, when it could be read, the advisory's CSAF file: exact affected
+    releases of each product, CVSS, CVEs, first publication date, and the 'First Fixed Release' tables."""
+    link = CISCO_ADVISORY_URL.format(adv_id)
+    text = _html_to_text(description)
+    text = re.split(r"\s*This advisory is available at the following link", text)[0][:3000]
+    v = Vuln(id=adv_id, title=re.sub(r"\s+", " ", title or "").strip()[:300], description=text, published=published,
+             advisory=(adv_id, link), references=[link], source="cisco", vendor="cisco")
+    v.severity = CISCO_SEVERITY.get((rating or "").lower(), "UNKNOWN")
+    v.cves = list(dict.fromkeys(CVE_RE.findall(description or "")))[:200]
+    if not isinstance(doc, dict):
+        return v
+    document: dict = doc["document"] if isinstance(doc.get("document"), dict) else {}
+    release = str((document.get("tracking") or {}).get("initial_release_date") or "")[:10]
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", release):
+        v.published = release
+    notes = [n for n in (document.get("notes") or []) if isinstance(n, dict)][:50]
+    summary = next((str(n.get("text") or "") for n in notes if n.get("title") == "Summary"), "")
+    if summary:
+        v.description = _html_to_text(summary)[:3000]
+    names = _cisco_csaf_products(doc)
+    families: dict[str, str] = {}
+    seen: set[tuple[str, str]] = set()
+    for item in (doc.get("vulnerabilities") or [])[:500]:
+        if not isinstance(item, dict):
+            continue
+        if isinstance(item.get("cve"), str) and item["cve"] not in v.cves:
+            v.cves.append(item["cve"])
+        for score in item.get("scores") or []:
+            for key in ("cvss_v4", "cvss_v3"):
+                cvss = score.get(key) if isinstance(score, dict) else None
+                if isinstance(cvss, dict) and _score(cvss.get("baseScore")) > v.score:
+                    v.score = _score(cvss.get("baseScore"))
+                    v.cvss_vector = str(cvss.get("vectorString") or "")[:200]
+        for pid in ((item.get("product_status") or {}).get("known_affected") or [])[:CISCO_MAX_PRODUCTS]:
+            family, rel = names.get(pid, ("", "")) if isinstance(pid, str) else ("", "")
+            key = norm_product(family)
+            if not key:
+                continue
+            # Short name when there is one: 'Cisco ASA' rather than 'Cisco Secure Firewall Adaptive ... Software'.
+            families.setdefault(key, f"Cisco {CISCO_SHORT_LABELS[key]}" if key in CISCO_SHORT_LABELS else family)
+            entry = (key, cisco_literal(rel) if rel else "*")
+            if entry not in seen:
+                seen.add(entry)
+                v.affected.append((key, {"literal": rel} if rel else {"all": True}))
+    v.products = list(families.values())
+    if v.score:
+        v.severity = severity_from_score(v.score)
+    fixed_note = next((str(n.get("text") or "") for n in notes if n.get("title") == "Fixed Software"), "")
+    def words(text: str) -> set[str]:
+        return set(re.findall(r"[a-z0-9]+", text.lower())) - _CISCO_STOP_WORDS
+
+    for label, branch, fixed in parse_cisco_fixed_releases(fixed_note):
+        # The table names the product its own way ('Cisco ISE and ISE-PIC'): match it on shared words.
+        wanted = words(label)
+        targets = [k for k, family in families.items()
+                   if wanted & (words(family) | {k} | words(CISCO_SHORT_LABELS.get(k, "")))] or (
+            list(families)[:1] if len(families) == 1 else [])
+        for key in targets:
+            fix = {"product": key, "name": CISCO_SHORT_LABELS.get(key, families[key]), "branch": branch,
+                   "fixed": fixed, "upcoming": False, "text": label}
+            if fix not in v.fixes:
+                v.fixes.append(fix)
+    return v
+
+
+def _cisco_date(raw: str) -> datetime | None:
+    """pubDate of Cisco's feed: '2026-12-17 20:53:21.0' (UTC), or an RFC 822 date."""
+    raw = (raw or "").strip()
+    try:
+        return datetime.strptime(raw[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        pass
+    try:
+        parsed = parsedate_to_datetime(raw)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def cisco_first_fixed(cfg: Config, vulns: list[Vuln], session=requests, sleep=None) -> None:
+    """With openVuln API credentials: ask Cisco which advisories affect each installed IOS, IOS XE, NX-OS, ASA,
+    FTD, FMC or FXOS release and their first fixed releases, and add those fixes to the advisories. Never
+    raises: the alerts are still sent without them."""
+    wanted = {key: version for key, version in cfg.installed_versions.items() if key in CISCO_OS_TYPES}
+    if not wanted or not vulns:
+        return
+    try:
+        r = session.post(CISCO_TOKEN_URL, data={"grant_type": "client_credentials", "client_id": cfg.cisco_client_id,
+                                                "client_secret": cfg.cisco_client_secret},
+                         headers={"User-Agent": USER_AGENT}, timeout=HTTP_TIMEOUT)
+        if r.status_code >= 400:
+            raise SourceError(f"HTTP {r.status_code}")
+        token = r.json()["access_token"]
+        if not isinstance(token, str) or not token:
+            raise ValueError("no token")
+    except (requests.RequestException, SourceError, ValueError, KeyError, TypeError) as exc:
+        print(f"[WARN] Cisco openVuln: no access token ({type(exc).__name__}"
+              f"{': ' + str(exc) if isinstance(exc, SourceError) else ''}); fixed releases not added")
+        return
+    by_id = {v.id.lower(): v for v in vulns}
+    for key, version in wanted.items():
+        try:
+            data = http_get(session, CISCO_OPENVULN_URL.format(CISCO_OS_TYPES[key]), params={"version": version},
+                            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                            attempts=2, sleep=sleep, what=f"Cisco openVuln {CISCO_SHORT_LABELS[key]}").json()
+        except SourceError as exc:
+            print(f"[WARN] {exc}" + (" (no advisory for this release)" if "HTTP 404" in str(exc) else ""))
+            continue
+        except ValueError:
+            print(f"[WARN] Cisco openVuln {CISCO_SHORT_LABELS[key]}: invalid JSON")
+            continue
+        advisories = data.get("advisories") if isinstance(data, dict) else None
+        for adv in (advisories if isinstance(advisories, list) else [])[:2000]:
+            vuln = by_id.get(str(adv.get("advisoryId") or "").lower()) if isinstance(adv, dict) else None
+            fixed = adv.get("firstFixed") if vuln else None
+            for release in (fixed if isinstance(fixed, list) else [])[:50]:
+                if not isinstance(release, str) or not release.strip() or not vuln:
+                    continue
+                fix = {"product": key, "name": CISCO_SHORT_LABELS[key], "branch": "", "fixed": release.strip()[:60],
+                       "upcoming": False, "text": "openVuln"}
+                if fix not in vuln.fixes:
+                    vuln.fixes.append(fix)
+
+
+def fetch_cisco(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories first published in Cisco's PSIRT feed during the last `cfg.days_back` days."""
+    now = now or datetime.now(timezone.utc)
+    start = now - timedelta(days=cfg.days_back)
+    r = http_get(session, CISCO_RSS_URL, sleep=sleep, what="Cisco RSS")
+    try:
+        root = ElementTree.fromstring(r.content)
+    except Exception as exc:  # defusedxml raises several exception types
+        raise SourceError(f"Cisco RSS is not valid XML: {type(exc).__name__}") from exc
+
+    vulns = []
+    items = root.findall("./channel/item")
+    in_window = 0
+    for item in items:
+        title = (item.findtext("title") or "").strip()
+        updated = _cisco_date(item.findtext("pubDate") or "")
+        if updated is None:
+            print(f"[WARN] Cisco RSS: item '{_truncate(title, 60)}' has no valid pubDate, skipped")
+            continue
+        if updated < start:
+            continue
+        in_window += 1
+        m = CISCO_ID_RE.search(item.findtext("link") or "")
+        if not m:
+            print(f"[WARN] Cisco RSS: item '{_truncate(title, 60)}' has no advisory ID, skipped")
+            continue
+        adv_id = m.group(1)
+        description = item.findtext("description") or ""
+        rating = re.search(r"Security Impact Rating:\s*([A-Za-z]+)", description)
+        if rating and rating.group(1).lower() == "informational":
+            print(f"[SKIP] {adv_id}: informational (advance notice or information, no fix to apply)")
+            continue
+        doc = None
+        try:
+            doc = http_get(session, CISCO_CSAF_URL.format(adv_id), attempts=2, sleep=sleep,
+                           what=f"Cisco CSAF {adv_id}").json()
+        except (SourceError, ValueError) as exc:
+            print(f"[WARN] {exc if isinstance(exc, SourceError) else f'Cisco CSAF {adv_id}: invalid JSON'}, "
+                  "using the RSS text")
+        try:
+            vuln = vuln_from_cisco(adv_id, title, description, rating.group(1) if rating else "",
+                                   updated.strftime("%Y-%m-%d"), doc if isinstance(doc, dict) else None)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] Cisco RSS: item '{_truncate(title, 60)}' unusable ({type(exc).__name__}), skipped")
+            continue
+        if vuln.published and vuln.published < start.strftime("%Y-%m-%d"):
+            print(f"[SKIP] {adv_id}: update of an advisory first published on {vuln.published}")
+            continue
+        vulns.append(vuln)
+    if items and in_window == len(items):
+        print(f"[WARN] Cisco: the {len(items)} advisories of the feed all fall in the look-back window; "
+              "older ones of the window are not listed by Cisco")
+    if cfg.cisco_client_id and cfg.cisco_client_secret:
+        cisco_first_fixed(cfg, vulns, session=session, sleep=sleep)
+    return vulns
+
+
+# ── Cohesity, with NetBackup (advisories repository on GitHub) ────────────────
+COHESITY_COMMITS_URL = "https://github.com/cohesity/SecAdvisory/commits/master.atom"
+COHESITY_RAW_URL = "https://raw.githubusercontent.com/cohesity/SecAdvisory/master/{}.md"
+COHESITY_ADVISORY_URL = "https://github.com/cohesity/SecAdvisory/blob/master/{}.md"
+COHESITY_ID = r"(?:COH-[0-9]{4}-[0-9]{4}|CVE-[0-9]{4}-[0-9]{4,7})"
+COHESITY_CREATE_RE = re.compile(r"^\s*(?:create|add(?:ed)?|publish(?:ed)?|new)\b.{0,80}?\b(" + COHESITY_ID + r")\.md\b",
+                                re.IGNORECASE)
+COHESITY_UPDATE_RE = re.compile(r"^\s*(?:update|updated|edit|fix|correct)\w*\b.{0,80}?\b(" + COHESITY_ID + r")\.md\b",
+                                re.IGNORECASE)
+COHESITY_URL_RE = re.compile(r"https?://github\.com/cohesity/SecAdvisory/blob/[^/\s]+/(" + COHESITY_ID + r")\.md",
+                             re.IGNORECASE)
+COHESITY_MAX_CHARS = 200_000
+ATOM_NS = "{http://www.w3.org/2005/Atom}"
+# Cohesity's products, NetBackup included (bought from Veritas in 2024): normalised names.
+COHESITY_PRODUCT_PREFIXES = ("cohesity", "netbackup", "veritasnetbackup", "dataplatform", "dataprotect", "helios",
+                             "smartfiles")
+COHESITY_ALIASES = {
+    "veritasnetbackup": "netbackup",
+    "cohesitynetbackup": "netbackup",
+    "dataplatform": "cohesitydataplatform",
+    "dataprotect": "cohesitydataplatform",
+    "cohesitydataprotect": "cohesitydataplatform",
+    "netbackupflex": "netbackupflexappliance",
+    "flexappliance": "netbackupflexappliance",
+}
+_COHESITY_VERSION = r"v?([0-9]+(?:\.[0-9]+)*[a-z]?(?:[_-][a-z]*[0-9]+)*)"
+_COHESITY_BEFORE_RE = re.compile(r"(?:^|\b(?:versions?\s+)?)(?:before|prior\s+to|earlier\s+than|below|<)\s*"
+                                 + _COHESITY_VERSION, re.IGNORECASE)
+_COHESITY_AND_BELOW_RE = re.compile(_COHESITY_VERSION + r"\s+(?:and|or)\s+(?:below|earlier|prior|lower|older)\b",
+                                    re.IGNORECASE)
+_COHESITY_SPAN_RE = re.compile(_COHESITY_VERSION + r"\s*(?:to|through|-|–)\s*" + _COHESITY_VERSION + r"(?![0-9.])",
+                               re.IGNORECASE)
+_COHESITY_BRANCH_RE = re.compile(r"\b([0-9]+(?:\.[0-9]+)*)\.x\b", re.IGNORECASE)
+_COHESITY_ALL_RE = re.compile(r"\ball\s+versions?\b", re.IGNORECASE)
+_COHESITY_FIX_RE = re.compile(
+    r"\b(?:upgrad\w*|update\w*|fixed|remediated)\b.{0,80}?\b(?:to|in)\b\s*(?:version\s+)?(.{1,160})", re.IGNORECASE)
+_COHESITY_ALL_OF_RE = re.compile(_COHESITY_VERSION + r"\s+all\s+versions?\b", re.IGNORECASE)
+_COHESITY_SCORE_RE = re.compile(r"CVSS\s*(?:v?([0-9.]+))?\s*Base\s+Score\s*:?\s*([0-9]{1,2}(?:\.[0-9])?)(?![0-9.])"
+                                r"([^\n]{0,200})", re.IGNORECASE)
+
+
+def cohesity_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Cohesity one (NetBackup included)."""
+    return name.startswith(COHESITY_PRODUCT_PREFIXES)
+
+
+def _markdown_sections(text: str, level: int) -> list[tuple[str, str]]:
+    """[(heading, body)] of the headings of one level ('## ', '### '...) of a Markdown text."""
+    marker = "#" * level + " "
+    out: list[tuple[str, str]] = []
+    heading, body = "", []  # type: tuple[str, list[str]]
+    for line in text.splitlines()[:5000]:
+        if line.startswith(marker):
+            if heading or body:
+                out.append((heading, "\n".join(body)))
+            heading, body = line[len(marker):].strip(), []
+        else:
+            body.append(line)
+    out.append((heading, "\n".join(body)))
+    return out
+
+
+def parse_cohesity_ranges(text: str) -> list[dict]:
+    """Affected versions of one line: 'Versions before 11.1' -> end_excl; '6.8.1_u4 and below' -> end_incl;
+    '6.5.1b to 6.5.1d-hotfix10' -> span; '5.x, 6.x prior to 6.1.1c' -> branches; 'All versions' -> all."""
+    ranges: list[dict] = []
+    for part in re.split(r"[,;]|\band\b(?!\s+(?:below|earlier|prior|lower|older))", text[:500])[:30]:
+        part = part.strip()
+        if not part:
+            continue
+        branch = _COHESITY_BRANCH_RE.search(part)
+        start = {"start_incl": branch.group(1)} if branch else {}
+        if (m := _COHESITY_ALL_OF_RE.search(part)):  # '6.6.0d all versions': every build of 6.6.0d
+            ranges.append({"prefix": m.group(1)})
+        elif (m := _COHESITY_SPAN_RE.search(part)):
+            ranges.append({"start_incl": m.group(1), "end_incl": m.group(2)})
+        elif (m := _COHESITY_AND_BELOW_RE.search(part)):
+            ranges.append({**start, "end_incl": m.group(1)})
+        elif (m := _COHESITY_BEFORE_RE.search(part)):
+            ranges.append({**start, "end_excl": m.group(1)})
+        elif branch:
+            ranges.append({"prefix": branch.group(1)})
+        elif _COHESITY_ALL_RE.search(part):
+            ranges.append({"all": True})
+    ranges = [r for i, r in enumerate(ranges) if r not in ranges[:i]]
+    # '6.8.1_u4 and below, 7.0.1 and below': each upper bound is for its own branch; only the lowest one also
+    # covers every older version. A branch between two listed ones is treated as affected.
+    bounds = sorted((r for r in ranges if set(r) <= {"end_incl", "end_excl"}),
+                    key=lambda r: _vtuple(r.get("end_incl") or r.get("end_excl") or ""))
+    for previous, current in zip(bounds, bounds[1:], strict=False):
+        parts = list(_vtuple((previous.get("end_incl") or previous.get("end_excl") or "").partition("_")[0])[:2])
+        if len(parts) == 2:
+            current["start_incl"] = f"{parts[0]}.{parts[1] + 1}"
+    return ranges
+
+
+def _cohesity_versions(text: str) -> list[str]:
+    """Versions named in a remediation sentence: 'Upgrade to version 11.1 or later' -> ['11.1']."""
+    found = []
+    for m in _COHESITY_FIX_RE.finditer(text[:1000]):
+        found += [v for v in re.findall(r"(?<![\w.])" + _COHESITY_VERSION + r"(?![\w.])", m.group(1))
+                  if re.search(r"[0-9]\.[0-9]", v)]
+    return list(dict.fromkeys(found))[:10]
+
+
+def _cohesity_item(line: str) -> tuple[str, str] | None:
+    """'- NetBackup: Versions before 11.1' or 'Cohesity DataPlatform - 6.6.0d all versions' -> (product, text)."""
+    line = re.sub(r"^\s*[-*]\s*", "", line).strip()
+    m = re.match(r"^([A-Za-z][\w .&()/+-]{1,80}?)\s*(?::|\s-\s)\s*(.+)$", line)
+    if not m:
+        return None
+    return re.sub(r"\s*\(.*?\)\s*$", "", m.group(1)).strip(), m.group(2).strip()
+
+
+def vuln_from_cohesity(adv_id: str, markdown: str, published: str = "") -> Vuln:
+    """Build a Vuln from one advisory file of Cohesity's repository: products, affected versions, fixes,
+    CVSS, CVEs. Reads both layouts: the current one ('## Summary', '### Issue', '#### Affected Versions',
+    '#### Remediation') and the older one ('### Problem Description', '#### Affected Product Code Base',
+    '### Resolution')."""
+    text = (markdown or "")[:COHESITY_MAX_CHARS].replace("\r\n", "\n")
+    link = COHESITY_ADVISORY_URL.format(adv_id)
+    v = Vuln(id=adv_id, published=published, advisory=(adv_id, link), references=[link], source="cohesity",
+             vendor="cohesity")
+    v.cves = list(dict.fromkeys(CVE_RE.findall(text)))[:200]
+    if adv_id.startswith("CVE-") and adv_id not in v.cves:
+        v.cves.insert(0, adv_id)
+    headline = re.search(r"^#\s+(?:Security Advisory for\s+)?(.+)$", text, re.MULTILINE)
+    # Old layout: '## Man-in-the-middle Vulnerability related to vCenter  [CVE-2019-11242]'.
+    second = re.search(r"^##\s+(?!Revision|Summary|Issues?\b|Acknowledg|Questions|Disclaimer|Additional)(.+?)\s*"
+                       r"(?:\[[^\]]*\])?\s*$", text, re.MULTILINE)
+    # Current layout: one '### <title>' (or '### Issue 1: <title>') per issue under '## Issue' / '## Issues'.
+    issue_block = next((b for h, b in _markdown_sections(text, 2) if re.match(r"issues?$", h, re.IGNORECASE)), "")
+    issues = [re.sub(r"^Issue\s*[0-9]*\s*:\s*", "", h, flags=re.IGNORECASE).strip()
+              for h, _ in _markdown_sections(issue_block, 3) if h]
+    summary = re.search(r"(?ims)^##\s+Summary\s*$(.+?)(?=^##\s)", text + "\n## ")
+    problem = re.search(r"(?ims)^###\s+Problem Description\s*$(.+?)(?=^##)", text + "\n## ")
+    found = summary or problem
+    v.description = re.sub(r"\s+", " ", found.group(1)).strip()[:3000] if found else ""
+    if issues:
+        v.title = " · ".join(issues)[:300]
+    elif second:
+        v.title = second.group(1).strip()[:300]
+    elif headline:
+        v.title = headline.group(1).strip()[:300]
+
+    scores = []
+    for m in _COHESITY_SCORE_RE.finditer(text):
+        version = (m.group(1) or "3").strip(".")
+        vector = re.search(r"CVSS:[0-9.]+/[A-Za-z0-9:/]+", m.group(3))
+        scores.append((version.startswith("4"), _score(m.group(2)), vector.group(0) if vector else ""))
+    if scores:
+        # CVSS 4.0 when the advisory gives it (as Palo Alto Networks), otherwise 3.x; the most severe issue.
+        best = max(scores)
+        v.score, v.cvss_vector = best[1], best[2]
+    label = re.search(r"rated\s+(critical|high|medium|moderate|low)\b", v.description, re.IGNORECASE)
+    v.severity = severity_from_score(v.score) if v.score else (
+        {"moderate": "MEDIUM"}.get(label.group(1).lower(), label.group(1).upper()) if label else "UNKNOWN")
+
+    names: dict[str, str] = {}
+    blocks = [b for h, b in _markdown_sections(text, 4) if re.match(r"affected (versions|product code base)", h, re.I)]
+    for block in blocks:
+        for line in block.splitlines()[:100]:
+            item = _cohesity_item(line)
+            if not item or re.search(r"\bnot\s+(?:impact|affect)", item[1], re.IGNORECASE):
+                continue
+            key = norm_product(item[0])
+            ranges = parse_cohesity_ranges(item[1])
+            if not key or not ranges:
+                continue
+            names.setdefault(key, item[0])
+            for rng in ranges:
+                if (key, rng) not in v.affected:
+                    v.affected.append((key, rng))
+    fix_blocks = [b for h, b in _markdown_sections(text, 4) if h.lower().rstrip(":").startswith("remediation")]
+    fix_blocks += [b for h, b in _markdown_sections(text, 3) if h.lower().startswith("resolution")]
+    for block in fix_blocks:
+        for line in block.splitlines()[:100]:
+            item = _cohesity_item(line)
+            product, sentence = item if item else ("", line)
+            key = norm_product(product) if product else ""
+            if key not in names:
+                key = next(iter(names), key)  # 'upgrading the Cohesity DataPlatform to 6.8.1_u5, 7.1' (old layout)
+            for version in _cohesity_versions(sentence):
+                fix = {"product": key, "name": names.get(key, product or key), "branch": ".".join(
+                    re.findall(r"[0-9]+", version)[:2]), "fixed": version, "upcoming": False, "text": sentence[:200]}
+                if key and fix not in v.fixes:
+                    v.fixes.append(fix)
+    v.products = list(names.values())
+    if not v.products and headline:
+        v.products = [re.sub(r"^Security Advisory for\s+", "", headline.group(1)).strip()[:100]]
+    return v
+
+
+def fetch_cohesity(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories added to Cohesity's advisories repository on GitHub during the last `cfg.days_back` days,
+    found in the repository's commit feed (no GitHub API, so no rate limit)."""
+    now = now or datetime.now(timezone.utc)
+    start = now - timedelta(days=cfg.days_back)
+    r = http_get(session, COHESITY_COMMITS_URL, sleep=sleep, what="Cohesity advisories feed")
+    try:
+        root = ElementTree.fromstring(r.content)
+    except Exception as exc:  # defusedxml raises several exception types
+        raise SourceError(f"Cohesity advisories feed is not valid XML: {type(exc).__name__}") from exc
+
+    entries = root.findall(f"{ATOM_NS}entry")
+    created: dict[str, datetime] = {}
+    updated: set[str] = set()
+    in_window = 0
+    for entry in entries:
+        title = (entry.findtext(f"{ATOM_NS}title") or "").strip()
+        try:
+            when = datetime.fromisoformat((entry.findtext(f"{ATOM_NS}updated") or "").strip().replace("Z", "+00:00"))
+        except ValueError:
+            print(f"[WARN] Cohesity: commit '{_truncate(title, 60)}' has no valid date, skipped")
+            continue
+        when = when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+        if when < start:
+            continue
+        in_window += 1
+        m = COHESITY_CREATE_RE.match(title)
+        if m:
+            created[m.group(1).upper()] = min(when, created.get(m.group(1).upper(), when))
+        elif (m := COHESITY_UPDATE_RE.match(title)):
+            updated.add(m.group(1).upper())
+        elif "readme" not in title.lower():
+            print(f"[INFO] Cohesity: commit '{_truncate(title, 60)}' names no advisory file, not read")
+    for adv_id in sorted(updated - set(created)):
+        print(f"[INFO] Cohesity: {adv_id} was updated; an update of an advisory is not announced again")
+    vulns = []
+    for adv_id, when in created.items():
+        try:
+            markdown = http_get(session, COHESITY_RAW_URL.format(adv_id), attempts=2, sleep=sleep,
+                                what=f"Cohesity {adv_id}").text
+        except SourceError as exc:
+            print(f"[WARN] {exc}, skipped (retried on the next run)")
+            continue
+        try:
+            vulns.append(vuln_from_cohesity(adv_id, markdown, when.strftime("%Y-%m-%d")))
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] Cohesity {adv_id}: unusable ({type(exc).__name__}), skipped")
+    if entries and in_window == len(entries):
+        print(f"[WARN] Cohesity: the {len(entries)} latest commits all fall in the look-back window; older ones "
+              "of the window are not read")
+    return vulns
+
+
+# ── QNAP (security advisories list API + advisory pages) ──────────────────────
+QNAP_LIST_URL = "https://www.qnap.com/api/v1/security-advisory/get-list"
+QNAP_ADVISORY_URL = "https://www.qnap.com/en/security-advisory/{}"
+QNAP_ID_RE = re.compile(r"^(?:QSA-[0-9]{2}-[0-9]{2,3}|NAS-[0-9]{6}-[0-9]{2})$", re.IGNORECASE)
+QNAP_URL_RE = re.compile(r"https?://(?:www\.)?qnap\.com/(?:[a-z]{2}(?:-[a-z]{2,4})?/)?security-advisor(?:y|ies)/"
+                         r"((?:qsa-[0-9]{2}-[0-9]{2,3}|nas-[0-9]{6}-[0-9]{2}))", re.IGNORECASE)
+QNAP_PAGE_MAX_CHARS = 600_000  # real pages are about 190 000 characters
+QNAP_SEVERITY = {"critical": "CRITICAL", "important": "HIGH", "high": "HIGH", "moderate": "MEDIUM", "medium": "MEDIUM",
+                 "low": "LOW"}
+QNAP_PRODUCT_PREFIXES = (
+    "qnap", "qts", "quts", "qvp", "qvr", "qumagie", "qne", "qurouter", "qunetswitch", "qufirewall", "qsw", "qhora",
+    "myqnapcloud", "qfinder", "qsync", "qcenter", "qmailagent", "qulog", "hybridbackupsync", "hbs3", "tvros",
+    "malwareremover", "notesstation", "qboat", "qmiix", "qtsnas",
+)
+QNAP_ALIASES = {"qtsnas": "qts", "hbs": "hybridbackupsync", "hbs3": "hybridbackupsync",
+                "hbs3hybridbackupsync": "hybridbackupsync", "qnapqts": "qts", "qnapqutshero": "qutshero"}
+# QuTS hero and QuTScloud releases start with 'h' and 'c' (h5.2.9.3410): kept, they are ignored when comparing.
+_QNAP_VERSION_RE = re.compile(r"(?<![\w.])(?:version\s+)?v?([hc]?[0-9]+(?:\.(?:[0-9]+|x))+)(?![\w.])", re.IGNORECASE)
+
+
+def qnap_product_hint(name: str) -> bool:
+    """True if a normalised product name is a QNAP one."""
+    return name.startswith(QNAP_PRODUCT_PREFIXES)
+
+
+def _qnap_split(cell: str) -> tuple[str, str, bool]:
+    """'QuTS hero h5.2.11 and earlier (ARM32 models)' -> ('QuTS hero', '5.2.11', True);
+    'QTS version 5.2.7' -> ('QTS', '5.2.7', False); 'QuTS hero h6.0.x' -> ('QuTS hero', '6.0.x', False)."""
+    cell = re.sub(r"\s+", " ", cell or "").strip()[:300]
+    m = _QNAP_VERSION_RE.search(cell)
+    if not m:
+        return re.sub(r"\s*\(.*?\)", "", cell).strip(), "", False
+    product = re.sub(r"\s+(?:version|ver\.?)\s*$", "", cell[: m.start()].strip(), flags=re.IGNORECASE)
+    earlier = bool(re.search(r"\b(?:and|or)\s+(?:earlier|older|below|lower|prior)\b|\bbefore\b", cell, re.IGNORECASE))
+    return product.strip(" -:"), m.group(1).lower(), earlier
+
+
+def _major_minor(version: str) -> str:
+    return ".".join(re.findall(r"[0-9]+", version)[:2])
+
+
+def qnap_rows(page: str) -> list[tuple[str, str, str]]:
+    """Rows of the affected products table of an advisory page: (affected cell, status, fixed cell). The table is
+    'Affected Product | Fixed Version' or 'Affected product | Status | Fixed version'; a 'Product | Severity' table
+    lists products that are not affected."""
+    page = (page or "")[:QNAP_PAGE_MAX_CHARS]
+    rows = []
+    lower = page.lower()
+    start = lower.find("<table")
+    tables = 0
+    while start >= 0 and tables < 10:
+        tables += 1
+        end = lower.find("</table", start)
+        table = page[start: end if end > 0 else len(page)]
+        parsed = []
+        for chunk in re.split(r"(?i)</tr\s*>", table)[:300]:
+            cells = []
+            for part in re.split(r"(?i)</t[dh]\s*>", chunk)[:-1]:
+                at = max(part.lower().rfind("<td"), part.lower().rfind("<th"))
+                if at >= 0:
+                    cells.append(_html_to_text(part[at:].partition(">")[2][:2000]))
+            if len(cells) >= 2:
+                parsed.append(cells)
+        header = " ".join(parsed[0]).lower() if parsed else ""
+        if "product" in header and ("fixed" in header or "severity" in header or "status" in header):
+            for cells in parsed[1:]:
+                if len(cells) >= 3:
+                    rows.append((cells[0], cells[1], cells[2]))
+                elif "fixed" in header:
+                    rows.append((cells[0], "", cells[1]))
+                else:
+                    rows.append((cells[0], cells[1], ""))
+        if end < 0:
+            break
+        start = lower.find("<table", end)
+    return rows
+
+
+def qnap_affected(rows: list[tuple[str, str, str]]) -> tuple[list[str], list[tuple[str, dict]], list[dict]]:
+    """(products, ranges, fixes) from qnap_rows(). A row is one release line of a product and its fix:
+    'QTS 5.2.11 and earlier -> 5.2.11.3661' affects every version below the fix; 'QTS 6.1.0 -> 6.1.0.3656' the 6.1
+    branch below the fix; 'QuTS hero h5.3.x -> h6.0.2.3656' (fixed in another branch) all of 5.3; 'QuMagie 2.8.2 ->
+    2.9.1' the 2.8 branch up to 2.8.2. Rows marked 'Not affected' are left out."""
+    products: dict[str, str] = {}
+    affected: list[tuple[str, dict]] = []
+    fixes: list[dict] = []
+    for cell, status, fixed_cell in rows:
+        if re.search(r"\bnot\s+affected\b", status + " " + fixed_cell, re.IGNORECASE):
+            continue
+        product, version, earlier = _qnap_split(cell)
+        key = norm_product(product)
+        if not key or not version:
+            continue
+        fixed_match = _QNAP_VERSION_RE.search(fixed_cell or "")
+        fixed = fixed_match.group(1).lower() if fixed_match and "x" not in fixed_match.group(1).lower() else ""
+        branch = _major_minor(version)
+        same_branch = bool(fixed) and _major_minor(fixed) == branch
+        rng: dict
+        if version.endswith(".x"):
+            rng = {"start_incl": branch, "end_excl": fixed} if same_branch else {"prefix": branch}
+        elif earlier:
+            rng = {"end_excl": fixed} if same_branch else {"end_incl": version}
+        else:
+            rng = {"start_incl": branch, "end_excl": fixed} if same_branch else {"start_incl": branch,
+                                                                                 "end_incl": version}
+        products.setdefault(key, product)
+        if (key, rng) not in affected:
+            affected.append((key, rng))
+        fix = {"product": key, "name": product, "branch": branch, "fixed": fixed or None, "upcoming": False,
+               "text": re.sub(r"\s+", " ", fixed_cell or status)[:200]}
+        if fix not in fixes:
+            fixes.append(fix)
+    return list(products.values()), affected, fixes
+
+
+def vuln_from_qnap(item: dict, page: str | None = None) -> Vuln:
+    """Build a Vuln from one entry of QNAP's advisories list and, when it could be read, the advisory page."""
+    adv_id = str(item.get("bulletin_id") or "").strip().upper()
+    if not QNAP_ID_RE.match(adv_id):
+        raise ValueError("no advisory ID")
+    link = QNAP_ADVISORY_URL.format(adv_id.lower())
+    summary = _html_to_text(str(item.get("summary") or ""))
+    v = Vuln(id=adv_id, title=re.sub(r"\s+", " ", str(item.get("title") or "")).strip()[:300],
+             description=summary[:3000], published=str(item.get("publication_date") or "")[:10],
+             advisory=(adv_id, link), references=[link], source="qnap", vendor="qnap")
+    v.cves = list(dict.fromkeys(CVE_RE.findall(str(item.get("cve_list") or "")) + CVE_RE.findall(summary)))[:200]
+    scores = [_score(s) for s in re.findall(r"CVSS\s*(?:v?[0-9.]+)?\s*(?:base\s+score)?\s*:?\s*([0-9]{1,2}\.[0-9])",
+                                            summary[:20000], re.IGNORECASE)][:200]
+    v.score = max(scores, default=0.0)
+    label = QNAP_SEVERITY.get(str(item.get("severity") or "").strip().lower(), "UNKNOWN")
+    v.severity = severity_from_score(v.score) if v.score else label
+    v.products, v.affected, v.fixes = qnap_affected(qnap_rows(page or ""))
+    if not v.products:
+        named = re.sub(r"\s+", " ", str(item.get("affected") or "")).strip()
+        v.products = [named[:100]] if named else []
+    return v
+
+
+def fetch_qnap(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories published by QNAP during the last `cfg.days_back` days."""
+    now = now or datetime.now(timezone.utc)
+    start = (now - timedelta(days=cfg.days_back)).strftime("%Y-%m-%d")
+    r = http_get(session, QNAP_LIST_URL, params={"no_paginate": 1, "locale": "en", "search": "", "order": "asc"},
+                 sleep=sleep, what="QNAP advisories list")
+    try:
+        data = r.json()
+    except ValueError as exc:
+        raise SourceError("QNAP advisories list: invalid JSON") from exc
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        raise SourceError("QNAP advisories list: unexpected format")
+    vulns = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        published = str(item.get("publication_date") or "")[:10]
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", published) or published < start:
+            continue
+        adv_id = str(item.get("bulletin_id") or "").strip().upper()
+        if not QNAP_ID_RE.match(adv_id):
+            print(f"[WARN] QNAP: advisory '{_truncate(adv_id, 30)}' has no valid ID, skipped")
+            continue
+        severity = str(item.get("severity") or "").strip().lower()
+        status = str(item.get("status") or "").strip().lower()
+        if severity in ("not affected", "none", "") and status in ("not affected", "information", "resolved", ""):
+            print(f"[SKIP] {adv_id}: QNAP states that none of its products is affected (or information only)")
+            continue
+        page = None
+        try:
+            page = http_get(session, QNAP_ADVISORY_URL.format(adv_id.lower()), attempts=2, sleep=sleep,
+                            what=f"QNAP {adv_id}").text
+        except SourceError as exc:
+            print(f"[WARN] {exc}, using the list entry")
+        try:
+            vuln = vuln_from_qnap(item, page)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] QNAP {adv_id}: unusable ({type(exc).__name__}), skipped")
+            continue
+        if page is not None and not vuln.affected:
+            print(f"[WARN] {adv_id}: no affected version could be read from the advisory page")
+        vulns.append(vuln)
+    return vulns
+
+
+# ── Sophos (security advisories RSS + advisory pages) ─────────────────────────
+SOPHOS_RSS_URL = "https://www.sophos.com/en-us/security-advisories/feed"
+SOPHOS_ADVISORY_URL = "https://www.sophos.com/en-us/security-advisories/{}"
+SOPHOS_ID_RE = re.compile(r"(sophos-sa-[0-9]{8}-[a-z0-9-]{1,80})", re.IGNORECASE)
+SOPHOS_URL_RE = re.compile(r"https?://(?:www\.|community\.)?sophos\.com/(?:[a-z]{2}-[a-z]{2}/)?security-advisories/"
+                           r"(sophos-sa-[0-9]{8}-[a-z0-9-]{1,80})", re.IGNORECASE)
+SOPHOS_PAGE_MAX_CHARS = 1_500_000  # real pages are about 700 000 characters, most of it the site's own code
+SOPHOS_SEVERITY = {"critical": "CRITICAL", "high": "HIGH", "medium": "MEDIUM", "low": "LOW"}
+SOPHOS_ALIASES = {
+    "sfos": "sophosfirewall", "xgfirewall": "sophosfirewall", "sophosxgfirewall": "sophosfirewall",
+    "sophosfirewallsfos": "sophosfirewall", "utm": "sophosutm", "sgutm": "sophosutm", "sophossgutm": "sophosutm",
+    "interceptx": "sophosinterceptx", "sophosinterceptxendpoint": "sophosinterceptx",
+}
+_SOPHOS_NOT_AFFECTED_RE = re.compile(r"^\s*(?:not\s+(?:affected|vulnerable|impacted)|n/?a|unaffected)\b", re.IGNORECASE)
+
+
+def sophos_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Sophos one."""
+    return name.startswith("sophos") or name in ("sfos", "sgutm", "xgfirewall")
+
+
+def sophos_rows(page: str) -> list[tuple[str, str, str]]:
+    """Rows of the products table of an advisory page: (product, status, remediation or description). The table is
+    'Product | Remediation' (every row affected) or 'Product or Service | Status | Description'."""
+    page = (page or "")[:SOPHOS_PAGE_MAX_CHARS]
+    lower = page.lower()
+    at = lower.find("security-advisory-content")
+    start = lower.find("<table", max(at, 0))
+    rows: list[tuple[str, str, str]] = []
+    while start >= 0 and len(rows) < 200:
+        end = lower.find("</table", start)
+        parsed = []
+        for chunk in re.split(r"(?i)</tr\s*>", page[start: end if end > 0 else len(page)])[:200]:
+            cells = []
+            for part in re.split(r"(?i)</t[dh]\s*>", chunk)[:-1]:
+                cut = max(part.lower().rfind("<td"), part.lower().rfind("<th"))
+                if cut >= 0:
+                    cells.append(_html_to_text(part[cut:].partition(">")[2][:3000]))
+            if len(cells) >= 2:
+                parsed.append(cells)
+        header = [c.lower() for c in parsed[0]] if parsed else []
+        if header and "product" in header[0]:
+            status_col = next((i for i, h in enumerate(header) if h.startswith("status")), None)
+            for cells in parsed[1:]:
+                status = cells[status_col] if status_col is not None and status_col < len(cells) else "Affected"
+                rows.append((cells[0], status, cells[-1] if len(cells) > 1 else ""))
+        if end < 0:
+            break
+        start = lower.find("<table", end)
+    return rows
+
+
+def sophos_affected(rows: list[tuple[str, str, str]]) -> tuple[list[str], list[tuple[str, dict]], list[dict]]:
+    """(affected products, ranges, fixes) from sophos_rows(). 'Sophos Firewall v23.0' affects the 23.0 branch,
+    'Sophos Firewall v22.0 and earlier' every version below 22.1, 'Sophos Firewall' every version. Sophos describes
+    its fixes in words (hotfixes, pattern updates): the fix keeps that text instead of a version."""
+    products: dict[str, str] = {}
+    affected: list[tuple[str, dict]] = []
+    fixes: list[dict] = []
+    for cell, status, detail in rows:
+        if _SOPHOS_NOT_AFFECTED_RE.match(status):
+            continue
+        if re.match(r"\s*fixed\b", status, re.IGNORECASE) and re.search(r"\bSophos[- ]hosted\b|\bhosted\s+service\b",
+                                                                       detail, re.IGNORECASE):
+            continue  # a service hosted by Sophos, already fixed by Sophos (a product fixed by a hotfix is kept)
+
+        m = re.search(r"\s+v?([0-9]+(?:\.[0-9]+)+)(?:\s+(?:and|or)\s+(earlier|older|below|lower))?\b", cell)
+        product = re.sub(r"\s*\(.*?\)\s*$", "", cell[: m.start()] if m else cell).strip()[:100]
+        key = norm_product(product)
+        if not key:
+            continue
+        rng: dict
+        if m and m.group(2):
+            parts = [int(x) for x in m.group(1).split(".")[:2]] + [0]
+            rng = {"end_excl": f"{parts[0]}.{parts[1] + 1}"}
+        elif m:
+            rng = {"prefix": m.group(1)}
+        else:
+            rng = {"all": True}
+        products.setdefault(key, product)
+        if (key, rng) not in affected:
+            affected.append((key, rng))
+        sentence = re.split(r"(?<=[.!?])\s", detail.strip(), maxsplit=1)[0][:160]
+        fix = {"product": key, "name": product, "branch": m.group(1) if m and not m.group(2) else "", "fixed": None,
+               "upcoming": False, "note": True,
+               "text": f"{status}: {sentence}" if status and status != "Affected" else sentence}
+        if sentence and fix not in fixes:
+            fixes.append(fix)
+    return list(products.values()), affected, fixes
+
+
+def vuln_from_sophos(adv_id: str, title: str, description: str, published: str, page: str | None = None) -> Vuln:
+    """Build a Vuln from one RSS item (severity, CVEs) and, when it could be read, the advisory page (overview,
+    products table)."""
+    link = SOPHOS_ADVISORY_URL.format(adv_id)
+    clean = re.sub(r"\s+", " ", re.sub(r"^\s*Advisory:\s*", "", title or "", flags=re.IGNORECASE)).strip()[:300]
+    v = Vuln(id=adv_id, title=clean, published=published, advisory=(adv_id, link), references=[link], source="sophos",
+             vendor="sophos")
+    label = re.search(r"Severity:\s*(?:</[^>]+>)?\s*([A-Za-z]+)", description or "")
+    v.severity = SOPHOS_SEVERITY.get(label.group(1).lower(), "UNKNOWN") if label else "UNKNOWN"
+    v.cves = list(dict.fromkeys(CVE_RE.findall((title or "") + " " + (description or ""))))[:200]
+    page = (page or "")[:SOPHOS_PAGE_MAX_CHARS]
+    overview = re.search(r"(?is)>\s*Overview\s*</h2>(.{0,20000}?)<h2", page)
+    if overview:
+        paragraphs = [_html_to_text(p) for p in re.split(r"(?i)</p\s*>", overview.group(1))[:3]]
+        v.description = " ".join(p for p in paragraphs if p)[:3000]
+    v.products, v.affected, v.fixes = sophos_affected(sophos_rows(page))
+    if label and label.group(1).lower() == "informational":
+        v.severity = "LOW" if v.affected else "UNKNOWN"  # Sophos's level for third-party flaws it has assessed
+    return v
+
+
+def fetch_sophos(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories first published in Sophos's security advisories feed during the last `cfg.days_back` days."""
+    now = now or datetime.now(timezone.utc)
+    start = now - timedelta(days=cfg.days_back)
+    r = http_get(session, SOPHOS_RSS_URL, sleep=sleep, what="Sophos RSS")
+    try:
+        root = ElementTree.fromstring(r.content)
+    except Exception as exc:  # defusedxml raises several exception types
+        raise SourceError(f"Sophos RSS is not valid XML: {type(exc).__name__}") from exc
+
+    vulns = []
+    items = root.findall("./channel/item")
+    in_window = 0
+    for item in items:
+        title = (item.findtext("title") or "").strip()
+        description = item.findtext("description") or ""
+        first = re.search(r"First Published:.{0,80}?datetime=[\"']([0-9]{4}-[0-9]{2}-[0-9]{2})", description, re.DOTALL)
+        try:
+            updated = parsedate_to_datetime(item.findtext("pubDate") or "")
+        except (TypeError, ValueError, IndexError, OverflowError):
+            print(f"[WARN] Sophos RSS: item '{_truncate(title, 60)}' has no valid pubDate, skipped")
+            continue
+        updated = updated if updated.tzinfo else updated.replace(tzinfo=timezone.utc)
+        if updated < start:
+            continue
+        in_window += 1
+        published = first.group(1) if first else updated.strftime("%Y-%m-%d")
+        m = SOPHOS_ID_RE.search(item.findtext("link") or "") or SOPHOS_ID_RE.search(description)
+        if not m:
+            print(f"[WARN] Sophos RSS: item '{_truncate(title, 60)}' has no publication ID, skipped")
+            continue
+        adv_id = m.group(1).lower()
+        if published < start.strftime("%Y-%m-%d"):
+            print(f"[SKIP] {adv_id}: update of an advisory first published on {published}")
+            continue
+        page = None
+        try:
+            page = http_get(session, SOPHOS_ADVISORY_URL.format(adv_id), attempts=2, sleep=sleep,
+                            what=f"Sophos {adv_id}").text
+        except SourceError as exc:
+            print(f"[WARN] {exc}, using the RSS text")
+        try:
+            vuln = vuln_from_sophos(adv_id, title, description, published, page)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] Sophos RSS: item '{_truncate(title, 60)}' unusable ({type(exc).__name__}), skipped")
+            continue
+        if page is not None and sophos_rows(page) and not vuln.affected:
+            print(f"[SKIP] {adv_id}: Sophos states that none of its products is affected")
+            continue
+        if vuln.severity == "UNKNOWN" and page is not None:
+            print(f"[SKIP] {adv_id}: informational, no Sophos product listed as affected")
+            continue
+        vulns.append(vuln)
+    if items and in_window == len(items):
+        print(f"[WARN] Sophos: the {len(items)} advisories of the feed all fall in the look-back window; older ones "
+              "of the window are not listed by Sophos")
+    return vulns
+
+
+# ── Vendors read from their CVE Numbering Authority records (NVD + CVE.org) ───
+CNA_MAX_CVES = 200  # CVE.org records read per run and vendor
+
+
+def cna_title(v: Vuln) -> str:
+    """A title for a CVE record that has none: the subject of the advisory address when it is written in words
+    ('zyxel-security-advisory-for-buffer-overflow-in-gs1900-series-switches-12-15-2026' -> 'Buffer overflow in
+    gs1900 series switches'), otherwise the first sentence of the description."""
+    slug = v.advisory[0] if v.advisory else ""
+    if slug.count("-") >= 4 and re.search(r"[a-z]{4}", slug):
+        words = re.sub(r"^.*?security-advisory-(?:for|on|about)-", "", slug.lower())
+        words = re.sub(r"-[0-9]{1,2}-[0-9]{1,2}-[0-9]{4}$", "", words).replace("-", " ").strip()
+        if words:
+            return (words[0].upper() + words[1:])[:200]
+    first = re.split(r"(?<=[.!?])\s", v.description.strip(), maxsplit=1)[0]
+    return _truncate(first, 160)
+
+
+def split_upper_bounds(affected: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
+    """Several 'before X' bounds for one product (one per release line: 'before 2603.11 CR, before 2507.1 LTSR CU3')
+    each bound their own line: only the lowest one also covers every older version, the next ones start after the
+    major.minor of the previous bound."""
+    out = list(affected)
+    by_product: dict[str, list[dict]] = {}
+    for product, rng in out:
+        if set(rng) <= {"end_excl", "end_incl", "start_incl"} and not rng.get("start_incl") and (
+                rng.get("end_excl") or rng.get("end_incl")):
+            by_product.setdefault(product, []).append(rng)
+    for bounds in by_product.values():
+        bounds.sort(key=lambda r: _vtuple(r.get("end_excl") or r.get("end_incl") or ""))
+        for previous, current in zip(bounds, bounds[1:], strict=False):
+            parts = list(_vtuple((previous.get("end_excl") or previous.get("end_incl") or "").partition("-")[0])[:2])
+            if len(parts) == 2:
+                current["start_incl"] = f"{parts[0]}.{parts[1] + 1}"
+    return out
+
+
+def fetch_cna(cfg: Config, vendor: Vendor, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories of a vendor that publishes no machine-readable feed, rebuilt from the CVE records it publishes
+    itself as CVE Numbering Authority: the CVEs it published during the last `cfg.days_back` days (NVD, filtered on
+    the vendor's source identifier), each completed from its CVE.org record (affected versions as the vendor wrote
+    them, title, CVSS 4.0). CVEs that share an advisory of the vendor (same reference) make one alert."""
+    sleep = sleep or time.sleep
+    now = now or datetime.now(timezone.utc)
+    start = now - timedelta(days=cfg.days_back)
+    headers = {"apiKey": cfg.nvd_api_key} if cfg.nvd_api_key else {}
+    items: list[dict] = []
+    for i, source in enumerate(vendor.cna_ids):
+        if i:
+            sleep(6 if not cfg.nvd_api_key else 1)  # NVD public rate limit
+        start_index = 0
+        while True:
+            params = {"sourceIdentifier": source, "pubStartDate": start.strftime("%Y-%m-%dT%H:%M:%S.000"),
+                      "pubEndDate": now.strftime("%Y-%m-%dT%H:%M:%S.000"), "resultsPerPage": NVD_PAGE_SIZE,
+                      "startIndex": start_index}
+            if vendor.cna_keyword:
+                params["keywordSearch"] = vendor.cna_keyword
+            r = http_get(session, NVD_URL, params=params, headers=headers, sleep=sleep,
+                         what=f"NVD ({vendor.name} CVE records)")
+            try:
+                data = r.json()
+            except ValueError as exc:
+                raise SourceError("NVD returned invalid JSON") from exc
+            page = data.get("vulnerabilities") if isinstance(data, dict) else None
+            if not isinstance(page, list):
+                raise SourceError("NVD returned an unexpected format")
+            items += page
+            try:
+                total = int(data.get("totalResults", 0))
+            except (TypeError, ValueError):
+                total = 0
+            start_index += len(page)
+            if not page or start_index >= total:
+                break
+            sleep(6 if not cfg.nvd_api_key else 1)
+    grouped: dict[str, Vuln] = {}
+    read = 0
+    for item in items:
+        try:
+            v = vuln_from_nvd(item, vendor)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] [{vendor.name}] NVD item unusable ({type(exc).__name__}), skipped")
+            continue
+        if not v.id or v.id in grouped or any(v.id in x.cves for x in grouped.values()):
+            continue
+        if vendor.cna_require_advisory and not v.advisory:
+            continue  # not about a product of the vendor (VMware's CNA also publishes Spring and Salt CVEs)
+        record = fetch_cve_record(v.id, session=session, sleep=sleep) if read < CNA_MAX_CVES else None
+        read += 1
+        if record:
+            try:
+                detail = vuln_from_cve5(record, vendor)
+            except (ValueError, TypeError, AttributeError, KeyError, IndexError):
+                detail = None
+            if detail and detail.id == v.id:
+                v.title = detail.title or v.title
+                v.description = detail.description or v.description
+                v.products, v.affected = (detail.products, detail.affected) if detail.affected else (
+                    v.products, v.affected)
+                if detail.score > v.score:
+                    v.score, v.severity = detail.score, detail.severity
+                v.advisory = v.advisory or detail.advisory
+        v.source = vendor.advisory_source
+        if not v.title:
+            v.title = cna_title(v)
+        v.affected = split_upper_bounds(v.affected)
+        v.fixes = fixes_from_ranges(v)
+        key = v.advisory[0] if v.advisory else v.id
+        if key not in grouped:
+            if v.advisory:
+                v.id = v.advisory[0]  # one alert per advisory, named after it
+            grouped[key] = v
+            continue
+        group = grouped[key]  # another CVE of the same advisory
+        group.cves = list(dict.fromkeys(group.cves + v.cves))
+        group.products = list(dict.fromkeys(group.products + v.products))
+        group.affected += [a for a in v.affected if a not in group.affected]
+        group.fixes += [f for f in v.fixes if f not in group.fixes]
+        if v.score > group.score:
+            group.score, group.severity = v.score, v.severity
+    if read > CNA_MAX_CVES:
+        print(f"[WARN] [{vendor.name}] {read} CVE records in the window: only {CNA_MAX_CVES} were completed from "
+              "CVE.org")
+    return list(grouped.values())
+
+
+# ── Citrix and NetScaler (CVE records of the Citrix CNA) ──────────────────────
+CITRIX_ARTICLE_URL = "https://support.citrix.com/support-home/kbsearch/article?articleNumber={}"
+CITRIX_URL_RE = re.compile(r"https?://support\.citrix\.com/\S*?(?:articleNumber=|/article/|/external/article/)"
+                           r"(?:CTX)?([0-9]{5,7})(?![0-9])", re.IGNORECASE)
+CITRIX_PRODUCT_PREFIXES = ("citrix", "netscaler", "xenserver", "xenapp", "xendesktop", "workspaceapp", "uniconos",
+                           "secureaccess", "securaccess", "virtualapps", "sharefile")
+CITRIX_ALIASES = {
+    "citrixadc": "netscaleradc", "netscaler": "netscaleradc", "netscalerapplicationdeliverycontroller": "netscaleradc",
+    "citrixgateway": "netscalergateway",
+    "citrixworkspaceapp": "citrixworkspaceappforwindows", "workspaceapp": "citrixworkspaceappforwindows",
+    "citrixworkspaceappwindows": "citrixworkspaceappforwindows",
+    "cvad": "citrixvirtualappsanddesktops", "virtualappsanddesktops": "citrixvirtualappsanddesktops",
+}
+
+
+def citrix_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Citrix or NetScaler one."""
+    return name.startswith(CITRIX_PRODUCT_PREFIXES)
+
+
+def citrix_cve5_product(vendor: str, product: str) -> str:
+    """'NetScaler' + 'ADC' -> 'NetScaler ADC'; 'Citirx' (sic) + 'Workspace app for Windows' -> 'Citrix Workspace app
+    for Windows'; a product that already names its brand is kept."""
+    brand = "NetScaler" if "netscaler" in vendor.lower() or product.strip() in ("ADC", "Gateway") else "Citrix"
+    product = re.sub(r"^(?:Citrix|Citirx)\s+(?=Citrix\b)", "", product.strip())
+    return product if re.match(r"(?i)(?:citrix|netscaler|xenserver)\b", product) else f"{brand} {product}"
+
+
+def branded(brand: str, short: bool = False) -> Callable[[str, str], str]:
+    """A cve5_product hook that puts the brand in front of a product that does not name it ('ESXi' -> 'VMware ESXi').
+    With short=True, the word 'firmware' is dropped too ('GS1900-24E firmware' -> 'Zyxel GS1900-24E')."""
+    def name(_vendor: str, product: str) -> str:
+        product = re.sub(r"\s+", " ", product).strip()
+        if short:
+            product = re.sub(r"\s+firmware$", "", product, flags=re.IGNORECASE)
+        return product if product.lower().replace(" ", "").startswith(brand.lower().replace(" ", "")) \
+            else f"{brand} {product}"
+    return name
+
+
+# ── Check Point (CVE records of the Check Point CNA) ──────────────────────────
+CHECKPOINT_SK_URL = "https://support.checkpoint.com/results/sk/{}"
+CHECKPOINT_URL_RE = re.compile(r"https?://(?:support|supportcenter)\.checkpoint\.com/\S*?(sk[0-9]{4,8})(?![0-9])",
+                               re.IGNORECASE)
+CHECKPOINT_PRODUCT_PREFIXES = ("checkpoint", "quantum", "harmony", "cloudguard", "gaia", "smartconsole", "zonealarm",
+                               "infinity")
+_CHECKPOINT_TAKE_RE = re.compile(r"^R?([0-9]{2}(?:\.[0-9]{1,2})?)\b.*?\btake\s+([0-9]{1,4})\s+(?:or|and)\s+"
+                                 r"(?:below|lower|earlier)", re.IGNORECASE)
+_CHECKPOINT_NO_JHF_RE = re.compile(r"^R?([0-9]{2}(?:\.[0-9]{1,2})?)\s+with\s+no\s+jumbo", re.IGNORECASE)
+_CHECKPOINT_RELEASE_RE = re.compile(r"^R?([0-9]{2}(?:\.[0-9]{1,2})?)\s*(?:\(all\b.*\)|all\s+(?:jumbo|takes?)\b.*)?$",
+                                    re.IGNORECASE)
+
+
+def checkpoint_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Check Point one."""
+    return name.startswith(CHECKPOINT_PRODUCT_PREFIXES)
+
+
+def checkpoint_cve5_range(_product: str, rng: dict) -> dict:
+    """'R82.10 with Jumbo Hotfix Take 43 or below' -> R82.10 up to take 43 (written R82.10-43); 'R82.20 with no
+    Jumbo Hotfix' -> R82.20 without hotfix; 'R81.20' -> every take of R81.20."""
+    text = str(rng.get("exact") or "")
+    if (m := _CHECKPOINT_TAKE_RE.match(text)):
+        return {"start_incl": f"R{m.group(1)}", "end_incl": f"R{m.group(1)}-{m.group(2)}"}
+    if (m := _CHECKPOINT_NO_JHF_RE.match(text)):
+        return {"start_incl": f"R{m.group(1)}", "end_incl": f"R{m.group(1)}-0"}
+    if (m := _CHECKPOINT_RELEASE_RE.match(text)):
+        return {"prefix": m.group(1)}
+    return rng
+
+
+# ── Zyxel (CVE records of the Zyxel CNA) ──────────────────────────────────────
+ZYXEL_ADVISORY_URL = "https://www.zyxel.com/global/en/support/security-advisories/{}"
+ZYXEL_URL_RE = re.compile(r"https?://(?:www\.)?zyxel\.com/[a-z]{2,8}/[a-z]{2}(?:-[a-z]{2})?/support/"
+                          r"security-advisories/([a-z0-9-]{8,200})", re.IGNORECASE)
+
+
+def zyxel_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Zyxel one (records name each model: 'Zyxel GS1900-24E')."""
+    return name.startswith(("zyxel", "zywall", "nebula"))
+
+
+def zyxel_cve5_range(_product: str, rng: dict) -> dict:
+    """'<= 2.90(AAHK.2)C0' (Zyxel's firmware versions, one per model) -> every version up to it."""
+    text = str(rng.get("exact") or "")
+    m = re.match(r"^\s*(<=|<)\s*(\S+)", text)
+    if m:
+        return {"end_incl" if m.group(1) == "<=" else "end_excl": m.group(2)}
+    return rng
+
+
+# ── WatchGuard (CVE records of the WatchGuard CNA) ────────────────────────────
+WATCHGUARD_URL_RE = re.compile(r"https?://(?:psirt\.watchguard\.com/|www\.watchguard\.com/wgrd-psirt/advisory/)"
+                               r"((?:CVE-[0-9]{4}-[0-9]{4,7}|wgsa-[0-9]{4}-[0-9]{5}))", re.IGNORECASE)
+WATCHGUARD_PRODUCT_PREFIXES = ("watchguard", "fireware", "firebox", "authpoint", "epdr", "wgagent", "accessportal",
+                               "panda")
+WATCHGUARD_ALIASES = {"fireboxfirewareos": "firewareos", "watchguardfirewareos": "firewareos", "fireware": "firewareos"}
+
+
+def watchguard_product_hint(name: str) -> bool:
+    """True if a normalised product name is a WatchGuard one."""
+    return name.startswith(WATCHGUARD_PRODUCT_PREFIXES)
+
+
+# ── VMware by Broadcom (CVE records of the VMware CNA) ────────────────────────
+VMWARE_URL_RE = re.compile(r"https?://support\.broadcom\.com/web/ecx/support-content-notification/-/external/content/"
+                           r"[Ss]ecurity-?[Aa]dvisories/0/([0-9]{4,7})(?![0-9])")
+VMWARE_PRODUCT_PREFIXES = ("vmware", "esx", "vcenter", "vsphere", "nsx", "vcf", "aria", "vrealize", "hcx")
+VMWARE_ALIASES = {
+    "esxi": "vmwareesx", "esx": "vmwareesx", "vmwareesxi": "vmwareesx", "vsphereesxi": "vmwareesx",
+    "vcenter": "vmwarevcenter", "vcenterserver": "vmwarevcenter", "vmwarevcenterserver": "vmwarevcenter",
+    "vmwarevspherevcenterserver": "vmwarevcenter", "vmwareworkstationpro": "vmwareworkstation",
+    "vmwarefusionpro": "vmwarefusion", "vcf": "vmwarecloudfoundation",
+}
+
+
+def vmware_product_hint(name: str) -> bool:
+    """True if a normalised product name is a VMware one."""
+    return name.startswith(VMWARE_PRODUCT_PREFIXES)
+
+
+def _vmware_release(text: str) -> str:
+    """'ESXi-9.1.2.0-25946735' -> '9.1.2.0'; 'ESXi80U3m-25926933' -> '8.0.3m'; '8.0 U3n' -> '8.0.3n';
+    '9.1.x.x' -> '9.1'."""
+    text = re.sub(r"\s+", " ", text or "").strip()
+    m = re.match(r"(?i)^ESXi([0-9])([0-9])U([0-9]+)([a-z]?)(?:-[0-9]+)?$", text)
+    if m:
+        return f"{m.group(1)}.{m.group(2)}.{m.group(3)}{m.group(4).lower()}"
+    m = re.match(r"(?i)^([0-9]+\.[0-9]+)\s*U(?:pdate\s*)?([0-9]+)([a-z]?)\b", text)
+    if m:
+        return f"{m.group(1)}.{m.group(2)}{m.group(3).lower()}"
+    text = re.sub(r"(?i)^ESXi?-", "", text)
+    text = re.sub(r"-[0-9]{6,}$", "", text)  # the build number
+    return re.sub(r"(?:\.x)+$", "", text, flags=re.IGNORECASE)
+
+
+def vmware_cve5_range(_product: str, rng: dict) -> dict:
+    """Releases written as VMware writes them in its records ('8.0' up to '8.0 U3n', '9.0.x.x') -> comparable ones."""
+    exact = str(rng.get("exact") or "")
+    if exact:
+        release = _vmware_release(exact)
+        return {"prefix": release} if exact.lower().endswith(".x") else {"exact": release}
+    out = {}
+    for key, value in rng.items():
+        out[key] = _vmware_release(value) if isinstance(value, str) and value else value
+    return out
+
+
+# ── Veeam (CVE records published through HackerOne) ───────────────────────────
+VEEAM_KB_URL = "https://www.veeam.com/{}"
+VEEAM_URL_RE = re.compile(r"https?://(?:www\.)?veeam\.com/(kb[0-9]{3,5})(?![0-9])", re.IGNORECASE)
+VEEAM_ALIASES = {
+    "veeambackupreplication": "veeambackupandreplication", "vbr": "veeambackupandreplication",
+    "backupandreplication": "veeambackupandreplication", "backupreplication": "veeambackupandreplication",
+    "veeamagentforwindows": "veeamagentformicrosoftwindows", "veeamone": "veeamone",
+}
+
+
+def citrix_cve5_range(product: str, rng: dict) -> dict:
+    """NetScaler records give a branch and a build: version '14.1', lessThan '43.56' is 14.1-43.56."""
+    start = str(rng.get("start_incl") or "")
+    end = str(rng.get("end_excl") or rng.get("end_incl") or "")
+    m = re.match(r"^([0-9]{1,2}\.[0-9]{1,2})\b", start)
+    if m and re.fullmatch(r"[0-9]{2,3}\.[0-9]{1,4}", end) and "netscaler" in product.lower():
+        key = "end_excl" if "end_excl" in rng else "end_incl"
+        return {"start_incl": m.group(1), key: f"{m.group(1)}-{end}"}
+    return rng
+
+
 # ── Vendors ───────────────────────────────────────────────────────────────────
 @dataclass(frozen=True)
 class Vendor:
@@ -1259,6 +3049,14 @@ class Vendor:
     aliases: dict[str, str] = field(default_factory=dict)  # normalised device name -> advisory product name
     advisory_id: str = "{}"  # advisory ID built from advisory_url_re's group(1)
     enrich_nvd: Callable[[Vuln], None] | None = None  # completes a Vuln read from NVD (e.g. no CPE data)
+    upper_id: bool = True  # advisory IDs are written in capitals (FG-IR-...); False keeps their case (cisco-sa-...)
+    kev_aliases: tuple[str, ...] = ()  # other CISA KEV vendorProject names (a former company name)
+    nvd_extra_keywords: tuple[str, ...] = ()  # other NVD keyword searches (a product sold under another name)
+    cna_ids: tuple[str, ...] = ()  # NVD source identifiers of the vendor as CVE Numbering Authority (fetch_cna)
+    cna_keyword: str = ""  # with a CNA shared by many vendors (HackerOne): keep its CVEs that name this vendor
+    cna_require_advisory: bool = False  # keep only the CVEs that point to an advisory of the vendor
+    cve5_product: Callable[[str, str], str] | None = None  # (vendor field, product field) of CVE.org -> product name
+    cve5_range: Callable[[str, dict], dict] | None = None  # (product, range) read from CVE.org -> corrected range
 
 
 VENDORS_REGISTRY: dict[str, Vendor] = {
@@ -1308,6 +3106,211 @@ VENDORS_REGISTRY: dict[str, Vendor] = {
         default_products=(),
         aliases=SYNOLOGY_ALIASES,
     ),
+    "paloalto": Vendor(
+        key="paloalto",
+        name="Palo Alto Networks",
+        advisory_source="paloalto",
+        fetch_advisories=fetch_paloalto,
+        source_name="Palo Alto Networks Security Advisories",
+        advisory_label={"en": "Palo Alto Networks advisory", "fr": "Avis Palo Alto Networks"},
+        nvd_keyword="palo alto networks",
+        kev_vendor="Palo Alto Networks",
+        product_hint=paloalto_product_hint,
+        advisory_url_re=PALOALTO_URL_RE,
+        advisory_url=PALOALTO_ADVISORY_URL,
+        default_products=PALOALTO_DEFAULT_PRODUCTS,
+        aliases=PALOALTO_ALIASES,
+    ),
+    "stormshield": Vendor(
+        key="stormshield",
+        name="Stormshield",
+        advisory_source="stormshield",
+        fetch_advisories=fetch_stormshield,
+        source_name="Stormshield Security Advisories",
+        advisory_label={"en": "Stormshield advisory", "fr": "Avis Stormshield"},
+        nvd_keyword="stormshield",
+        kev_vendor="Stormshield",
+        product_hint=stormshield_product_hint,
+        advisory_url_re=STORMSHIELD_URL_RE,
+        advisory_id="STORM-{}",
+        default_products=(),
+        aliases=STORMSHIELD_ALIASES,
+    ),
+    "cisco": Vendor(
+        key="cisco",
+        name="Cisco",
+        advisory_source="cisco",
+        fetch_advisories=fetch_cisco,
+        source_name="Cisco PSIRT",
+        advisory_label={"en": "Cisco advisory", "fr": "Avis Cisco"},
+        nvd_keyword="cisco",
+        kev_vendor="Cisco",
+        product_hint=cisco_product_hint,
+        advisory_url_re=CISCO_URL_RE,
+        advisory_url=CISCO_ADVISORY_URL,
+        default_products=CISCO_DEFAULT_PRODUCTS,
+        aliases=CISCO_ALIASES,
+        upper_id=False,
+    ),
+    "cohesity": Vendor(
+        key="cohesity",
+        name="Cohesity",
+        advisory_source="cohesity",
+        fetch_advisories=fetch_cohesity,
+        source_name="Cohesity Security Advisories",
+        advisory_label={"en": "Cohesity advisory", "fr": "Avis Cohesity"},
+        nvd_keyword="cohesity",
+        nvd_extra_keywords=("netbackup",),
+        kev_vendor="Cohesity",
+        kev_aliases=("Veritas",),
+        product_hint=cohesity_product_hint,
+        advisory_url_re=COHESITY_URL_RE,
+        advisory_url=COHESITY_ADVISORY_URL,
+        default_products=(),
+        aliases=COHESITY_ALIASES,
+    ),
+    "qnap": Vendor(
+        key="qnap",
+        name="QNAP",
+        advisory_source="qnap",
+        fetch_advisories=fetch_qnap,
+        source_name="QNAP Security Advisories",
+        advisory_label={"en": "QNAP advisory", "fr": "Avis QNAP"},
+        nvd_keyword="qnap",
+        kev_vendor="QNAP",
+        product_hint=qnap_product_hint,
+        advisory_url_re=QNAP_URL_RE,
+        advisory_url=QNAP_ADVISORY_URL,
+        default_products=(),
+        aliases=QNAP_ALIASES,
+    ),
+    "sophos": Vendor(
+        key="sophos",
+        name="Sophos",
+        advisory_source="sophos",
+        fetch_advisories=fetch_sophos,
+        source_name="Sophos Security Advisories",
+        advisory_label={"en": "Sophos advisory", "fr": "Avis Sophos"},
+        nvd_keyword="sophos",
+        kev_vendor="Sophos",
+        product_hint=sophos_product_hint,
+        advisory_url_re=SOPHOS_URL_RE,
+        advisory_url=SOPHOS_ADVISORY_URL,
+        default_products=(),
+        aliases=SOPHOS_ALIASES,
+        upper_id=False,
+    ),
+    "citrix": Vendor(
+        key="citrix",
+        name="Citrix",
+        advisory_source="citrix",
+        fetch_advisories=lambda cfg, **kw: fetch_cna(cfg, VENDORS_REGISTRY["citrix"], **kw),
+        source_name="Citrix Security Bulletins",
+        advisory_label={"en": "Citrix bulletin", "fr": "Bulletin Citrix"},
+        nvd_keyword="citrix",
+        nvd_extra_keywords=("netscaler",),
+        kev_vendor="Citrix",
+        product_hint=citrix_product_hint,
+        advisory_url_re=CITRIX_URL_RE,
+        advisory_url=CITRIX_ARTICLE_URL,
+        advisory_id="CTX{}",
+        default_products=(),
+        aliases=CITRIX_ALIASES,
+        cna_ids=("secure@citrix.com",),
+        cve5_product=citrix_cve5_product,
+        cve5_range=citrix_cve5_range,
+    ),
+    "checkpoint": Vendor(
+        key="checkpoint",
+        name="Check Point",
+        advisory_source="checkpoint",
+        fetch_advisories=lambda cfg, **kw: fetch_cna(cfg, VENDORS_REGISTRY["checkpoint"], **kw),
+        source_name="Check Point Security Advisories",
+        advisory_label={"en": "Check Point advisory", "fr": "Avis Check Point"},
+        nvd_keyword="check point",
+        kev_vendor="Check Point",
+        product_hint=checkpoint_product_hint,
+        advisory_url_re=CHECKPOINT_URL_RE,
+        advisory_url=CHECKPOINT_SK_URL,
+        default_products=(),
+        upper_id=False,
+        cna_ids=("cve@checkpoint.com",),
+        cve5_product=branded("Check Point"),
+        cve5_range=checkpoint_cve5_range,
+    ),
+    "zyxel": Vendor(
+        key="zyxel",
+        name="Zyxel",
+        advisory_source="zyxel",
+        fetch_advisories=lambda cfg, **kw: fetch_cna(cfg, VENDORS_REGISTRY["zyxel"], **kw),
+        source_name="Zyxel Security Advisories",
+        advisory_label={"en": "Zyxel advisory", "fr": "Avis Zyxel"},
+        nvd_keyword="zyxel",
+        kev_vendor="Zyxel",
+        product_hint=zyxel_product_hint,
+        advisory_url_re=ZYXEL_URL_RE,
+        advisory_url=ZYXEL_ADVISORY_URL,
+        default_products=(),
+        upper_id=False,
+        cna_ids=("security@zyxel.com.tw",),
+        cve5_product=branded("Zyxel", short=True),
+        cve5_range=zyxel_cve5_range,
+    ),
+    "watchguard": Vendor(
+        key="watchguard",
+        name="WatchGuard",
+        advisory_source="watchguard",
+        fetch_advisories=lambda cfg, **kw: fetch_cna(cfg, VENDORS_REGISTRY["watchguard"], **kw),
+        source_name="WatchGuard PSIRT",
+        advisory_label={"en": "WatchGuard advisory", "fr": "Avis WatchGuard"},
+        nvd_keyword="watchguard",
+        kev_vendor="WatchGuard",
+        product_hint=watchguard_product_hint,
+        advisory_url_re=WATCHGUARD_URL_RE,
+        default_products=(),
+        aliases=WATCHGUARD_ALIASES,
+        cna_ids=("5d1c2695-1a31-4499-88ae-e847036fd7e3",),
+        cve5_product=branded("WatchGuard"),
+    ),
+    "vmware": Vendor(
+        key="vmware",
+        name="VMware",
+        advisory_source="vmware",
+        fetch_advisories=lambda cfg, **kw: fetch_cna(cfg, VENDORS_REGISTRY["vmware"], **kw),
+        source_name="VMware Security Advisories (Broadcom)",
+        advisory_label={"en": "Broadcom advisory", "fr": "Avis Broadcom"},
+        nvd_keyword="vmware",
+        kev_vendor="VMware",
+        kev_aliases=("Broadcom",),
+        product_hint=vmware_product_hint,
+        advisory_url_re=VMWARE_URL_RE,
+        advisory_id="Broadcom-SA-{}",
+        default_products=(),
+        aliases=VMWARE_ALIASES,
+        cna_ids=("security@vmware.com",),
+        cna_require_advisory=True,
+        cve5_product=branded("VMware"),
+        cve5_range=vmware_cve5_range,
+    ),
+    "veeam": Vendor(
+        key="veeam",
+        name="Veeam",
+        advisory_source="veeam",
+        fetch_advisories=lambda cfg, **kw: fetch_cna(cfg, VENDORS_REGISTRY["veeam"], **kw),
+        source_name="Veeam Security Bulletins",
+        advisory_label={"en": "Veeam KB article", "fr": "Article KB Veeam"},
+        nvd_keyword="veeam",
+        kev_vendor="Veeam",
+        product_hint=lambda name: name.startswith("veeam"),
+        advisory_url_re=VEEAM_URL_RE,
+        advisory_url=VEEAM_KB_URL,
+        default_products=(),
+        aliases=VEEAM_ALIASES,
+        cna_ids=("support@hackerone.com",),
+        cna_keyword="veeam",
+        cna_require_advisory=True,
+        cve5_product=branded("Veeam"),
+    ),
 }
 
 
@@ -1324,8 +3327,11 @@ def vendor_names(keys: list[str]) -> str:
 
 def product_owner(name: str) -> str | None:
     """Key of the vendor a WATCHED_PRODUCTS entry belongs to, or None if it matches no vendor."""
+    raw = re.sub(r"[^a-z0-9]", "", name.lower())
+    # A name listed in a vendor's aliases belongs to that vendor ('Cisco Expressway' is not a UniFi Express).
+    owner = next((v.key for v in VENDORS_REGISTRY.values() if raw in v.aliases), None)
     key = norm_product(name)
-    return next((v.key for v in VENDORS_REGISTRY.values() if v.product_hint(key)), None)
+    return owner or next((v.key for v in VENDORS_REGISTRY.values() if v.product_hint(key)), None)
 
 
 def products_for(cfg: Config, vendor_key: str) -> list[str]:
@@ -1366,6 +3372,8 @@ def vuln_from_cve5(record: dict, vendor: Vendor | None = None) -> Vuln:
                 v.severity = _severity(v.score, cvss.get("baseSeverity"))
     for aff in cna.get("affected", []):
         product = aff.get("product", "")
+        if product and vendor.cve5_product:
+            product = vendor.cve5_product(str(aff.get("vendor") or ""), product)
         if product and product not in v.products:
             v.products.append(product)
         for ver in aff.get("versions", []):
@@ -1378,12 +3386,14 @@ def vuln_from_cve5(record: dict, vendor: Vendor | None = None) -> Vuln:
                     "lessThanOrEqual")
             else:
                 rng = {"exact": start} if start not in ("", "*", "0") else {"all": True}
+            if vendor.cve5_range:
+                rng = vendor.cve5_range(product, rng)
             v.affected.append((norm_product(product), rng))
     v.references = [r.get("url", "") for r in cna.get("references", []) if r.get("url")]
     for url in v.references:
         m = vendor.advisory_url_re.match(url)
         if m:
-            v.advisory = (vendor.advisory_id.format(m.group(1).upper()), url)
+            v.advisory = (vendor.advisory_id.format(m.group(1).upper() if vendor.upper_id else m.group(1)), url)
             break
     return v
 
@@ -1413,6 +3423,7 @@ def vuln_from_kev(cve_id: str, info: dict, session=requests, sleep=None) -> Vuln
         v = Vuln(id=cve_id, cves=[cve_id], title=info.get("name") or "", description=info.get("description") or "",
                  vendor=vendor.key)
     v.kev, v.source = info, "cisa-kev"
+    v.title = v.title or str(info.get("name") or "")  # a CVE record without a title: CISA's name of the flaw
     return v
 
 
@@ -1420,7 +3431,8 @@ def vuln_from_kev(cve_id: str, info: dict, session=requests, sleep=None) -> Vuln
 def fetch_kev(session=requests, sleep=None, vendors: list[str] | None = None) -> dict[str, dict] | None:
     """Entries of the CISA KEV catalog for the given vendor keys (default: Fortinet) as {cve: info},
     or None if unavailable. info["vendor"] is the vendor key."""
-    wanted = {VENDORS_REGISTRY[k].kev_vendor.lower(): k for k in (vendors or ["fortinet"])}
+    wanted = {name.lower(): k for k in (vendors or ["fortinet"])
+              for name in (VENDORS_REGISTRY[k].kev_vendor, *VENDORS_REGISTRY[k].kev_aliases)}
     try:
         data = http_get(session, KEV_URL, attempts=2, sleep=sleep, what="CISA KEV").json()
     except (SourceError, ValueError) as exc:
@@ -1452,16 +3464,34 @@ def fetch_kev(session=requests, sleep=None, vendors: list[str] | None = None) ->
 # ── NVD (optional / fallback) ─────────────────────────────────────────────────
 def fetch_nvd_cves(cfg: Config, vendor: Vendor, now: datetime | None = None, session=requests,
                    sleep=None) -> list[dict]:
-    """Return raw NVD items for the vendor's CVEs modified during the last `cfg.days_back` days."""
+    """Return raw NVD items for the vendor's CVEs modified during the last `cfg.days_back` days (one search per
+    keyword of the vendor, each CVE once)."""
     sleep = sleep or time.sleep
     now = now or datetime.now(timezone.utc)
     start = now - timedelta(days=cfg.days_back)
     headers = {"apiKey": cfg.nvd_api_key} if cfg.nvd_api_key else {}
     results: list[dict] = []
+    seen: set[str] = set()
+    for i, keyword in enumerate((vendor.nvd_keyword, *vendor.nvd_extra_keywords)):
+        if i:
+            sleep(6 if not cfg.nvd_api_key else 1)  # NVD public rate limit
+        for item in _nvd_search(cfg, keyword, start, now, headers, session, sleep):
+            cve = item.get("cve") if isinstance(item, dict) else None
+            cve_id = str(cve.get("id") or "") if isinstance(cve, dict) else ""
+            if cve_id not in seen or not cve_id:
+                seen.add(cve_id)
+                results.append(item)
+    return results
+
+
+def _nvd_search(cfg: Config, keyword: str, start: datetime, now: datetime, headers: dict, session,
+                sleep) -> list[dict]:
+    """Every page of one NVD keyword search."""
+    results: list[dict] = []
     start_index = 0
     while True:
         params = {
-            "keywordSearch": vendor.nvd_keyword,
+            "keywordSearch": keyword,
             "lastModStartDate": start.strftime("%Y-%m-%dT%H:%M:%S.000"),
             "lastModEndDate": now.strftime("%Y-%m-%dT%H:%M:%S.000"),
             "resultsPerPage": NVD_PAGE_SIZE,
@@ -1543,7 +3573,7 @@ def vuln_from_nvd(cve_item: dict, vendor: Vendor | None = None) -> Vuln:
     for url in v.references:
         m = vendor.advisory_url_re.match(url)
         if m:
-            adv_id = vendor.advisory_id.format(m.group(1).upper())
+            adv_id = vendor.advisory_id.format(m.group(1).upper() if vendor.upper_id else m.group(1))
             v.advisory = (adv_id, vendor.advisory_url.format(adv_id) if vendor.advisory_url else url)
             break
     if cve.get("cisaExploitAdd"):
@@ -1622,7 +3652,9 @@ def is_watched(vuln: Vuln, products: list[str]) -> bool:
         return True
     names = {norm_product(p) for p in vuln.products} | {p for p, _ in vuln.affected}
     text = " ".join([vuln.title, vuln.description, *vuln.products]).lower()
-    return any(norm_product(p) in names or p.lower() in text for p in products)
+    # A name is looked for as whole words: 'IOS' is not in 'scenarios', 'ASA' not in 'Pasadena'.
+    return any(norm_product(p) in names or re.search(r"(?<![a-z0-9])" + re.escape(p.lower()) + r"(?![a-z0-9])", text)
+               for p in products)
 
 
 def should_notify(severity: str, cfg: Config) -> bool:
@@ -1731,8 +3763,9 @@ def advice(vuln: Vuln, installed: dict[str, str] | None = None, lang: str = "en"
     fixes = vuln.fixes or fixes_from_ranges(vuln)
     for product, version in (installed or {}).items():
         mine = [f for f in fixes if f["product"] == product]
-        if not mine:
-            continue
+        ranges = [rng for p, rng in vuln.affected if p == product]
+        if not mine or (ranges and not any(in_range(version, rng) for rng in ranges)):
+            continue  # nothing listed for it, or this installed version is outside every affected range
         name = _display_name(vuln, product)
         same_branch = [f for f in mine if _vtuple(version)[: len(_vtuple(f["branch"]))] == _vtuple(f["branch"])]
         if same_branch:
@@ -1746,10 +3779,22 @@ def advice(vuln: Vuln, installed: dict[str, str] | None = None, lang: str = "en"
             listed = ", ".join(f["fixed"] for f in mine if f["fixed"] and not f["upcoming"])
             if listed:
                 return t["other_branch"].format(name=name, installed=version, fixes=listed)
-    lines = [t["fix_line_upcoming" if f["upcoming"] else "fix_line"].format(**f) for f in fixes if f["fixed"]]
+    # One line per product branch: the latest fix (PAN-OS lists one fix per hotfix train of a branch).
+    latest: dict[tuple, dict] = {}
+    for f in fixes:
+        key = (f["name"], f["branch"], f["upcoming"])
+        if f["fixed"] and (key not in latest or _cmp(_vtuple(f["fixed"]), _vtuple(latest[key]["fixed"])) > 0):
+            latest[key] = f
+    lines = [re.sub(r"\s+→", " →", t["fix_line_upcoming" if f["upcoming"] else "fix_line"].format(**f))
+             for f in latest.values()]  # no double space when the product has no branch ('Prisma Browser')
     if lines:
         more = f" (+{len(lines) - 4})" if len(lines) > 4 else ""
         return "; ".join(lines[:4]) + more
+    # Fixes described in words by the vendor (Sophos hotfixes): quote them.
+    notes = [f"{f['name']}{' ' + f['branch'] if f['branch'] else ''}: {f['text']}" for f in fixes
+             if f.get("note") and f.get("text")]
+    if notes:
+        return _truncate("; ".join(notes[:2]), 300)
     return t["see_advisory"]
 
 
@@ -2151,6 +4196,8 @@ def describe_config(cfg: Config) -> str:
         f"Alert language: {cfg.language}",
         f"Summary message above: {cfg.digest_threshold or 'never'}",
         f"NVD API key: {'set' if cfg.nvd_api_key else 'not set'}",
+        *([f"Cisco openVuln API: {'set' if cfg.cisco_client_id else 'not set'} (fixed releases for IOS, IOS XE, "
+           "NX-OS, ASA, FTD, FMC, FXOS)"] if "cisco" in cfg.vendors else []),
         f"State file: {cfg.seen_file} (IDs kept "
         f"{str(cfg.seen_retention_days) + ' days' if cfg.seen_retention_days else 'forever'})",
         f"Mode: {'one scan' if not cfg.interval_minutes else f'one scan every {cfg.interval_minutes} minute(s)'}",
@@ -2161,8 +4208,9 @@ def describe_config(cfg: Config) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="security-monitor",
-        description="Watches the security advisories of Fortinet, Ubiquiti UniFi and Synology and sends "
-                    "alerts. Settings are environment variables, see .env.example.")
+        description="Watches the security advisories of network, security and storage vendors (Fortinet, "
+                    "Palo Alto Networks, Cisco, Synology, QNAP... see VENDORS) and sends alerts. Settings are "
+                    "environment variables, see .env.example.")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--check", action="store_true",
                         help="validate the configuration, print a summary without secrets and exit "

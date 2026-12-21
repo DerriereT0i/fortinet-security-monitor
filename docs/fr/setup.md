@@ -20,7 +20,9 @@ Vous préférez remplir un formulaire ? Le [configurateur](../configurator.html)
 Deux fois par jour (ou à l'intervalle choisi), le bot :
 
 1. lit **les avis de sécurité des éditeurs que vous avez choisis** : Fortinet (flux PSIRT de FortiGuard et ses
-   fichiers CSAF lisibles par machine), Ubiquiti (bulletins de sécurité pour UniFi) et Synology (avis de sécurité) ;
+   fichiers CSAF lisibles par machine), Ubiquiti (bulletins de sécurité pour UniFi), Synology (avis de sécurité),
+   Palo Alto Networks, Stormshield, Cisco, Cohesity, QNAP et Sophos (avis de sécurité), et les fiches CVE que Citrix,
+   Check Point, Zyxel, WatchGuard, VMware et Veeam publient ;
    si un flux ne répond pas, il passe par la base NVD ;
 2. ne garde que les avis qui concernent **vos produits**, **vos versions** et la **sévérité** choisie ;
 3. ajoute deux indicateurs : **vulnérabilité exploitée** (catalogue KEV de la CISA) et **EPSS**, la probabilité d'exploitation dans les 30 jours ;
@@ -80,8 +82,8 @@ Créez ces réglages comme **Variables** sur GitHub, ou dans votre fichier `.env
 
 | Réglage | Exemple | Effet |
 |---|---|---|
-| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez, séparés par des virgules : `fortinet` (par défaut), `unifi`, `synology`. |
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet et tous les produits UniFi et Synology. Chaque nom compte pour son propre éditeur. |
+| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez, séparés par des virgules : `fortinet` (par défaut), `unifi`, `synology`, `paloalto`, `stormshield`, `cisco`, `cohesity`, `qnap`, `sophos`, `citrix`, `checkpoint`, `zyxel`, `watchguard`, `vmware`, `veeam`. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet, tous les produits UniFi, Synology, Stormshield, Cohesity, QNAP, Sophos, Citrix, Check Point, Zyxel, WatchGuard, VMware et Veeam, les produits Palo Alto Networks sauf Idira, et les principaux produits réseau et sécurité de Cisco. Chaque nom compte pour son propre éditeur. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Vos versions. Un avis qui ne les touche pas est ignoré. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` ou `CRITICAL`. Les vulnérabilités exploitées (KEV) sont toujours envoyées. |
 | `ALERT_LANGUAGE` | `fr` | Langue des alertes : `en` (par défaut) ou `fr`. |
@@ -108,6 +110,50 @@ tiret : « DSM 7.2.2-72806 Update 3 » s'écrit `DSM=7.2.2-72806-3` (même princ
 un paquet, écrivez son nom comme dans les avis et la version affichée dans le *Centre de paquets* :
 `Hyper Backup=4.1.0-3718`, `Synology Photos=1.7.1-10015`…
 Les avis où Synology indique qu'aucun de ses produits n'est touché ne sont pas envoyés.
+
+**Palo Alto Networks.** Ajoutez `paloalto` à `VENDORS` (par exemple `VENDORS=fortinet,paloalto`). Pour un pare-feu ou
+un Panorama, écrivez la version de **PAN-OS** affichée sur le tableau de bord (*General Information → Software
+Version*) ou en ligne de commande avec `show system info`, correctif à chaud compris : `PAN-OS=11.1.4-h7`
+(`Panorama=11.1.4-h7` est aussi accepté). Pour le client VPN, écrivez `GlobalProtect=6.3.3-h4` (version dans
+*Settings → About*). Par défaut, tous les produits réseau et sécurité de Palo Alto Networks sont surveillés ; les
+produits d'accès à privilèges **Idira** (ex-CyberArk) seulement si vous les nommez dans `WATCHED_PRODUCTS` (par
+exemple `Idira PAM Self-Hosted`). Les bulletins d'information ne sont pas envoyés.
+
+**Stormshield.** Ajoutez `stormshield` à `VENDORS` (par exemple `VENDORS=fortinet,stormshield`). Écrivez le nom court
+de la gamme et sa version : `SNS=4.8.12` pour un pare-feu Stormshield Network Security (version sur le tableau de
+bord de l'interface d'administration), `SMC=3.9.2` pour Stormshield Management Center. Les avis où Stormshield
+indique qu'aucun de ses produits n'est touché ne sont pas envoyés.
+
+**Cisco.** Ajoutez `cisco` à `VENDORS` (par exemple `VENDORS=fortinet,cisco`). Écrivez chaque version exactement comme
+Cisco, telle que l'affiche `show version` : `IOS XE=17.9.4a`, `IOS=15.2(4)M3`, `NX-OS=10.3(4a)`, `ASA=9.18.4.5`,
+`FTD=7.4.1.1`, `ISE=3.3 Patch 5`. Le bot la compare à la liste exacte des versions touchées de chaque avis. Pour
+obtenir la version corrigée d'IOS, IOS XE, NX-OS, ASA, FTD, FMC et FXOS, créez une application gratuite sur
+l'[API openVuln du PSIRT Cisco](https://developer.cisco.com/psirt/) et ajoutez ses deux clés en secrets
+`CISCO_CLIENT_ID` et `CISCO_CLIENT_SECRET` (facultatif : sans elles, l'alerte renvoie vers l'avis).
+
+**Cohesity.** Ajoutez `cohesity` à `VENDORS` (par exemple `VENDORS=fortinet,cohesity`). NetBackup est inclus (Cohesity
+l'a racheté à Veritas) : écrivez `NetBackup=11.0.0.1`, `DataProtect=7.1.2_u3` (Cohesity DataPlatform)… Le bot lit les
+avis publics que Cohesity publie sur GitHub.
+
+**QNAP.** Ajoutez `qnap` à `VENDORS` (par exemple `VENDORS=synology,qnap`). Écrivez la version du système affichée dans
+*Panneau de configuration → Système → Mise à jour du microprogramme*, sans la date de build : `QTS=5.2.11.3661`,
+`QuTS hero=h5.2.11.3661`. Pour une application, son nom et sa version dans l'App Center : `QuMagie=2.9.0`.
+
+**Sophos.** Ajoutez `sophos` à `VENDORS` (par exemple `VENDORS=fortinet,sophos`). Pour un pare-feu, écrivez
+`Sophos Firewall=23.0.0.371` (version affichée sur le centre de contrôle). Sophos décrit ses correctifs en toutes
+lettres (correctifs à chaud) : l'alerte les cite.
+
+**Citrix.** Ajoutez `citrix` à `VENDORS` (par exemple `VENDORS=fortinet,citrix`). Pour NetScaler, écrivez la version
+et le build affichés par `show version`, séparés par un tiret : `NetScaler ADC=14.1-47.40`,
+`NetScaler Gateway=13.1-59.18`.
+
+**Check Point, Zyxel, WatchGuard.** Ajoutez `checkpoint`, `zyxel` ou `watchguard` à `VENDORS`. Check Point : version et
+numéro de Jumbo Hotfix (take), `Check Point Quantum Security Gateway=R81.20-99`. Zyxel : le modèle avec la marque et
+son firmware tel que Zyxel l'écrit, `Zyxel USG FLEX 100=5.38(ABUH.0)`. WatchGuard : `Fireware OS=12.11.5`.
+
+**VMware, Veeam.** Ajoutez `vmware` ou `veeam` à `VENDORS`. VMware : la lettre de mise à jour devient un troisième
+nombre, ESXi 8.0 Update 3m s'écrit `VMware ESXi=8.0.3m`, vCenter 8.0 U3n `vCenter=8.0.3n`. Veeam :
+`Veeam Backup & Replication=12.3.2.4165`.
 
 > Si un avis ne donne aucune information de version, il est quand même envoyé (mieux vaut un message de trop qu'une faille manquée).
 

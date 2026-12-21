@@ -5,6 +5,67 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-21
+
+Twelve new vendors, each with its affected versions, fixed versions, severity, CVEs, CISA KEV entries and NVD
+fallback, its documentation and its products in the configurator.
+
+### Added
+- **Palo Alto Networks support** as an optional vendor: `VENDORS=paloalto` (alias `palo alto`). Reads the official
+  security advisories list (JSON) of security.paloaltonetworks.com: affected versions of each branch, fixed hotfix of
+  each maintenance release (`< 12.1.4-h16, < 12.1.7-h16`), each platform of the GlobalProtect app, fixes announced
+  with an ETA, CVSS 4.0 base score and CVEs. One alert per advisory (`CVE-…` or `PAN-SA-…`); informational bulletins
+  and "Portfolio Status" advisories in which no product is affected are skipped. By default every network and
+  security product is watched, the Idira privileged access products only when named. CISA KEV entries of vendor
+  "Palo Alto Networks" and the NVD fallback are covered too.
+- **Stormshield support** as an optional vendor: `VENDORS=stormshield`. Reads Stormshield's security advisories
+  feed and each advisory page: affected products (SNS, SMC, SES…) and versions, fixed version of each branch, CVSS
+  base score and vector, CVEs. One alert per advisory (`STORM-2026-020`); advisories in which no Stormshield product
+  is affected are skipped. Short names (`SNS`, `SMC`) and long names are accepted. NVD fallback and CISA KEV covered.
+- **Cisco support** as an optional vendor: `VENDORS=cisco`. Reads the Cisco PSIRT feed and the CSAF file of each
+  advisory: exact list of affected releases of each product (IOS, IOS XE, NX-OS, ASA, FTD, ISE, Expressway…), CVSS
+  score and vector, CVEs, first publication date, and the "First Fixed Release" table when there is one. Advance
+  notifications, informational notices and updates of older advisories are skipped. Releases are compared as Cisco
+  writes them (`17.9.4a`, `15.2(4)M3`, `3.3 Patch 5`). Optional `CISCO_CLIENT_ID` / `CISCO_CLIENT_SECRET` (free
+  Cisco PSIRT openVuln API) add the first fixed release of IOS, IOS XE, NX-OS, ASA, FTD, FMC and FXOS versions.
+  NVD fallback and CISA KEV covered.
+- **Cohesity support** (NetBackup included) as an optional vendor: `VENDORS=cohesity`. Reads the commit feed of
+  Cohesity's public advisories repository on GitHub (no API rate limit) and each new advisory file, in both its
+  layouts: affected products and versions, fixed versions, CVSS (4.0 when given) and vector, CVEs. CISA KEV entries
+  under the former name "Veritas" are covered; the NVD fallback searches "cohesity" and "netbackup".
+- **QNAP support** as an optional vendor: `VENDORS=qnap`. Reads QNAP's official advisories list and each advisory
+  page: affected operating systems (QTS, QuTS hero, QuTScloud) and apps, fixed version of each release line, QNAP's
+  severity (or the CVSS score of the summary) and CVEs. Advisories in which no QNAP product is affected are skipped.
+- **Sophos support** as an optional vendor: `VENDORS=sophos`. Reads Sophos's security advisories feed (severity,
+  CVEs, first publication date) and each advisory page: overview, affected products and branches, fixes as Sophos
+  describes them (hotfixes), quoted in the "What to do" line. Advisories with no affected Sophos product, updates of
+  older advisories and services already fixed by Sophos are left out.
+- **Citrix support** (NetScaler included) as an optional vendor: `VENDORS=citrix`. Citrix has no public feed: the
+  bot reads the CVE records that Citrix publishes as CVE Numbering Authority (NVD filtered on Citrix's source
+  identifier, then CVE.org), grouped into one alert per security bulletin (`CTX…`), with the affected versions and
+  NetScaler builds (`14.1-47.46`) as Citrix wrote them and the CVSS 4.0 score. This source (`fetch_cna`) can serve
+  any vendor that is a CVE Numbering Authority.
+- **Check Point, Zyxel and WatchGuard support** as optional vendors (`checkpoint`, `zyxel`, `watchguard`), read
+  from the CVE records each of them publishes as CVE Numbering Authority: Check Point Jumbo Hotfix takes
+  (`R81.20-99`) and `sk` articles, Zyxel firmware versions per model (`2.90(AAHK.2)C0`) grouped by advisory, with a
+  title taken from the advisory address when the records have none, WatchGuard Fireware OS ranges.
+- **VMware by Broadcom and Veeam support** as optional vendors (`vmware`, alias `broadcom`; `veeam`), from their CVE
+  records: VMware records that point to a Broadcom advisory (Spring and Salt records left out), releases such as
+  "ESXi80U3m-25926933" or "8.0 U3n" read as 8.0.3m and 8.0.3n; Veeam records published through HackerOne that point
+  to a Veeam KB article. CISA KEV entries under "Broadcom" are covered.
+- A range "up to X included" includes the builds of X (12.3.2.4165 is up to 12.3.2).
+- `INSTALLED_VERSIONS` accepts NetScaler releases (`NetScaler ADC=14.1-47.40`).
+- A vendor can have several CISA KEV names and several NVD keywords.
+- Versions with a final letter (`6.1.1c`) or a Cohesity update number (`6.8.1_u4`) are compared correctly.
+- `INSTALLED_VERSIONS` accepts PAN-OS hotfixes (`PAN-OS=11.1.4-h7`); `Panorama` is read as PAN-OS and
+  `GlobalProtect` as the GlobalProtect app.
+
+### Changed
+- `WATCHED_PRODUCTS` names are looked for in the advisory text as whole words: `IOS` no longer matches
+  "scenarios", nor `ASA` "Pasadena".
+- The "What to do" line without an installed version gives one line per product branch, with its latest fix.
+  With an installed version outside every affected range, it no longer suggests an upgrade.
+
 ## [2.0.0] - 2026-12-21
 
 ### Added

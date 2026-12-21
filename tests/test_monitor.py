@@ -55,8 +55,8 @@ class FakeSession:
                 return resp
         raise requests.ConnectionError(f"unexpected URL {url}")
 
-    def post(self, url, json=None, timeout=None):
-        self.posts.append(json)
+    def post(self, url, json=None, timeout=None, data=None, headers=None):
+        self.posts.append(json if json is not None else {"url": url, "data": data})
         return self.post_responses.pop(0) if self.post_responses else FakeResponse(204)
 
 
@@ -2185,3 +2185,1563 @@ def test_html_to_text_is_linear_on_unclosed_tags():
     started = time.perf_counter()
     assert monitor._html_to_text("<" * 300_000 + "<b>text</b>") .endswith("text")
     assert time.perf_counter() - started < 3.0
+
+
+# ── Palo Alto Networks ───────────────────────────────────────────────────────────────────────────
+def pan_item(adv_id, title, date, versions=(), severity="HIGH", score=8.6, products=("PAN-OS",), problem=""):
+    """One advisory of the security.paloaltonetworks.com JSON list (fictitious data)."""
+    return {
+        "ID": adv_id, "title": title, "date": f"{date}T22:20:00.000Z", "updated": f"{date}T22:20:00.000Z",
+        "baseSeverity": severity, "baseScore": score, "threatSeverity": "MEDIUM", "product": list(products),
+        "version": [v[0] for v in versions] or None, "affected": [v[1] for v in versions] or None,
+        "fixed": [v[2] for v in versions] or None,
+        "problem": [{"lang": "en", "value": problem or f"A flaw in {products[0]} ({adv_id})."}],
+    }
+
+
+PAN_PANOS = pan_item("CVE-2099-0701", "PAN-OS: Authenticated Remote Code Execution (RCE)", "2099-01-09", [
+    ("Cloud NGFW", "None", "All"),
+    ("PAN-OS 12.1", "< 12.1.4-h16, < 12.1.7-h16, < 12.1.11-h1", ">= 12.1.4-h16, >= 12.1.7-h16, >= 12.1.11-h1"),
+    ("PAN-OS 11.2", ">= 11.2.8, < 11.2.10-h19", "< 11.2.8, >= 11.2.10-h19"),
+    ("PAN-OS 10.2", "None", "All"),
+    ("Prisma Access", "None", "All"),
+], products=("Cloud NGFW", "PAN-OS", "Prisma Access"))
+PAN_GLOBALPROTECT = pan_item("CVE-2099-0702", "GlobalProtect App: Local Privilege Escalation", "2099-01-08", [
+    ("GlobalProtect App 6.3", "< 6.3.3-h15 (6.3.3-c63) on Linux, < 6.3.3-h16 (6.3.3-1199) on Windows",
+     ">= 6.3.3-h15 (6.3.3-c63) on Linux, >= 6.3.3-h16 (6.3.3-1199) on Windows"),
+    ("GlobalProtect App 6.0", "< 6.0.15 on Windows (ETA: 1/29)", ">= 6.0.15 on Windows (ETA: 1/29)"),
+    ("GlobalProtect App", "None on iOS, None on Android", "All on iOS, All on Android"),
+], severity="MEDIUM", score=5.7, products=("GlobalProtect App",))
+PAN_IDIRA = pan_item("CVE-2099-0703", "Idira PAM Self-Hosted: Authenticated Remote Code Execution", "2099-01-09", [
+    ("Idira PAM Self-Hosted - Digital Vault 15.2", "< 15.2.5", ">= 15.2.5"),
+    ("Idira PAM Self-Hosted - Digital Vault 15.0", "All", "None"),
+], products=("Idira PAM Self-Hosted",))
+PAN_BULLETIN = pan_item("PAN-SA-2099-0005", "Informational Bulletin: OSS CVEs in PAN-OS", "2099-01-09",
+                        severity="INFORMATIONAL", score=0)
+PAN_PORTFOLIO = pan_item("CVE-2099-0704", "Portfolio Status: Impact of Example Library Vulnerability", "2099-01-09", [
+    ("PAN-OS 12.1", "None", "All"), ("Prisma Access", "None", "All")], severity="CRITICAL", score=9.2)
+PAN_BROWSER = pan_item("PAN-SA-2099-0006", "Chromium: Monthly Vulnerability Update (January 2099)", "2099-01-07", [
+    ("Prisma Browser", "< 140.1.2.3", ">= 140.1.2.3")], severity="CRITICAL", score=9.4, products=("Prisma Browser",),
+    problem="Fixes CVE-2099-0710 and CVE-2099-0711 in Chromium.")
+PAN_OLD = pan_item("CVE-2099-0600", "PAN-OS: Old issue", "2098-12-01", [("PAN-OS 12.1", "< 12.1.2", ">= 12.1.2")])
+PAN_LIST = [PAN_PANOS, PAN_GLOBALPROTECT, PAN_IDIRA, PAN_BULLETIN, PAN_PORTFOLIO, PAN_BROWSER, PAN_OLD,
+            {"ID": "CVE-2099-0705", "date": "not a date"}, "not an advisory",
+            {"ID": "<script>", "date": "2099-01-09T00:00:00.000Z"}]
+
+
+def pan_routes(items=None, **kwargs):
+    r = routes(rss_content=rss([]), **kwargs)
+    r[monitor.PALOALTO_JSON_URL] = FakeResponse(payload=PAN_LIST if items is None else items)
+    return r
+
+
+def pan_vulns(cfg, items=None):
+    cfg.vendors = ["paloalto"]
+    return {v.id: v for v in monitor.fetch_paloalto(cfg, now=NOW, session=FakeSession(pan_routes(items)))}
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("PAN-OS 11.2", ("PAN-OS", "11.2")), ("Cortex XDR Agent 8.3-CE", ("Cortex XDR Agent", "8.3")),
+    ("Idira PAM Self-Hosted - Digital Vault 15.2", ("Idira PAM Self-Hosted - Digital Vault", "15.2")),
+    ("WildFire WF-500 and WF-500-B 11.1", ("WildFire WF-500 and WF-500-B", "11.1")),
+    ("Prisma Access", ("Prisma Access", "")), ("  Cloud   NGFW ", ("Cloud NGFW", "")), ("", ("", "")),
+])
+def test_parse_paloalto_row(name, expected):
+    assert monitor.parse_paloalto_row(name) == expected
+
+
+@pytest.mark.parametrize("cell,expected", [
+    ("< 12.1.4-h16, < 12.1.7-h16", [("", [("<", "12.1.4-h16"), ("<", "12.1.7-h16")], False)]),
+    (">= 11.2.8, < 11.2.10-h19", [("", [(">=", "11.2.8"), ("<", "11.2.10-h19")], False)]),
+    ("All", [("", [("All", "")], False)]), ("None*", [("", [("None", "")], False)]),
+    ("< 6.3.3-h15 (6.3.3-c63) on Linux, < 6.3.3-h16 on macOS",
+     [("Linux", [("<", "6.3.3-h15")], False), ("macOS", [("<", "6.3.3-h16")], False)]),
+    (">= 6.0.15 on Windows (ETA: 1/29)", [("Windows", [(">=", "6.0.15")], True)]),
+    ("< 8.7.101-CE without CU-2120  on Windows", [("Windows", [("<", "8.7.101")], False)]),
+    ("All without CU-2120 on Chrome OS", [("Chrome OS", [("All", "")], False)]),
+    ("<  10.2.7-h3*", [("", [("<", "10.2.7-h3")], False)]),
+    ("", [("", [], False)]),
+])
+def test_parse_paloalto_cell(cell, expected):
+    assert monitor.parse_paloalto_cell(cell) == expected
+
+
+@pytest.mark.parametrize("version,expected", [
+    ("12.1.0", "affected"), ("12.1.4-h15", "affected"), ("12.1.4-h16", "not_affected"),
+    ("12.1.4-h20", "not_affected"),   # a later hotfix of the fixed release
+    ("12.1.5", "affected"), ("12.1.7-h15", "affected"), ("12.1.7-h16", "not_affected"),
+    ("12.1.8", "affected"),           # between two trains: affected until the next listed fix
+    ("12.1.11", "affected"), ("12.1.11-h1", "not_affected"), ("12.1.12", "not_affected"),
+    ("11.2.7-h3", "not_affected"),    # '>= 11.2.8': older releases of the branch are not affected
+    ("11.2.8", "affected"), ("11.2.10-h18", "affected"), ("11.2.10-h19", "not_affected"),
+    ("10.2.18-h1", "not_affected"),   # 'None'
+])
+def test_paloalto_hotfix_trains(cfg, version, expected):
+    v = pan_vulns(cfg)["CVE-2099-0701"]
+    assert monitor.version_status(v, {"panos": version}) == expected
+
+
+def test_paloalto_advisory_fields(cfg):
+    v = pan_vulns(cfg)["CVE-2099-0701"]
+    assert v.products == ["PAN-OS"]  # Cloud NGFW and Prisma Access are listed as not affected
+    assert v.title == "Authenticated Remote Code Execution (RCE)"  # the alert title already names PAN-OS
+    assert (v.score, v.severity, v.published, v.cves) == (8.6, "HIGH", "2099-01-09", ["CVE-2099-0701"])
+    assert v.advisory == ("CVE-2099-0701", "https://security.paloaltonetworks.com/CVE-2099-0701")
+    assert v.vendor == "paloalto" and v.source == "paloalto"
+    browser = pan_vulns(cfg)["PAN-SA-2099-0006"]
+    assert browser.cves == ["CVE-2099-0710", "CVE-2099-0711"] and browser.products == ["Prisma Browser"]
+    assert monitor.version_status(browser, {"prismabrowser": "139.9.9.9"}) == "affected"
+    assert monitor.advice(browser, {}) == "Prisma Browser → 140.1.2.3"
+
+
+def test_paloalto_platforms_and_upcoming_fixes(cfg):
+    v = pan_vulns(cfg)["CVE-2099-0702"]
+    assert v.products == ["GlobalProtect App"] and v.title == "Local Privilege Escalation"
+    assert monitor.version_status(v, {"globalprotectapp": "6.3.3-h14"}) == "affected"
+    assert monitor.version_status(v, {"globalprotectapp": "6.3.3-h16"}) == "not_affected"
+    assert monitor.version_status(v, {"globalprotectapp": "6.0.14"}) == "affected"
+    assert monitor.advice(v, {}) == ("GlobalProtect App (Linux) 6.3 → 6.3.3-h15; GlobalProtect App (Windows) 6.3 → "
+                                     "6.3.3-h16; GlobalProtect App (Windows) 6.0 → 6.0.15 (upcoming)")
+    assert "6.0.15 (pas encore sorti)" in monitor.advice(v, {"globalprotectapp": "6.0.14"}, "fr")
+    # 'GlobalProtect' (what people call the app) is the advisory product 'GlobalProtect App'.
+    assert monitor.parse_installed_versions("GlobalProtect=6.3.3-h14") == {"globalprotectapp": "6.3.3-h14"}
+
+
+def test_paloalto_skips_informational_and_unaffected_advisories(cfg, capsys):
+    vulns = pan_vulns(cfg)
+    assert set(vulns) == {"CVE-2099-0701", "CVE-2099-0702", "CVE-2099-0703", "PAN-SA-2099-0006"}
+    out = capsys.readouterr().out
+    assert "[SKIP] PAN-SA-2099-0005: informational" in out and "[SKIP] CVE-2099-0704: informational" in out
+    assert "'CVE-2099-0705' has no valid date, skipped" in out and "'<script>' unusable" in out
+
+
+@pytest.mark.parametrize("installed,lang,expected", [
+    ({"panos": "12.1.6"}, "en", "Upgrade PAN-OS 12.1.6 → **12.1.7-h16** or later"),
+    ({"panos": "12.1.4-h3"}, "fr", "Mettre à jour PAN-OS 12.1.4-h3 → **12.1.4-h16** ou plus récent"),
+    # One line per branch, with the latest fix of the branch.
+    ({}, "en", "PAN-OS 12.1 → 12.1.11-h1; PAN-OS 11.2 → 11.2.10-h19"),
+    # An installed version outside every affected range never gets an upgrade advice.
+    ({"panos": "12.1.4-h16"}, "en", "PAN-OS 12.1 → 12.1.11-h1; PAN-OS 11.2 → 11.2.10-h19"),
+])
+def test_paloalto_advice(cfg, installed, lang, expected):
+    assert monitor.advice(pan_vulns(cfg)["CVE-2099-0701"], installed, lang) == expected
+
+
+def test_paloalto_installed_versions_aliases_and_owner():
+    assert monitor.parse_installed_versions("PAN-OS=11.1.4-H7, Panorama=12.1.4-h16, Prisma Browser=140.1.2.3") == {
+        "panos": "12.1.4-h16", "prismabrowser": "140.1.2.3"}
+    with pytest.raises(ConfigError):
+        monitor.parse_installed_versions("PAN-OS=11.1.4-h")
+    assert monitor.product_owner("PAN-OS") == "paloalto" and monitor.product_owner("GlobalProtect") == "paloalto"
+    assert monitor.product_owner("Idira PAM Self-Hosted") == "paloalto"
+    assert monitor.product_owner("Cortex XDR") == "paloalto" and monitor.product_owner("SSL-VPN") is None
+    for name in ("paloalto", "Palo Alto", "palo-alto", "Palo Alto Networks"):
+        assert Config.from_env({"DRY_RUN": "true", "VENDORS": name}).vendors == ["paloalto"]
+    assert monitor._cmp(monitor._vtuple("11.1.4"), monitor._vtuple("11.1.4-h1")) < 0
+    assert monitor._cmp(monitor._vtuple("11.1.4-h9"), monitor._vtuple("11.1.4-h10")) < 0
+    assert monitor._cmp(monitor._vtuple("11.1.4-h41"), monitor._vtuple("11.1.5")) < 0
+
+
+def test_paloalto_default_products_leave_idira_out(cfg):
+    cfg.vendors = ["paloalto"]
+    session = FakeSession(pan_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    titles = embeds(session)
+    assert len(titles) == 3 and not any("CVE-2099-0703" in t for t in titles)
+    cfg.products, cfg.seen_file = ["Idira PAM Self-Hosted"], cfg.seen_file + ".2"
+    session = FakeSession(pan_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    assert [t for t in embeds(session) if "CVE-2099-07" in t] and all("CVE-2099-0703" in t for t in embeds(session))
+
+
+def test_run_paloalto_filters_on_installed_versions(cfg):
+    cfg.vendors, cfg.products = ["paloalto"], ["PAN-OS"]
+    cfg.installed_versions = {"panos": "12.1.4-h16"}
+    session = FakeSession(pan_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    assert embeds(session) == []  # PAN-OS 12.1.4-h16 is fixed
+    cfg.installed_versions, cfg.seen_file = {"panos": "12.1.7-h2"}, cfg.seen_file + ".2"
+    session = FakeSession(pan_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    alert = session.posts[0]["embeds"][0]
+    assert alert["author"]["name"] == "Palo Alto Networks Security Advisories · CVE-2099-0701"
+    assert alert["footer"]["text"] == "Palo Alto Networks Security Monitor"
+    assert alert["title"] == "🟠 HIGH · PAN-OS — Authenticated Remote Code Execution (RCE)"
+    assert "**12.1.7-h16**" in alert["description"]
+    assert "[Palo Alto Networks advisory](https://security.paloaltonetworks.com/CVE-2099-0701)" in \
+        alert["fields"][-1]["value"]
+
+
+def test_fetch_paloalto_errors(cfg):
+    for payload, message in ((None, "invalid JSON"), ({"error": "x"}, "unexpected format")):
+        session = FakeSession({monitor.PALOALTO_JSON_URL: FakeResponse(payload=payload)})
+        with pytest.raises(monitor.SourceError, match=message):
+            monitor.fetch_paloalto(cfg, now=NOW, session=session)
+    session = FakeSession({monitor.PALOALTO_JSON_URL: FakeResponse(payload=[])})
+    assert monitor.fetch_paloalto(cfg, now=NOW, session=session) == []
+    assert session.gets[0][1] == {"limit": monitor.PALOALTO_LIMIT}
+
+
+def test_fetch_paloalto_warns_when_the_list_may_be_cut(cfg, capsys, monkeypatch):
+    monkeypatch.setattr(monitor, "PALOALTO_LIMIT", 2)
+    assert len(pan_vulns(cfg, [PAN_PANOS, PAN_GLOBALPROTECT])) == 2
+    assert "older ones of the window are not read" in capsys.readouterr().out
+
+
+def test_collect_paloalto_falls_back_to_nvd(cfg):
+    cfg.vendors = ["paloalto"]
+    item = make_nvd_item(cve_id="CVE-2099-0720", desc="A flaw in Palo Alto Networks PAN-OS software.")
+    item["cve"]["references"] = [{"url": "https://security.paloaltonetworks.com/CVE-2099-0720"}]
+    session = FakeSession({monitor.PALOALTO_JSON_URL: requests.ConnectionError("down"),
+                           monitor.NVD_URL: FakeResponse(payload={"totalResults": 1, "vulnerabilities": [item]})})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    assert [(v.id, v.vendor, v.source) for v in vulns] == [("CVE-2099-0720", "paloalto", "nvd")]
+    assert vulns[0].advisory == ("CVE-2099-0720", "https://security.paloaltonetworks.com/CVE-2099-0720")
+    assert session.gets[-1][1]["keywordSearch"] == "palo alto networks"
+
+
+def test_fetch_kev_paloalto():
+    feed = kev_feed(("CVE-2099-0730", "Palo Alto Networks", "2099-01-09"), ("CVE-2099-0001", "Fortinet", "2099-01-09"))
+    kev = monitor.fetch_kev(session=FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)}), vendors=["paloalto"])
+    assert list(kev) == ["CVE-2099-0730"] and kev["CVE-2099-0730"]["vendor"] == "paloalto"
+
+
+def test_paloalto_parsers_mini_fuzz():
+    import random
+    rng = random.Random(2099)
+    pieces = ["<", "<=", ">=", ">", " ", ",", "12.1.4", "-h16", "-CE", "All", "None", " on Windows", " (ETA: 1/2)",
+              "(6.3.3-c63)", "*", "9" * 40, ".", "-", "without CU-2120", "\x00", "é", "PAN-OS ", "h"]
+    for _ in range(400):
+        def text():
+            return "".join(rng.choice(pieces) for _ in range(rng.randint(0, 25)))
+        item = {"ID": "CVE-2099-0799", "date": "2099-01-09", "baseScore": rng.choice([9.8, "x", None, 99, -1]),
+                "baseSeverity": rng.choice(["HIGH", None, 3, "INFORMATIONAL"]), "title": text(),
+                "version": [text() for _ in range(rng.randint(0, 4))] + [None],
+                "affected": [text() for _ in range(rng.randint(0, 4))], "fixed": [text(), 5],
+                "problem": rng.choice([[{"value": text()}], "x", None])}
+        v = monitor.vuln_from_paloalto(item)
+        if v is None:
+            continue
+        assert 0.0 <= v.score <= 10.0
+        for _product, rng_ in v.affected:
+            assert isinstance(monitor.in_range("12.1.4-h3", rng_), bool)
+        assert isinstance(monitor.advice(v, {"panos": "12.1.4-h3"}), str)
+
+
+def test_paloalto_parsing_stays_fast_on_a_huge_advisory():
+    item = pan_item("CVE-2099-0798", "PAN-OS: x", "2099-01-09",
+                    [(f"PAN-OS {i}.1", ", ".join(f"< {i}.1.{j}-h{j}" for j in range(500)), "x") for i in range(5000)])
+    started = time.perf_counter()
+    v = monitor.vuln_from_paloalto(item)
+    assert time.perf_counter() - started < 3.0
+    assert v is not None and len({r["start_incl"].split(".")[0] for _p, r in v.affected}) <= monitor.PALOALTO_MAX_ROWS
+
+
+# ── Stormshield ──────────────────────────────────────────────────────────────────────────────────
+def storm_section(name, versions, solution, base="7.5", vector="AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"):
+    """One product section of a Stormshield advisory page (fictitious data, same HTML shape as the site)."""
+    items = "".join(f"<li>{x}</li>" for x in versions)
+    fixes = "".join(f"<li>{x}</li>" for x in solution)
+    return f"""<table><tr bgcolor="#009FE3"><td><h2 class="product"><a id="x"></a>{name}</h2></td>
+    <td><h2 class="product">CVSS v3.1 Overall Score: 6.1 <img src="/x.png"></h2></td></tr></table>
+    <table><tr><td width="75%"><h2>Analysis</h2></td><td width="25%"><h2>Impacted version</h2></td></tr>
+    <tr><td><p>An attacker can do things.</p></td><td><ul>{items}</ul></td></tr></table>
+    <table><tr><td width="50%"><h2>Workaround solution</h2></td><td><h2>Solution</h2></td></tr>
+    <tr><td width="50%"><p>There is no workaround solution.</p></td><td>
+    <p>The following updates will fix this vulnerability:</p><ul>{fixes}</ul></td></tr></table>
+    <table class="cvss-result"><thead><tr><td>CVSS Base score: {base}</td><td align="right">CVSS Vector:
+    <a href="https://www.first.org/cvss/calculator/3.1#CVSS:3.1/{vector}">({vector})</a></td></tr></thead></table>
+    <table class="cvss-result"><thead><tr><td>CVSS Temporal score: 6.1</td></tr></thead></table>"""
+
+
+def storm_page(number, cves, severity, products, sections, details="A flaw was found in a Stormshield product."):
+    rows = "".join(f'<tr><td><a href="#x">{p}</a></td><td><span class="severity highv3">{s}</span></td>'
+                   f"<td>{d}</td></tr>" for p, s, d in products)
+    table = (f"<h2>Impacted products</h2><table><thead><tr><th>Products</th><th>Severity</th><th>Detail</th></tr>"
+             f"</thead><tbody>{rows}</tbody></table>") if products else ""
+    return f"""<html><body><nav><table><tr><td>menu</td></tr></table></nav>
+    <article class="post"><h1 class="entry-title">Title</h1><table><tr><th>Advisory ID</th><th>CVE Number</th>
+    <th>Date discovered</th><th>Severity</th><th>Advisory revision</th></tr><tr>
+    <td><a href="https://advisories.stormshield.eu/{number}">STORM-{number}</a></td>
+    <td>{" , ".join(f'<a href="https://cve.mitre.org/?name={c}">{c}</a>' for c in cves)}</td><td>01/02/2099</td>
+    <td><span class="severity highv3">{severity}</span></td><td>v1</td></tr></table>
+    <h2>Vulnerability details</h2><p class="detail"> </p><p>{details}</p>{table}
+    <h2>Revisions</h2><table><tr><td>v1</td><td>01/09/2099</td><td>Initial release</td></tr></table>
+    {"".join(sections)}</article></body></html>"""
+
+
+def storm_rss(items):
+    body = "".join(f"<item><title>{title}</title><link>{link}</link><pubDate>{date}</pubDate>"
+                   f"<category><![CDATA[Advisories]]></category><description><![CDATA[]]></description></item>"
+                   for title, link, date in items)
+    return (f'<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>S</title>{body}'
+            "</channel></rss>").encode()
+
+
+STORM_SNS_PAGE = storm_page("2099-011", ["CVE-2099-0801"], "high", [("Stormshield Network Security", "high",
+                                                                        "SNS is impacted.")], [storm_section(
+    "Stormshield Network Security",
+    ["SNS 5.1.0 to 5.1.3", "SNS 5.0.0 to 5.0.9", "SNS 4.8.0 to 4.8.19", "SNS 4.3.0 to 4.3.44"],
+    ["SNS 5.1.4 EA", "SNS 5.0.10", "SNS 4.8.20 LTSB", "SNS 4.3.45 QS"], base="8.1")])
+STORM_SMC_PAGE = storm_page("2099-012", ["CVE-2099-0802", "CVE-2099-0803"], "medium", [
+    ("Stormshield Management Center", "medium", "SMC is impacted"),
+    ("Stormshield Network Security", "medium", "SNS is not impacted")], [storm_section(
+        "Stormshield Management Center", ["&lt;= 3.9.2"], ["The 3.9.3 update will fix this vulnerability."],
+        base="5.9", vector="AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:L/A:L")])
+STORM_NEWS_PAGE = storm_page("2099-013", ["CVE-2099-0804"], "None", [], [],
+                             details="No Stormshield product is affected by vulnerability CVE-2099-0804.")
+STORM_RSS = storm_rss([
+    ("XSS in the example portal", "https://advisories.stormshield.eu/2099-011", "Fri, 09 Jan 2099 14:00:00 +0000"),
+    ("Several vulnerabilities in ExampleDB", "https://advisories.stormshield.eu/2099-012/",
+     "Thu, 08 Jan 2099 14:00:00 +0000"),
+    ("ExampleLib CVE-2099-0804", "https://advisories.stormshield.eu/2099-013", "Thu, 08 Jan 2099 10:00:00 +0000"),
+    ("Old advisory", "https://advisories.stormshield.eu/2098-090", "Mon, 01 Dec 2098 10:00:00 +0000"),
+    ("Not an advisory", "https://advisories.stormshield.eu/legal-terms/", "Fri, 09 Jan 2099 11:00:00 +0000"),
+    ("Broken date", "https://advisories.stormshield.eu/2099-014", "not a date"),
+])
+
+
+def storm_routes(**kwargs):
+    r = routes(rss_content=rss([]), **kwargs)
+    r[monitor.STORMSHIELD_RSS_URL] = FakeResponse(content=STORM_RSS)
+    for number, page in (("2099-011", STORM_SNS_PAGE), ("2099-012", STORM_SMC_PAGE), ("2099-013", STORM_NEWS_PAGE)):
+        r[monitor.STORMSHIELD_ADVISORY_URL.format(number)] = FakeResponse(content=page.encode())
+    return r
+
+
+def storm_vulns(cfg):
+    cfg.vendors = ["stormshield"]
+    return {v.id: v for v in monitor.fetch_stormshield(cfg, now=NOW, session=FakeSession(storm_routes()))}
+
+
+def test_fetch_stormshield_window_skips_and_page_address(cfg, capsys):
+    session = FakeSession(storm_routes())
+    vulns = monitor.fetch_stormshield(cfg, now=NOW, session=session)
+    assert [v.id for v in vulns] == ["STORM-2099-011", "STORM-2099-012"]
+    out = capsys.readouterr().out
+    assert "[SKIP] STORM-2099-013: Stormshield states that none of its products is affected" in out
+    assert "'Not an advisory' has no advisory number" in out and "'Broken date' has no valid pubDate" in out
+    fetched = [url for url, _ in session.gets]
+    assert monitor.STORMSHIELD_ADVISORY_URL.format("2098-090") not in fetched
+    assert all(u == monitor.STORMSHIELD_RSS_URL or u.startswith("https://advisories.stormshield.eu/2099-")
+               for u in fetched)
+
+
+def test_fetch_stormshield_never_fetches_an_address_taken_from_the_feed(cfg, capsys):
+    feed = storm_rss([("x", "https://attacker.example.invalid/2099-011", "Fri, 09 Jan 2099 14:00:00 +0000")])
+    r = storm_routes()
+    r[monitor.STORMSHIELD_RSS_URL] = FakeResponse(content=feed)
+    session = FakeSession(r)
+    assert monitor.fetch_stormshield(cfg, now=NOW, session=session) == []
+    assert not any("attacker" in url for url, _ in session.gets)
+    assert "has no advisory number" in capsys.readouterr().out
+
+
+def test_stormshield_sns_advisory(cfg):
+    v = storm_vulns(cfg)["STORM-2099-011"]
+    assert v.products == ["Stormshield Network Security"] and v.title == "XSS in the example portal"
+    assert (v.score, v.severity) == (8.1, "HIGH")  # the CVSS base score, not the environmental "overall" score
+    assert v.cvss_vector == "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+    assert v.cves == ["CVE-2099-0801"] and v.description == "A flaw was found in a Stormshield product."
+    assert v.advisory == ("STORM-2099-011", "https://advisories.stormshield.eu/2099-011/")
+    for version, expected in [("4.3.44", "affected"), ("4.3.45", "not_affected"), ("4.8.19", "affected"),
+                              ("4.8.20", "not_affected"), ("5.0.0", "affected"), ("5.1.4", "not_affected"),
+                              ("4.7.3", "not_affected"), ("4.3.12.1", "affected")]:
+        assert monitor.version_status(v, {"sns": version}) == expected, version
+    assert monitor.advice(v, {}) == "SNS 5.1 → 5.1.4; SNS 5.0 → 5.0.10; SNS 4.8 → 4.8.20; SNS 4.3 → 4.3.45"
+    assert monitor.advice(v, {"sns": "4.8.12"}, "fr") == \
+        "Mettre à jour Stormshield Network Security 4.8.12 → **4.8.20** ou plus récent"
+
+
+def test_stormshield_smc_advisory_and_product_not_impacted(cfg):
+    v = storm_vulns(cfg)["STORM-2099-012"]
+    assert v.products == ["Stormshield Management Center"]  # SNS is listed as not impacted
+    assert (v.score, v.severity, v.cves) == (5.9, "MEDIUM", ["CVE-2099-0802", "CVE-2099-0803"])
+    assert monitor.version_status(v, {"smc": "3.9.2"}) == "affected"
+    assert monitor.version_status(v, {"smc": "3.9.3"}) == "not_affected"
+    assert monitor.version_status(v, {"sns": "4.8.1"}) == "unknown"
+    assert monitor.advice(v, {}) == "SMC 3.9 → 3.9.3"
+
+
+@pytest.mark.parametrize("lines,expected", [
+    (["SNS 5.1.0 to 5.1.3"], [("sns", {"start_incl": "5.1.0", "end_incl": "5.1.3"})]),
+    (["<= 3.9.2"], [("smc", {"end_incl": "3.9.2"})]),
+    (["SMC < 3.9.3"], [("smc", {"end_excl": "3.9.3"})]),
+    (["SNS 4.3.12 and lower"], [("sns", {"end_incl": "4.3.12"})]),
+    (["Versions before 3.8.1"], [("smc", {"end_excl": "3.8.1"})]),
+    (["SNS 4.3.12"], [("sns", {"exact": "4.3.12"})]),
+    (["All versions"], [("smc", {"all": True})]),
+    (["SMC"], []),
+    (["After further investigation, SNS versions are not impacted", "SNS 2.7.0 to 4.3.15"], None),
+])
+def test_parse_stormshield_versions(lines, expected):
+    assert monitor.parse_stormshield_versions(lines, "smc") == expected
+
+
+def test_stormshield_ranges_from_fixes_when_no_version_is_listed():
+    page = storm_page("2099-015", [], "high", [], [storm_section("Stormshield Network Security", [],
+                                                                 ["SNS 4.8.20 LTSB", "SNS 4.3.45"])])
+    v = monitor.vuln_from_stormshield("STORM-2099-015", "t", "https://x.invalid", "2099-01-09", page)
+    for version, expected in [("4.8.19", "affected"), ("4.8.20", "not_affected"), ("4.3.44", "affected"),
+                              ("4.2.1", "affected"), ("5.0.1", "not_affected")]:
+        assert monitor.version_status(v, {"sns": version}) == expected, version
+
+
+def test_fetch_stormshield_page_unavailable_keeps_the_rss_text_and_no_severity(cfg, capsys):
+    r = storm_routes()
+    r[monitor.STORMSHIELD_ADVISORY_URL.format("2099-011")] = FakeResponse(404)
+    v = {v.id: v for v in monitor.fetch_stormshield(cfg, now=NOW, session=FakeSession(r))}["STORM-2099-011"]
+    assert v.severity == "UNKNOWN" and v.affected == [] and v.title == "XSS in the example portal"
+    assert "using the RSS text" in capsys.readouterr().out
+
+
+def test_fetch_stormshield_invalid_xml_and_full_feed_warning(cfg, capsys):
+    session = FakeSession({monitor.STORMSHIELD_RSS_URL: FakeResponse(content=b"<rss><channel>")})
+    with pytest.raises(monitor.SourceError, match="Stormshield RSS is not valid XML"):
+        monitor.fetch_stormshield(cfg, now=NOW, session=session)
+    feed = storm_rss([(f"A{i}", f"https://advisories.stormshield.eu/2099-1{i:02d}", "Fri, 09 Jan 2099 14:00:00 +0000")
+                      for i in range(10)])
+    r = {monitor.STORMSHIELD_RSS_URL: FakeResponse(content=feed),
+         "https://advisories.stormshield.eu/": FakeResponse(content=STORM_SNS_PAGE.encode())}
+    assert len(monitor.fetch_stormshield(cfg, now=NOW, session=FakeSession(r))) == 10
+    assert "older ones of the window are not listed by Stormshield" in capsys.readouterr().out
+
+
+def test_stormshield_names_owner_and_vendor():
+    assert monitor.parse_installed_versions("SNS=4.8.12, Stormshield Management Center=3.9.2") == {
+        "sns": "4.8.12", "smc": "3.9.2"}
+    assert monitor.norm_product("Stormshield Network Security") == "sns"
+    assert monitor.product_owner("SNS") == "stormshield" and monitor.product_owner("SMC") == "stormshield"
+    assert monitor.product_owner("Stormshield Endpoint Security Evolution") == "stormshield"
+    assert monitor.product_owner("SNMP") is None
+    assert Config.from_env({"DRY_RUN": "true", "VENDORS": "Stormshield"}).vendors == ["stormshield"]
+
+
+def test_run_stormshield(cfg):
+    cfg.vendors, cfg.installed_versions = ["stormshield"], {"sns": "4.8.20", "smc": "3.9.1"}
+    session = FakeSession(storm_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    alerts = [p["embeds"][0] for p in session.posts if "embeds" in p]
+    assert len(alerts) == 1  # SNS 4.8.20 is fixed, SMC 3.9.1 is not
+    alert = alerts[0]
+    assert alert["title"] == "🟡 MEDIUM · Stormshield Management Center — Several vulnerabilities in ExampleDB"
+    assert alert["author"]["name"] == "Stormshield Security Advisories · STORM-2099-012"
+    assert alert["footer"]["text"] == "Stormshield Security Monitor"
+    assert "[Stormshield advisory](https://advisories.stormshield.eu/2099-012/)" in alert["fields"][-1]["value"]
+    assert "**3.9.3**" in alert["description"]
+
+
+def test_collect_stormshield_falls_back_to_nvd(cfg):
+    cfg.vendors = ["stormshield"]
+    item = make_nvd_item(cve_id="CVE-2099-0820", desc="A flaw in Stormshield Network Security before 4.8.20.")
+    item["cve"]["references"] = [{"url": "https://advisories.stormshield.eu/2099-020/"}]
+    session = FakeSession({monitor.STORMSHIELD_RSS_URL: requests.ConnectionError("down"),
+                           monitor.NVD_URL: FakeResponse(payload={"totalResults": 1, "vulnerabilities": [item]})})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    assert [(v.id, v.vendor, v.source) for v in vulns] == [("CVE-2099-0820", "stormshield", "nvd")]
+    assert vulns[0].advisory == ("STORM-2099-020", "https://advisories.stormshield.eu/2099-020/")
+    assert session.gets[-1][1]["keywordSearch"] == "stormshield"
+
+
+def test_fetch_kev_stormshield():
+    feed = kev_feed(("CVE-2099-0830", "Stormshield", "2099-01-09"), ("CVE-2099-0001", "Fortinet", "2099-01-09"))
+    kev = monitor.fetch_kev(session=FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)}), vendors=["stormshield"])
+    assert list(kev) == ["CVE-2099-0830"] and kev["CVE-2099-0830"]["vendor"] == "stormshield"
+
+
+def test_stormshield_parsers_mini_fuzz():
+    import random
+    rng = random.Random(2099)
+    pieces = ["<table>", "</table>", "<tr>", "</tr>", "<td>", "</td>", "<li>", "</li>", "<article>", "</article>",
+              '<h2 class="product">', "</h2>", "Impacted version", ">Solution<", "Impacted products", "SNS ",
+              "5.1.0", " to ", "&lt;=", "<=", "not impacted", "CVSS Base score: ", "99.9", "CVE-2099-0001",
+              "9" * 40, ".", "-", "\x00", "é", "<", ">", "severity", "class=\"severity high\">high"]
+    for _ in range(400):
+        page = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 80)))
+        assert isinstance(monitor.stormshield_not_affected(page), bool)
+        v = monitor.vuln_from_stormshield("STORM-2099-099", page[:30], "https://x.invalid", "2099-01-09", page)
+        assert 0.0 <= v.score <= 10.0
+        for _product, rng_ in v.affected:
+            assert isinstance(monitor.in_range("4.8.12", rng_), bool)
+        assert isinstance(monitor.advice(v, {"sns": "4.8.12"}), str)
+
+
+@pytest.mark.parametrize("page", [
+    "<article>" + "<h2 class=\"product\">SNS</h2>" * 50_000 + "</article>",
+    "<article>" + "Impacted version</tr><tr><td><li>SNS 1.0 to 2.0</li>" * 20_000,
+    "<" * 300_000, "CVSS Base score: 9.8 " * 30_000,
+])
+def test_stormshield_page_parsing_stays_fast_on_a_malformed_page(page):
+    started = time.perf_counter()
+    monitor.stormshield_not_affected(page)
+    monitor.vuln_from_stormshield("STORM-2099-098", "x", "https://x.invalid", "2099-01-09", page)
+    assert time.perf_counter() - started < 3.0
+
+
+def test_stormshield_reads_an_unescaped_less_than_sign():
+    # The site writes '<p><= 3.9.2</p>' without escaping '<'.
+    page = storm_page("2099-016", [], "high", [], [storm_section("Stormshield Management Center", ["<= 3.9.2"],
+                                                                 ["The 3.9.3 update will fix this vulnerability."])])
+    v = monitor.vuln_from_stormshield("STORM-2099-016", "t", "https://x.invalid", "2099-01-09", page)
+    assert v.affected == [("smc", {"end_incl": "3.9.2"})]
+
+
+# ── Cisco ────────────────────────────────────────────────────────────────────────────────────────
+def cisco_rss(items):
+    body = "".join(
+        f"""<item><title>{title}</title>
+        <link>https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/{adv}?vs_f=Cisco</link>
+        <description>&lt;p&gt;{desc}&lt;/p&gt;&lt;p&gt;This advisory is available at the following link: x&lt;/p&gt;
+        &amp;lt;br/&amp;gt;Security Impact Rating:  {rating}
+        &amp;lt;br/&amp;gt;CVE: {cve}</description><pubDate>{date}</pubDate><pubVersion>1.0</pubVersion></item>"""
+        for adv, title, desc, rating, cve, date in items)
+    return (f'<?xml version="1.0" encoding="utf-8" ?><rss version="2.0"><channel><title>C</title>{body}'
+            "</channel></rss>").encode()
+
+
+VECTOR = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+
+
+def cisco_csaf(released, families, score=9.8, fixed_note="", cve="CVE-2099-0901"):
+    """A Cisco CSAF 2.0 file (fictitious): families = {family: [releases]}; releases are installed on a platform."""
+    branches, rels, affected, n = [], [], [], 0
+    for family, releases in families.items():
+        sub = []
+        for rel in releases:
+            n += 1
+            sub.append({"category": "product_version", "name": rel.rsplit(".", 1)[0], "branches": [
+                {"category": "service_pack", "name": rel, "product": {"name": rel, "product_id": f"CSAFPID-{n}"}}]})
+            rels.append({"category": "installed_on", "product_reference": f"CSAFPID-{n}",
+                         "relates_to_product_reference": "CSAFPID-9000",
+                         "full_product_name": {"name": f"{family} {rel} on box", "product_id": f"CSAFPID-{n}:9000"}})
+            affected.append(f"CSAFPID-{n}:9000")
+        if not releases:
+            n += 1
+            branches.append({"category": "product_family", "name": family,
+                             "product": {"name": family, "product_id": f"CSAFPID-{n}"}})
+            affected.append(f"CSAFPID-{n}")
+        else:
+            branches.append({"category": "product_family", "name": family, "branches": sub})
+    branches.append({"category": "product_name", "name": "Cisco Example Appliance",
+                     "product": {"name": "Cisco Example Appliance", "product_id": "CSAFPID-9000"}})
+    notes = [{"category": "summary", "title": "Summary", "text": "A vulnerability in the example feature could allow "
+              "an unauthenticated, remote attacker to execute arbitrary code."}]
+    if fixed_note:
+        notes.append({"category": "general", "title": "Fixed Software", "text": fixed_note})
+    return {"document": {"title": "x", "tracking": {"initial_release_date": f"{released}T16:00:00+00:00"},
+                         "notes": notes},
+            "product_tree": {"branches": [{"category": "vendor", "name": "Cisco", "branches": branches}],
+                             "relationships": rels},
+            "vulnerabilities": [{"cve": cve, "product_status": {"known_affected": affected},
+                                 "scores": [{"cvss_v3": {"baseScore": score, "baseSeverity": "CRITICAL",
+                                                         "vectorString": VECTOR}, "products": affected}],
+                                 "remediations": [{"category": "vendor_fix", "product_ids": affected,
+                                                   "details": "Cisco has released software updates."}]}]}
+
+
+CISCO_ASA_CSAF = cisco_csaf("2099-01-09", {
+    "Cisco Secure Firewall Adaptive Security Appliance (ASA) Software": ["9.18.4", "9.18.4.5", "9.20.2"],
+    "Cisco Secure Firewall Threat Defense (FTD) Software": ["7.4.1", "7.4.1.1"]})
+CISCO_ISE_CSAF = cisco_csaf("2099-01-08", {"Cisco Identity Services Engine Software": [
+    "3.2.0 p4", "3.3 Patch 5", "3.3.0", "3.4.0"]}, score=6.5, fixed_note=(
+    "Cisco considers any workarounds to be temporary.\r\n      Fixed Releases\r\nThe left column lists releases.\r\n"
+    "        Cisco ISE and ISE-PIC Release  First Fixed Release          3.2 and earlier  Migrate to fixed release."
+    "      3.3  3.3 Patch 12      3.4  3.4 Patch 7      3.5(<sup>1</sup>)  3.5 Patch 4\r\n1. A footnote."))
+CISCO_IOS_CSAF = cisco_csaf("2099-01-07", {"IOS": ["15.2(4)M3", "12.2(55)SE12"], "Cisco IOS XE Software": ["17.9.4a"],
+                                           "Cisco Meraki MX Firmware": []}, score=4.3)
+CISCO_OLD_UPDATED_CSAF = cisco_csaf("2098-05-07", {"IOS": ["15.2(4)M3"]})
+CISCO_RSS = cisco_rss([
+    ("cisco-sa-asaftd-example-AbC12345", "Cisco Secure Firewall ASA and FTD Software Example Vulnerability",
+     "A vulnerability in the VPN web server.", "Critical", "CVE-2099-0901", "2099-01-09 16:00:00.0"),
+    ("cisco-sa-ise-example-DeF67890", "Cisco Identity Services Engine Example Vulnerability",
+     "A vulnerability in ISE.", "Medium", "CVE-2099-0901", "2099-01-08 16:00:00.0"),
+    ("cisco-sa-ios-example-GhI12345", "Cisco IOS and IOS XE Software Example Vulnerability",
+     "A vulnerability in IOS.", "Medium", "CVE-2099-0901", "2099-01-07 16:00:00.0"),
+    ("cisco-sa-snmp-old-JkL12345", "Cisco IOS Software Old Vulnerability (updated)",
+     "An old vulnerability.", "High", "CVE-2098-0001", "2099-01-09 10:00:00.0"),
+    ("cisco-sa-notice-MnO12345", "Cisco Advance Notification for Publication of January 14, 2099",
+     "Notice.", "Informational", "", "2099-01-09 11:00:00.0"),
+    ("cisco-sa-nocsaf-PqR12345", "Cisco Example Product Vulnerability", "A flaw in a product.", "High",
+     "CVE-2099-0902", "2099-01-09 12:00:00.0"),
+    ("cisco-sa-ancient-StU12345", "Old advisory", "Old.", "High", "CVE-2098-0002", "2098-12-01 16:00:00.0"),
+])
+
+
+def cisco_routes(**kwargs):
+    r = routes(rss_content=rss([]), **kwargs)
+    r[monitor.CISCO_RSS_URL] = FakeResponse(content=CISCO_RSS)
+    for adv, doc in (("cisco-sa-asaftd-example-AbC12345", CISCO_ASA_CSAF),
+                     ("cisco-sa-ise-example-DeF67890", CISCO_ISE_CSAF),
+                     ("cisco-sa-ios-example-GhI12345", CISCO_IOS_CSAF),
+                     ("cisco-sa-snmp-old-JkL12345", CISCO_OLD_UPDATED_CSAF)):
+        r[monitor.CISCO_CSAF_URL.format(adv)] = FakeResponse(payload=doc)
+    r[monitor.CISCO_CSAF_URL.format("cisco-sa-nocsaf-PqR12345")] = FakeResponse(404)
+    return r
+
+
+def cisco_vulns(cfg, session=None):
+    cfg.vendors = ["cisco"]
+    return {v.id: v for v in monitor.fetch_cisco(cfg, now=NOW, session=session or FakeSession(cisco_routes()))}
+
+
+def test_fetch_cisco_window_skips_and_addresses(cfg, capsys):
+    session = FakeSession(cisco_routes())
+    vulns = cisco_vulns(cfg, session)
+    assert list(vulns) == ["cisco-sa-asaftd-example-AbC12345", "cisco-sa-ise-example-DeF67890",
+                           "cisco-sa-ios-example-GhI12345", "cisco-sa-nocsaf-PqR12345"]
+    out = capsys.readouterr().out
+    assert "[SKIP] cisco-sa-snmp-old-JkL12345: update of an advisory first published on 2098-05-07" in out
+    assert "[SKIP] cisco-sa-notice-MnO12345: informational" in out
+    fetched = [url for url, _ in session.gets]
+    assert all(u == monitor.CISCO_RSS_URL or u.startswith(
+        "https://sec.cloudapps.cisco.com/security/center/contentjson/CiscoSecurityAdvisory/cisco-sa-") for u in fetched)
+    assert not any("ancient" in u or "notice" in u for u in fetched)
+
+
+def test_cisco_asa_advisory_fields_and_exact_releases(cfg):
+    v = cisco_vulns(cfg)["cisco-sa-asaftd-example-AbC12345"]
+    assert v.products == ["Cisco ASA", "Cisco FTD"]  # short names of the CSAF families
+    assert (v.score, v.severity, v.published) == (9.8, "CRITICAL", "2099-01-09")
+    assert v.cves == ["CVE-2099-0901"] and v.description.startswith("A vulnerability in the example feature")
+    assert v.advisory == ("cisco-sa-asaftd-example-AbC12345",
+                          "https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/"
+                          "cisco-sa-asaftd-example-AbC12345")
+    for product, version, expected in [("asa", "9.18.4.5", "affected"), ("asa", "9.18.4.6", "not_affected"),
+                                       ("asa", "9.20.2", "affected"), ("ftd", "7.4.1.1", "affected"),
+                                       ("ftd", "7.4.2", "not_affected"), ("ise", "3.3.0", "unknown")]:
+        assert monitor.version_status(v, {product: version}) == expected, (product, version)
+    assert monitor.advice(v, {}) == "Read the advisory for fixes and workarounds"
+
+
+def test_cisco_ise_fixed_release_table_and_patch_spelling(cfg):
+    v = cisco_vulns(cfg)["cisco-sa-ise-example-DeF67890"]
+    assert [(f["branch"], f["fixed"]) for f in v.fixes] == [("3.3", "3.3 Patch 12"), ("3.4", "3.4 Patch 7"),
+                                                             ("3.5", "3.5 Patch 4")]
+    installed = monitor.parse_installed_versions("ISE=3.3.0 Patch 5")
+    assert installed == {"ise": "3.3.0 patch 5"}
+    assert monitor.version_status(v, installed) == "affected"  # listed by Cisco as '3.3 Patch 5'
+    assert monitor.advice(v, installed, "fr") == \
+        "Mettre à jour Cisco ISE 3.3.0 patch 5 → **3.3 Patch 12** ou plus récent"
+    assert monitor.version_status(v, {"ise": "3.3 patch 12"}) == "not_affected"
+    assert "No fix listed for your branch" in monitor.advice(v, {"ise": "3.2.0 p4"})
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Cisco Expressway Series Release  First Fixed Release   X14 and earlier  Migrate to a fixed release.   "
+     "X15.5.3 and earlier  X15.5.20", [("Cisco Expressway Series", "", "X15.5.20")]),
+    ("Cisco IOS XR Release  First Fixed Release   7.9  7.9.2 and SMU asr9k-x64-7.9.2.CSCwn39554   7.10  Not affected",
+     [("Cisco IOS XR", "7.9", "7.9.2")]),
+    ("No table here.", []), ("", []),
+])
+def test_parse_cisco_fixed_releases(text, expected):
+    assert monitor.parse_cisco_fixed_releases(text) == expected
+
+
+def test_cisco_ios_releases_and_family_without_versions(cfg):
+    v = cisco_vulns(cfg)["cisco-sa-ios-example-GhI12345"]
+    assert v.products == ["Cisco IOS", "Cisco IOS XE", "Cisco Meraki MX Firmware"]
+    installed = monitor.parse_installed_versions("IOS=15.2(4)M3, IOS XE=17.9.4a, Meraki MX=18.211.2")
+    assert installed == {"ios": "15.2(4)m3", "iosxe": "17.9.4a", "merakimx": "18.211.2"}
+    assert monitor.version_status(v, {"ios": "15.2(4)M3"}) == "affected"
+    assert monitor.version_status(v, {"ios": "15.2(4)M11"}) == "not_affected"
+    assert monitor.version_status(v, {"iosxe": "17.9.4a"}) == "affected"
+    assert monitor.version_status(v, {"iosxe": "17.9.4"}) == "not_affected"  # 17.9.4a is another release
+    assert monitor.version_status(v, {"ciscomerakimxfirmware": "18.211.2"}) == "affected"  # every release
+
+
+def test_fetch_cisco_without_csaf_keeps_the_rss_rating(cfg, capsys):
+    v = cisco_vulns(cfg)["cisco-sa-nocsaf-PqR12345"]
+    assert (v.severity, v.score, v.cves, v.affected) == ("HIGH", 0.0, ["CVE-2099-0902"], [])
+    assert v.description == "A flaw in a product." and v.published == "2099-01-09"
+    assert "using the RSS text" in capsys.readouterr().out
+
+
+def test_cisco_installed_versions_names_and_owner():
+    assert monitor.parse_installed_versions("IOS=12.2(55)SE12, Expressway=X15.5.3, ASA=9.18.4.5, NX-OS=10.3(4a)") == {
+        "ios": "12.2(55)se12", "expressway": "x15.5.3", "asa": "9.18.4.5", "nxos": "10.3(4a)"}
+    for bad in ("IOS=15.2(4", "ISE=3.3 Update 5", "IOS XE=17.9.4-beta"):
+        with pytest.raises(ConfigError):
+            monitor.parse_installed_versions(bad)
+    for name, key in (("Cisco IOS XE Software", "iosxe"),
+                      ("Cisco Secure Firewall Threat Defense (FTD) Software", "ftd"),
+                      ("AnyConnect", "secureclient"), ("Cisco Identity Services Engine", "ise")):
+        assert monitor.norm_product(name) == key
+    assert monitor.product_owner("IOS XE") == "cisco" and monitor.product_owner("Meraki MX") == "cisco"
+    assert monitor.product_owner("Cisco Catalyst SD-WAN Manager") == "cisco" and monitor.product_owner("BIOS") is None
+    assert monitor.cisco_literal("3.3.0 Patch 5") == monitor.cisco_literal("3.3 p5") == "3.3p5"
+
+
+def test_cisco_openvuln_credentials_are_checked():
+    with pytest.raises(ConfigError, match="CISCO_CLIENT_ID and CISCO_CLIENT_SECRET"):
+        Config.from_env({"DRY_RUN": "true", "CISCO_CLIENT_ID": "id-only"})
+    cfg = Config.from_env({"DRY_RUN": "true", "VENDORS": "cisco", "CISCO_CLIENT_ID": "example-id",
+                           "CISCO_CLIENT_SECRET": "example-secret"})
+    summary = monitor.describe_config(cfg)
+    assert "Cisco openVuln API: set" in summary and "example-secret" not in summary and "example-id" not in summary
+
+
+def test_cisco_openvuln_adds_first_fixed_releases(cfg):
+    cfg.cisco_client_id, cfg.cisco_client_secret = "example-id", "example-secret"
+    cfg.installed_versions = {"asa": "9.18.4.5", "ise": "3.3.0"}
+    r = cisco_routes()
+    r["https://apix.cisco.com/security/advisories/v2/OSType/asa"] = FakeResponse(payload={"advisories": [
+        {"advisoryId": "cisco-sa-asaftd-example-AbC12345", "firstFixed": ["9.18.4.47", "9.20.3"]},
+        {"advisoryId": "cisco-sa-other-advisory", "firstFixed": ["9.18.9"]}]})
+    session = FakeSession(r, post_responses=[FakeResponse(payload={"access_token": "example-token"})])
+    v = cisco_vulns(cfg, session)["cisco-sa-asaftd-example-AbC12345"]
+    assert [(f["product"], f["fixed"]) for f in v.fixes] == [("asa", "9.18.4.47"), ("asa", "9.20.3")]
+    assert monitor.advice(v, {"asa": "9.18.4.5"}) == (
+        "Upgrade Cisco ASA 9.18.4.5 → **9.18.4.47** or later")
+    token = session.posts[0]
+    assert token["url"] == monitor.CISCO_TOKEN_URL and token["data"]["grant_type"] == "client_credentials"
+    query = [(u, p) for u, p in session.gets if "apix" in u]
+    assert query == [("https://apix.cisco.com/security/advisories/v2/OSType/asa", {"version": "9.18.4.5"})]
+    assert "example-secret" not in json.dumps(session.gets)  # the secret is never put in an address
+
+
+def test_cisco_openvuln_failures_never_stop_the_alerts(cfg, capsys):
+    cfg.cisco_client_id, cfg.cisco_client_secret = "example-id", "example-secret"
+    cfg.installed_versions = {"asa": "9.18.4.5"}
+    session = FakeSession(cisco_routes(), post_responses=[FakeResponse(401)])
+    assert len(cisco_vulns(cfg, session)) == 4
+    out = capsys.readouterr().out
+    assert "Cisco openVuln: no access token (SourceError: HTTP 401)" in out and "example-secret" not in out
+    r = cisco_routes()
+    r["https://apix.cisco.com/"] = FakeResponse(404)
+    session = FakeSession(r, post_responses=[FakeResponse(payload={"access_token": "t"})])
+    assert len(cisco_vulns(cfg, session)) == 4
+    assert "(no advisory for this release)" in capsys.readouterr().out
+
+
+def test_run_cisco_default_products_and_versions(cfg):
+    cfg.vendors = ["cisco"]
+    cfg.installed_versions = {"asa": "9.18.4.6", "ise": "3.3.0 patch 5"}
+    session = FakeSession(cisco_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    titles = embeds(session)
+    # ASA 9.18.4.6 is not in the exact list of affected releases: skipped. ISE 3.3 Patch 5 is in it.
+    assert not any("asaftd" in t for t in titles) and any("cisco-sa-ise-example" in t for t in titles)
+    alert = next(p["embeds"][0] for p in session.posts if "embeds" in p and "ise-example" in json.dumps(p))
+    assert alert["author"]["name"] == "Cisco PSIRT · cisco-sa-ise-example-DeF67890"
+    assert alert["footer"]["text"] == "Cisco Security Monitor"
+    assert "[Cisco advisory](https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/" \
+           "cisco-sa-ise-example-DeF67890)" in alert["fields"][-1]["value"]
+
+
+def test_fetch_cisco_errors_and_dates(cfg):
+    session = FakeSession({monitor.CISCO_RSS_URL: FakeResponse(content=b"<rss><channel>")})
+    with pytest.raises(monitor.SourceError, match="Cisco RSS is not valid XML"):
+        monitor.fetch_cisco(cfg, now=NOW, session=session)
+    assert monitor._cisco_date("2099-01-09 16:00:00.0") == datetime(2099, 1, 9, 16, 0, tzinfo=timezone.utc)
+    assert monitor._cisco_date("Fri, 09 Jan 2099 16:00:00 +0000") == datetime(2099, 1, 9, 16, 0, tzinfo=timezone.utc)
+    assert monitor._cisco_date("not a date") is None
+
+
+def test_collect_cisco_falls_back_to_nvd(cfg):
+    cfg.vendors = ["cisco"]
+    item = make_nvd_item(cve_id="CVE-2099-0920", desc="A vulnerability in Cisco IOS XE Software.")
+    item["cve"]["references"] = [{"url": "https://sec.cloudapps.cisco.com/security/center/content/"
+                                         "CiscoSecurityAdvisory/cisco-sa-example-XyZ12345"}]
+    session = FakeSession({monitor.CISCO_RSS_URL: requests.ConnectionError("down"),
+                           monitor.NVD_URL: FakeResponse(payload={"totalResults": 1, "vulnerabilities": [item]})})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    assert [(v.id, v.vendor, v.source) for v in vulns] == [("CVE-2099-0920", "cisco", "nvd")]
+    assert vulns[0].advisory == ("cisco-sa-example-XyZ12345", "https://sec.cloudapps.cisco.com/security/center/"
+                                                              "content/CiscoSecurityAdvisory/cisco-sa-example-XyZ12345")
+    assert session.gets[-1][1]["keywordSearch"] == "cisco"
+
+
+def test_fetch_kev_cisco():
+    feed = kev_feed(("CVE-2099-0930", "Cisco", "2099-01-09"), ("CVE-2099-0001", "Fortinet", "2099-01-09"))
+    kev = monitor.fetch_kev(session=FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)}), vendors=["cisco"])
+    assert list(kev) == ["CVE-2099-0930"] and kev["CVE-2099-0930"]["vendor"] == "cisco"
+
+
+def test_cisco_parsers_mini_fuzz():
+    import random
+    rng = random.Random(2099)
+    words = ["First Fixed Release", "  ", "3.3", "Patch", " 12", "Migrate", "X15.5.3", "and earlier", "(<sup>1</sup>)",
+             "15.2(4)M3", "\r\n", "9" * 40, ".", "(", ")", "é", "\x00"]
+    for _ in range(300):
+        text = "".join(rng.choice(words) for _ in range(rng.randint(0, 40)))
+        for _label, _branch, fixed in monitor.parse_cisco_fixed_releases(text):
+            assert isinstance(fixed, str) and len(fixed) <= 60
+        doc = rng.choice([CISCO_ISE_CSAF, CISCO_IOS_CSAF, {}, {"document": "x"}, {"vulnerabilities": [None, 3]},
+                          {"product_tree": {"branches": [{"category": "product_family", "name": text}]}}])
+        doc = json.loads(json.dumps(doc))
+        if doc.get("document") and isinstance(doc["document"], dict):
+            doc["document"]["notes"].append({"title": "Fixed Software", "text": text})
+        v = monitor.vuln_from_cisco("cisco-sa-x", text[:50], text, rng.choice(["High", "", "x"]), "2099-01-09", doc)
+        assert 0.0 <= v.score <= 10.0
+        for _product, rng_ in v.affected:
+            assert isinstance(monitor.in_range("15.2(4)M3", rng_), bool)
+        assert isinstance(monitor.advice(v, {"ise": "3.3.0 p5"}), str)
+
+
+# ── Configurator ────────────────────────────────────────────────────────────────────────────────
+def test_configurator_products_belong_to_their_vendor():
+    """Each product offered by the configurator must be read by the bot as a product of its own vendor:
+    otherwise a narrowed WATCHED_PRODUCTS list would apply it to every vendor."""
+    path = os.path.join(os.path.dirname(__file__), "..", "docs", "configurator.html")
+    page = open(path, encoding="utf-8").read()
+    entries = re.findall(r'\{ key: "(\w+)".*?products: \[(.*?)\]', page, re.DOTALL)
+    assert [key for key, _ in entries] == list(monitor.VENDORS_REGISTRY)
+    for key, names in entries:
+        for name in re.findall(r'"([^"]+)"', names):
+            assert monitor.product_owner(name) == key, (key, name)
+
+
+# ── Cohesity (with NetBackup) ─────────────────────────────────────────────────────────────────────
+def coh_atom(entries):
+    body = "".join(f"<entry><id>tag:github.com,2008:Grit::Commit/{i}</id><updated>{date}</updated>"
+                   f"<title>{title}</title></entry>" for i, (title, date) in enumerate(entries))
+    return f'<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">{body}</feed>'.encode()
+
+
+COH_NEW = """# Security Advisory for NetBackup
+
+## Revision History
+
+2099-01-09: Initial version
+
+## Summary
+
+This advisory addresses security vulnerabilities affecting NetBackup. The most severe issue is rated High severity.
+
+## Issues
+
+### Issue 1: Example Injection in the Administration Console
+An unauthenticated attacker could inject content.
+
+- CVE ID: [CVE-2099-1001](https://nvd.nist.gov/vuln/detail/cve-2099-1001)
+- CVSS v3.1 Base Score: 6.1 (Medium) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N
+- CVSS v4.0 Base Score: 7.3 (High) — CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:H/VI:L/VA:N/SC:N/SI:N/SA:N
+
+#### Affected Versions
+
+- NetBackup: Versions before 11.1
+- NetBackup Flex Appliance: All versions running NetBackup before 11.1
+- NetBackup 10.x: Not affected
+
+#### Remediation
+
+- NetBackup: Upgrade to version 11.1 or later
+- NetBackup Flex Appliance: Upgrade NetBackup to 11.1 or later
+
+### Issue 2: Example Disclosure in Logs
+- CVE ID: CVE-2099-1002
+- CVSS v3.1 Base Score: 4.3 (Medium) — CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N
+
+#### Affected Versions
+
+- NetBackup: 10.5 to 10.5.0.1
+
+#### Remediation
+
+- NetBackup: Upgrade to 10.5.0.2 or 11.1
+
+## Acknowledgements
+
+Cohesity would like to thank a researcher.
+"""
+
+COH_OLD = """January 17, 2099       FN199
+
+## Example agents rely on static TLS certificates  [CVE-2099-1003]
+
+### Problem Description
+
+Example agents rely on static TLS certificates prior to 6.8.1_u5 or 7.1.
+
+### Impact
+
+CVSS Base Score : 6.0 (CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:L/A:L)
+
+### Resolution
+
+To remediate the vulnerability, Cohesity recommends upgrading the Cohesity DataPlatform to 6.8.1_u5, 7.1 or above.
+
+#### Affected Product Code Base
+Cohesity DataPlatform - 6.6.0d all versions, 6.8.1_u4 and below, 7.0.1 and below
+
+#### Attack Type
+Remote
+"""
+
+COH_ATOM = coh_atom([
+    ("Update COH-2099-0001.md", "2099-01-09T18:04:16Z"),
+    ("Create COH-2099-0002.md", "2099-01-09T10:00:00Z"),
+    ("Create CVE-2099-1003.md", "2099-01-08T10:00:00Z"),
+    ("Added Cohesity Cloud Services", "2099-01-08T09:00:00Z"),
+    ("Create COH-2099-0001.md", "2098-12-01T10:00:00Z"),
+    ("Create COH-2099-0003.md", "not a date"),
+])
+
+
+def coh_routes(**kwargs):
+    r = routes(rss_content=rss([]), **kwargs)
+    r[monitor.COHESITY_COMMITS_URL] = FakeResponse(content=COH_ATOM)
+    r[monitor.COHESITY_RAW_URL.format("COH-2099-0002")] = FakeResponse(content=COH_NEW.encode())
+    r[monitor.COHESITY_RAW_URL.format("CVE-2099-1003")] = FakeResponse(content=COH_OLD.encode())
+    return r
+
+
+def coh_vulns(cfg, session=None):
+    cfg.vendors = ["cohesity"]
+    return {v.id: v for v in monitor.fetch_cohesity(cfg, now=NOW, session=session or FakeSession(coh_routes()))}
+
+
+def test_fetch_cohesity_reads_new_advisory_files_only(cfg, capsys):
+    session = FakeSession(coh_routes())
+    vulns = coh_vulns(cfg, session)
+    assert list(vulns) == ["COH-2099-0002", "CVE-2099-1003"]
+    out = capsys.readouterr().out
+    assert out.count("COH-2099-0001 was updated") == 1
+    assert "'Added Cohesity Cloud Services' names no advisory file" in out
+    assert "has no valid date" in out
+    assert [u for u, _ in session.gets] == [monitor.COHESITY_COMMITS_URL, monitor.COHESITY_RAW_URL.format(
+        "COH-2099-0002"), monitor.COHESITY_RAW_URL.format("CVE-2099-1003")]
+
+
+def test_cohesity_current_layout(cfg):
+    v = coh_vulns(cfg)["COH-2099-0002"]
+    assert v.title == "Example Injection in the Administration Console · Example Disclosure in Logs"
+    assert v.products == ["NetBackup", "NetBackup Flex Appliance"]
+    assert (v.score, v.severity) == (7.3, "HIGH")  # the CVSS 4.0 score of the most severe issue
+    assert v.cvss_vector.startswith("CVSS:4.0/") and v.cves == ["CVE-2099-1001", "CVE-2099-1002"]
+    assert v.published == "2099-01-09" and v.description.startswith("This advisory addresses")
+    assert v.advisory == ("COH-2099-0002", "https://github.com/cohesity/SecAdvisory/blob/master/COH-2099-0002.md")
+    for version, expected in [("11.0.0.1", "affected"), ("11.1", "not_affected"), ("10.5.0.1", "affected"),
+                              ("12.0", "not_affected")]:
+        assert monitor.version_status(v, {"netbackup": version}) == expected, version
+    assert monitor.advice(v, {"netbackup": "10.5.0.1"}) == "Upgrade NetBackup 10.5.0.1 → **10.5.0.2** or later"
+    assert monitor.advice(v, {}) == ("NetBackup 11.1 → 11.1; NetBackup Flex Appliance 11.1 → 11.1; "
+                                     "NetBackup 10.5 → 10.5.0.2")
+
+
+def test_cohesity_older_layout(cfg):
+    v = coh_vulns(cfg)["CVE-2099-1003"]
+    assert v.title == "Example agents rely on static TLS certificates" and v.cves == ["CVE-2099-1003"]
+    assert v.products == ["Cohesity DataPlatform"] and (v.score, v.severity) == (6.0, "MEDIUM")
+    for version, expected in [("6.6.0d", "affected"), ("6.8.1_u4", "affected"), ("6.8.1_u5", "not_affected"),
+                              ("7.0.1", "affected"), ("7.1", "not_affected")]:
+        assert monitor.version_status(v, {"cohesitydataplatform": version}) == expected, version
+    assert monitor.parse_installed_versions("DataProtect=6.8.1_u4") == {"cohesitydataplatform": "6.8.1_u4"}
+    assert [(f["branch"], f["fixed"]) for f in v.fixes] == [("6.8", "6.8.1_u5"), ("7.1", "7.1")]
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Versions before 11.1", [{"end_excl": "11.1"}]),
+    ("versions prior to 6.4", [{"end_excl": "6.4"}]),
+    ("6.8.1_u4 and below, 7.0.1 and below", [{"end_incl": "6.8.1_u4"}, {"start_incl": "6.9", "end_incl": "7.0.1"}]),
+    ("versions 6.5.1b to 6.5.1d-hotfix10, 6.6.0a to 6.6.0b-hotfix1",
+     [{"start_incl": "6.5.1b", "end_incl": "6.5.1d-hotfix10"}, {"start_incl": "6.6.0a", "end_incl": "6.6.0b-hotfix1"}]),
+    ("versions 5.x, 6.x prior to 6.1.1c", [{"prefix": "5"}, {"start_incl": "6", "end_excl": "6.1.1c"}]),
+    ("6.6.0d all versions", [{"prefix": "6.6.0d"}]), ("All versions", [{"all": True}]), ("", []),
+])
+def test_parse_cohesity_ranges(text, expected):
+    assert monitor.parse_cohesity_ranges(text) == expected
+
+
+@pytest.mark.parametrize("older,newer", [("6.1.1", "6.1.1b"), ("6.1.1b", "6.1.1c"), ("6.5.1d", "6.5.1d-hotfix10"),
+                                         ("6.5.1d-hotfix10", "6.5.1e"), ("6.8.1_u4", "6.8.1_u5")])
+def test_versions_with_a_final_letter_sort_after_the_bare_release(older, newer):
+    assert monitor._cmp(monitor._vtuple(older), monitor._vtuple(newer)) < 0
+
+
+def test_cohesity_names_owner_and_vendor():
+    assert monitor.norm_product("Veritas NetBackup") == "netbackup" and monitor.norm_product("DataProtect") == \
+        "cohesitydataplatform"
+    assert monitor.product_owner("NetBackup") == "cohesity" and monitor.product_owner("Cohesity Helios") == "cohesity"
+    assert monitor.product_owner("Backup Exec") is None  # sold to Arctera, not Cohesity
+    assert Config.from_env({"DRY_RUN": "true", "VENDORS": "cohesity"}).vendors == ["cohesity"]
+
+
+def test_fetch_cohesity_errors(cfg, capsys):
+    session = FakeSession({monitor.COHESITY_COMMITS_URL: FakeResponse(content=b"<feed>")})
+    with pytest.raises(monitor.SourceError, match="Cohesity advisories feed is not valid XML"):
+        monitor.fetch_cohesity(cfg, now=NOW, session=session)
+    r = coh_routes()
+    r[monitor.COHESITY_RAW_URL.format("COH-2099-0002")] = FakeResponse(404)
+    assert list(coh_vulns(cfg, FakeSession(r))) == ["CVE-2099-1003"]
+    assert "retried on the next run" in capsys.readouterr().out
+    atom = coh_atom([(f"Create COH-2099-01{i:02d}.md", "2099-01-09T10:00:00Z") for i in range(3)])
+    r = {monitor.COHESITY_COMMITS_URL: FakeResponse(content=atom),
+         "https://raw.githubusercontent.com/": FakeResponse(content=COH_NEW.encode())}
+    assert len(coh_vulns(cfg, FakeSession(r))) == 3
+    assert "latest commits all fall in the look-back window" in capsys.readouterr().out
+
+
+def test_run_cohesity(cfg):
+    cfg.vendors, cfg.installed_versions = ["cohesity"], {"netbackup": "11.1"}
+    session = FakeSession(coh_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    alerts = [p["embeds"][0] for p in session.posts if "embeds" in p]
+    assert len(alerts) == 1 and alerts[0]["author"]["name"] == "Cohesity Security Advisories · CVE-2099-1003"
+    assert alerts[0]["footer"]["text"] == "Cohesity Security Monitor"
+
+
+def test_collect_cohesity_falls_back_to_nvd_with_both_keywords(cfg):
+    cfg.vendors = ["cohesity"]
+    item = make_nvd_item(cve_id="CVE-2099-1020", desc="A flaw in Cohesity NetBackup before 11.1.")
+    item["cve"]["references"] = [{"url": "https://github.com/cohesity/SecAdvisory/blob/master/COH-2099-0020.md"}]
+    session = FakeSession({monitor.COHESITY_COMMITS_URL: requests.ConnectionError("down"),
+                           monitor.NVD_URL: FakeResponse(payload={"totalResults": 1, "vulnerabilities": [item]})})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    # Found by both keyword searches, kept once.
+    assert [(v.id, v.vendor, v.source) for v in vulns] == [("CVE-2099-1020", "cohesity", "nvd")]
+    assert vulns[0].advisory == ("COH-2099-0020", "https://github.com/cohesity/SecAdvisory/blob/master/COH-2099-0020.md")
+    assert [p["keywordSearch"] for u, p in session.gets if u == monitor.NVD_URL] == ["cohesity", "netbackup"]
+
+
+def test_fetch_kev_cohesity_and_former_veritas_name():
+    feed = kev_feed(("CVE-2099-1030", "Veritas", "2099-01-09"), ("CVE-2099-1031", "Cohesity", "2099-01-09"),
+                    ("CVE-2099-0001", "Fortinet", "2099-01-09"))
+    kev = monitor.fetch_kev(session=FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)}), vendors=["cohesity"])
+    assert sorted(kev) == ["CVE-2099-1030", "CVE-2099-1031"] and {k["vendor"] for k in kev.values()} == {"cohesity"}
+
+
+def test_cohesity_parsers_mini_fuzz():
+    import random
+    rng = random.Random(2099)
+    pieces = ["# ", "## ", "### ", "#### ", "\n", "- ", "Issue 1: ", "Affected Versions", "Remediation", "Summary",
+              "NetBackup: ", "before ", "11.1", " and below", " to ", "6.x", "all versions", "Upgrade to ",
+              "CVSS v4.0 Base Score: ", "99.9", "CVE-2099-0001", "9" * 40, ".", "_u", "-hotfix", "é", "\x00", "[", "]"]
+    for _ in range(300):
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 80)))
+        v = monitor.vuln_from_cohesity("COH-2099-9999", text, "2099-01-09")
+        assert 0.0 <= v.score <= 10.0
+        for _product, rng_ in v.affected:
+            assert isinstance(monitor.in_range("11.0.0.1", rng_), bool)
+        assert isinstance(monitor.advice(v, {"netbackup": "11.0"}), str)
+
+
+# ── QNAP ─────────────────────────────────────────────────────────────────────────────────────────
+def qnap_item(adv_id, title, published, severity="Critical", status="Resolved", cves="CVE-2099-1101",
+              summary="A vulnerability has been reported to affect several QNAP operating system versions."):
+    return {"title": title, "bulletin_id": adv_id, "status": status, "severity": severity, "severity_number": "1",
+            "publication_date": published, "last_update_date": published, "cve_list": cves, "summary": summary,
+            "summary_link": f"/go/security-advisory/{adv_id.lower()}", "affected": "Certain QNAP NAS"}
+
+
+def qnap_page(header, rows):
+    cells = "".join("<tr>" + "".join(f"<td><p>{c}</p></td>" for c in row) + "</tr>" for row in rows)
+    head = "".join(f"<td><strong>{h}</strong></td>" for h in header)
+    return (f"<html><body><nav><table><tr><td>menu</td></tr></table></nav><article><h1>T</h1>"
+            f"<figure><table><tbody><tr>{head}</tr>{cells}</tbody></table></figure></article></body></html>")
+
+
+QNAP_OS_PAGE = qnap_page(["Affected product", "Status", "Fixed version"], [
+    ["QTS 6.1.0", "Resolved", "QTS 6.1.0.3656 build 20990108"],
+    ["QTS 5.2.11 and earlier", "Resolved", "QTS 5.2.11.3661 build 20990108"],
+    ["QuTS hero h6.0.x", "Resolved", "QuTS hero h6.0.2.3656 build 20990108"],
+    ["QuTS hero h5.3.x", "Resolved", "QuTS hero h6.0.2.3656 build 20990108"],
+    ["QuTScloud c5.2.9 and earlier", "Resolved", "QuTScloud c5.2.9.3661 build 20990108"],
+    ["Example App 3.0.3 and earlier (ARM32 models)", "Resolved", "Example App 3.0.3.1756"],
+    ["QTS 4.5.x", "Not affected", "N/A"],
+])
+QNAP_APP_PAGE = qnap_page(["Affected Product", "Fixed Version"], [
+    ["QuMagie 2.8.2", "QuMagie 2.9.1"], ["QuMagie 2.9.0", "QuMagie 2.10.0"]])
+QNAP_LIST = {"success": True, "items": [
+    qnap_item("NAS-200909-01", "Old fix", "2009-09-21", severity="Moderate"),
+    qnap_item("QSA-99-03", "Vulnerabilities in QuMagie", "2099-01-08", severity="Important", cves="CVE-2099-1102"),
+    qnap_item("QSA-99-04", "Vulnerability in Example Library Affecting Multiple QNAP Products", "2099-01-09",
+              cves="CVE-2099-1101<br>CVE-2099-1103",
+              summary="Two vulnerabilities: CVE-2099-1101 (CVSS v4.0: 9.2) and CVE-2099-1103 (CVSS v4.0: 8.7)."),
+    qnap_item("QSA-99-05", "QNAP Products Not Affected by Example Vulnerability", "2099-01-09",
+              severity="Not Affected", status="Resolved"),
+    qnap_item("QSA-99-06", "Broken", "not a date"), "not an advisory", qnap_item("<b>", "x", "2099-01-09"),
+]}
+
+
+def qnap_routes(**kwargs):
+    r = routes(rss_content=rss([]), **kwargs)
+    r[monitor.QNAP_LIST_URL] = FakeResponse(payload=QNAP_LIST)
+    r[monitor.QNAP_ADVISORY_URL.format("qsa-99-04")] = FakeResponse(content=QNAP_OS_PAGE.encode())
+    r[monitor.QNAP_ADVISORY_URL.format("qsa-99-03")] = FakeResponse(content=QNAP_APP_PAGE.encode())
+    return r
+
+
+def qnap_vulns(cfg, session=None):
+    cfg.vendors = ["qnap"]
+    return {v.id: v for v in monitor.fetch_qnap(cfg, now=NOW, session=session or FakeSession(qnap_routes()))}
+
+
+def test_fetch_qnap_window_and_skips(cfg, capsys):
+    session = FakeSession(qnap_routes())
+    vulns = qnap_vulns(cfg, session)
+    assert list(vulns) == ["QSA-99-03", "QSA-99-04"]
+    out = capsys.readouterr().out
+    assert "[SKIP] QSA-99-05: QNAP states that none of its products is affected" in out
+    assert "'<B>' has no valid ID" in out
+    assert [u for u, _ in session.gets] == [monitor.QNAP_LIST_URL, monitor.QNAP_ADVISORY_URL.format("qsa-99-03"),
+                                            monitor.QNAP_ADVISORY_URL.format("qsa-99-04")]
+
+
+def test_qnap_operating_systems_advisory(cfg):
+    v = qnap_vulns(cfg)["QSA-99-04"]
+    assert v.products == ["QTS", "QuTS hero", "QuTScloud", "Example App"]
+    assert (v.score, v.severity, v.cves) == (9.2, "CRITICAL", ["CVE-2099-1101", "CVE-2099-1103"])
+    assert v.advisory == ("QSA-99-04", "https://www.qnap.com/en/security-advisory/qsa-99-04")
+    installed = monitor.parse_installed_versions("QTS=5.2.10.3600, QuTS hero=h5.3.1.3500, QuTScloud=c5.2.9.3661")
+    assert installed == {"qts": "5.2.10.3600", "qutshero": "h5.3.1.3500", "qutscloud": "c5.2.9.3661"}
+    for product, version, expected in [
+        ("qts", "5.2.10.3600", "affected"), ("qts", "5.2.11.3661", "not_affected"), ("qts", "4.5.4.2000", "affected"),
+        ("qts", "6.1.0.3650", "affected"), ("qts", "6.1.0.3656", "not_affected"),
+        ("qutshero", "h6.0.1.3000", "affected"), ("qutshero", "h6.0.2.3656", "not_affected"),
+        ("qutshero", "h5.3.1.3500", "affected"),  # its branch is fixed in another branch
+        ("qutscloud", "c5.2.9.3661", "not_affected"), ("exampleapp", "3.0.3", "affected"),
+    ]:
+        assert monitor.version_status(v, {product: version}) == expected, (product, version)
+    assert monitor.advice(v, {"qutshero": "h5.3.1.3500"}) == "Upgrade QuTS hero h5.3.1.3500 → **h6.0.2.3656** or later"
+
+
+def test_qnap_app_advisory_without_cvss(cfg):
+    v = qnap_vulns(cfg)["QSA-99-03"]
+    assert (v.score, v.severity) == (0.0, "HIGH")  # QNAP's own level 'Important'
+    for version, expected in [("2.8.2", "affected"), ("2.9.0", "affected"), ("2.9.1", "not_affected"),
+                              ("2.10.0", "not_affected")]:
+        assert monitor.version_status(v, {"qumagie": version}) == expected, version
+    assert monitor.advice(v, {}) == "QuMagie 2.8 → 2.9.1; QuMagie 2.9 → 2.10.0"
+
+
+def test_fetch_qnap_errors_and_page_unavailable(cfg, capsys):
+    for payload, message in ((None, "invalid JSON"), ({"items": "x"}, "unexpected format")):
+        with pytest.raises(monitor.SourceError, match=message):
+            session = FakeSession({monitor.QNAP_LIST_URL: FakeResponse(payload=payload)})
+            monitor.fetch_qnap(cfg, now=NOW, session=session)
+    r = qnap_routes()
+    r[monitor.QNAP_ADVISORY_URL.format("qsa-99-04")] = FakeResponse(404)
+    v = qnap_vulns(cfg, FakeSession(r))["QSA-99-04"]
+    assert v.affected == [] and v.products == ["Certain QNAP NAS"] and v.severity == "CRITICAL"
+    assert "using the list entry" in capsys.readouterr().out
+
+
+def test_qnap_names_owner_and_vendor():
+    assert monitor.product_owner("QTS") == "qnap" and monitor.product_owner("QuTS hero") == "qnap"
+    assert monitor.product_owner("QuMagie") == "qnap" and monitor.product_owner("HBS 3") == "qnap"
+    assert Config.from_env({"DRY_RUN": "true", "VENDORS": "QNAP"}).vendors == ["qnap"]
+
+
+def test_run_qnap(cfg):
+    cfg.vendors, cfg.installed_versions = ["qnap"], {"qts": "5.2.11.3661", "qumagie": "2.9.0"}
+    session = FakeSession(qnap_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    alerts = [p["embeds"][0] for p in session.posts if "embeds" in p]
+    assert len(alerts) == 1 and alerts[0]["author"]["name"] == "QNAP Security Advisories · QSA-99-03"
+    assert alerts[0]["footer"]["text"] == "QNAP Security Monitor" and "**2.10.0**" in alerts[0]["description"]
+
+
+def test_collect_qnap_falls_back_to_nvd(cfg):
+    cfg.vendors = ["qnap"]
+    item = make_nvd_item(cve_id="CVE-2099-1120", desc="A flaw in QNAP QTS.")
+    item["cve"]["references"] = [{"url": "https://www.qnap.com/en/security-advisory/qsa-99-20"}]
+    session = FakeSession({monitor.QNAP_LIST_URL: requests.ConnectionError("down"),
+                           monitor.NVD_URL: FakeResponse(payload={"totalResults": 1, "vulnerabilities": [item]})})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    assert [(v.id, v.vendor, v.source) for v in vulns] == [("CVE-2099-1120", "qnap", "nvd")]
+    assert vulns[0].advisory == ("QSA-99-20", "https://www.qnap.com/en/security-advisory/QSA-99-20")
+
+
+def test_qnap_parsers_mini_fuzz():
+    import random
+    rng = random.Random(2099)
+    pieces = ["<table>", "</table>", "<tr>", "</tr>", "<td>", "</td>", "Affected product", "Fixed version", "Status",
+              "QTS ", "h5.3.x", "5.2.11", " and earlier", ".3661", " build 20990101", "Not affected", "9" * 40, ".",
+              "x", "é", "\x00", "<", ">"]
+    for _ in range(300):
+        page = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 80)))
+        v = monitor.vuln_from_qnap(qnap_item("QSA-99-99", page[:40], "2099-01-09", summary=page), page)
+        assert 0.0 <= v.score <= 10.0
+        for _product, rng_ in v.affected:
+            assert isinstance(monitor.in_range("h5.2.11.3661", rng_), bool)
+        assert isinstance(monitor.advice(v, {"qts": "5.2.11"}), str)
+
+
+# ── Sophos ───────────────────────────────────────────────────────────────────────────────────────
+def sophos_rss(items):
+    body = "".join(
+        f"""<item><title>Advisory: {title}</title><link>https://www.sophos.com/en-us/security-advisories/{adv}</link>
+        <description>&lt;div&gt;&lt;strong&gt;Severity:&lt;/strong&gt; {sev}&lt;/div&gt;&lt;div&gt;&lt;strong&gt;CVE:
+        &lt;/strong&gt; {cve}&lt;/div&gt;&lt;div&gt;&lt;strong&gt;First Published:&lt;/strong&gt; &lt;time
+        datetime="{first}T10:55:00.000Z"&gt;x&lt;/time&gt;&lt;/div&gt;&lt;div&gt;&lt;strong&gt;Publication ID:
+        &lt;/strong&gt; {adv}&lt;/div&gt;</description><pubDate>{date}</pubDate><guid>{adv}</guid></item>"""
+        for adv, title, sev, cve, first, date in items)
+    return (f'<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>S</title>{body}'
+            "</channel></rss>").encode()
+
+
+def sophos_page(header, rows, overview="A vulnerability in an example component has been disclosed."):
+    head = "".join(f"<th>{h}</th>" for h in header)
+    cells = "".join("<tr>" + "".join(f"<td><p>{c}</p></td>" for c in row) + "</tr>" for row in rows)
+    return ('<html><body><nav><table><tr><th>Product</th><td>menu</td></tr></table></nav>'
+            '<div class="rich-text-wrapper security-advisory-content">'
+            f"<h2>Overview</h2><p>{overview}</p><h2>Applies to</h2>"
+            f"<table><thead><tr>{head}</tr></thead><tbody>{cells}</tbody></table><h2>Guidance</h2></div></body></html>")
+
+
+SOPHOS_FW_PAGE = sophos_page(["Product or Service", "Status", "Description"], [
+    ["Sophos Firewall v23.0", "Fixed", "A hotfix released on January 8, 2099 fixes it. No action is required for "
+     "customers with automatic hotfix installation."],
+    ["Sophos Firewall v22.0 and earlier", "Not affected", "Component not present"],
+    ["Sophos Mobile EAS Proxy", "Affected", "EAS Proxy 9.8.3 and earlier are affected."],
+    ["Taegis", "Fixed", "Sophos-hosted service. Fixed; no customer action required."],
+])
+SOPHOS_RED_PAGE = sophos_page(["Product", "Remediation"], [
+    ["Sophos Firewall", "Hotfix HF010199.1 released on January 9, 2099 for v23.0 GA. A restart is required."]])
+SOPHOS_NONE_PAGE = sophos_page(["Product or Service", "Status", "Description"], [
+    ["Sophos Firewall (all versions)", "Not affected", "Component not present"]])
+SOPHOS_RSS = sophos_rss([
+    ("sophos-sa-20990109-example-tcp", "Example Kernel Vulnerability (CVE-2099-1201)", "High", "CVE-2099-1201",
+     "2099-01-09", "Fri, 09 Jan 2099 00:00:00 GMT"),
+    ("sophos-sa-20990108-example-java", "Example Java Vulnerability (CVE-2099-1202)", "Informational", "CVE-2099-1202",
+     "2099-01-08", "Thu, 08 Jan 2099 00:00:00 GMT"),
+    ("sophos-sa-20990108-example-none", "Example Library Vulnerability", "Informational", "CVE-2099-1203",
+     "2099-01-08", "Thu, 08 Jan 2099 00:00:00 GMT"),
+    ("sophos-sa-20981001-example-old", "Old advisory updated", "High", "CVE-2098-1204", "2098-10-01",
+     "Fri, 09 Jan 2099 00:00:00 GMT"),
+    ("sophos-sa-20981101-ancient", "Ancient", "High", "", "2098-11-01", "Mon, 01 Dec 2098 00:00:00 GMT"),
+])
+
+
+def sophos_routes(**kwargs):
+    r = routes(rss_content=rss([]), **kwargs)
+    r[monitor.SOPHOS_RSS_URL] = FakeResponse(content=SOPHOS_RSS)
+    for adv, page in (("sophos-sa-20990109-example-tcp", SOPHOS_RED_PAGE), ("sophos-sa-20990108-example-java",
+                                                                              SOPHOS_FW_PAGE),
+                      ("sophos-sa-20990108-example-none", SOPHOS_NONE_PAGE)):
+        r[monitor.SOPHOS_ADVISORY_URL.format(adv)] = FakeResponse(content=page.encode())
+    return r
+
+
+def sophos_vulns(cfg, session=None):
+    cfg.vendors = ["sophos"]
+    return {v.id: v for v in monitor.fetch_sophos(cfg, now=NOW, session=session or FakeSession(sophos_routes()))}
+
+
+def test_fetch_sophos_window_and_skips(cfg, capsys):
+    session = FakeSession(sophos_routes())
+    assert list(sophos_vulns(cfg, session)) == ["sophos-sa-20990109-example-tcp", "sophos-sa-20990108-example-java"]
+    out = capsys.readouterr().out
+    assert "[SKIP] sophos-sa-20990108-example-none: Sophos states that none of its products is affected" in out
+    assert "[SKIP] sophos-sa-20981001-example-old: update of an advisory first published on 2098-10-01" in out
+    assert not any("ancient" in u or "example-old" in u for u, _ in session.gets)
+
+
+def test_sophos_advisory_with_status_table(cfg):
+    v = sophos_vulns(cfg)["sophos-sa-20990108-example-java"]
+    assert v.title == "Example Java Vulnerability (CVE-2099-1202)" and v.cves == ["CVE-2099-1202"]
+    assert v.severity == "LOW"  # 'Informational', but Sophos lists affected products
+    # The hosted service already fixed by Sophos is left out.
+    assert v.products == ["Sophos Firewall", "Sophos Mobile EAS Proxy"]
+    assert monitor.version_status(v, {"sophosfirewall": "23.0.0.371"}) == "affected"
+    assert monitor.version_status(v, {"sophosfirewall": "22.0.1.10"}) == "not_affected"
+    assert monitor.advice(v, {}).startswith(
+        "Sophos Firewall 23.0: Fixed: A hotfix released on January 8, 2099 fixes it.")
+    assert v.description == "A vulnerability in an example component has been disclosed."
+    assert v.advisory == ("sophos-sa-20990108-example-java",
+                          "https://www.sophos.com/en-us/security-advisories/sophos-sa-20990108-example-java")
+
+
+def test_sophos_advisory_with_remediation_table(cfg):
+    v = sophos_vulns(cfg)["sophos-sa-20990109-example-tcp"]
+    assert (v.severity, v.products, v.affected) == ("HIGH", ["Sophos Firewall"], [("sophosfirewall", {"all": True})])
+    assert monitor.advice(v, {}, "fr") == "Sophos Firewall: Hotfix HF010199.1 released on January 9, 2099 for v23.0 GA."
+
+
+def test_sophos_names_owner_and_errors(cfg):
+    assert monitor.norm_product("SFOS") == "sophosfirewall" and monitor.product_owner("SFOS") == "sophos"
+    assert monitor.product_owner("Sophos Intercept X") == "sophos"
+    with pytest.raises(monitor.SourceError, match="Sophos RSS is not valid XML"):
+        monitor.fetch_sophos(cfg, now=NOW, session=FakeSession({monitor.SOPHOS_RSS_URL: FakeResponse(content=b"<x")}))
+
+
+def test_run_sophos_and_nvd_fallback(cfg):
+    cfg.vendors = ["sophos"]
+    session = FakeSession(sophos_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    alerts = [p["embeds"][0] for p in session.posts if "embeds" in p]
+    assert len(alerts) == 2 and alerts[0]["footer"]["text"] == "Sophos Security Monitor"
+    item = make_nvd_item(cve_id="CVE-2099-1220", desc="A flaw in Sophos Firewall.")
+    item["cve"]["references"] = [{"url": "https://www.sophos.com/en-us/security-advisories/sophos-sa-20990101-x"}]
+    session = FakeSession({monitor.SOPHOS_RSS_URL: requests.ConnectionError("down"),
+                           monitor.NVD_URL: FakeResponse(payload={"totalResults": 1, "vulnerabilities": [item]})})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    assert vulns[0].advisory == ("sophos-sa-20990101-x",
+                                 "https://www.sophos.com/en-us/security-advisories/sophos-sa-20990101-x")
+
+
+def test_sophos_parsers_mini_fuzz():
+    import random
+    rng = random.Random(2099)
+    pieces = ["<table>", "</table>", "<tr>", "</tr>", "<td>", "</td>", "<th>", "</th>", "Product", "Status",
+              "security-advisory-content", "Sophos Firewall", " v23.0", " and earlier", "Not affected", "Fixed",
+              "no customer action required", "9" * 40, ".", "é", "\x00", "<", ">", "Overview</h2>", "<h2>"]
+    for _ in range(300):
+        page = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 80)))
+        v = monitor.vuln_from_sophos("sophos-sa-20990101-x", page[:40], page, "2099-01-09", page)
+        for _product, rng_ in v.affected:
+            assert isinstance(monitor.in_range("23.0.0.371", rng_), bool)
+        assert isinstance(monitor.advice(v, {"sophosfirewall": "23.0"}), str)
+
+
+# ── Vendors read from their CNA records (NVD + CVE.org): Citrix ──────────────────────────────────
+def cna_nvd_item(cve_id, ref, score=8.5, published="2099-01-09T10:00:00.000"):
+    return {"cve": {"id": cve_id, "published": published, "descriptions": [{"lang": "en", "value": f"Flaw {cve_id}."}],
+                    "metrics": {"cvssMetricV40": [{"source": "secure@citrix.com", "type": "Secondary",
+                                                   "cvssData": {"baseScore": score, "baseSeverity": "HIGH"}}]},
+                    "references": [{"url": ref}]}}
+
+
+def cve5_record(cve_id, title, affected, score=9.3, ref=""):
+    return {"cveMetadata": {"cveId": cve_id, "datePublished": "2099-01-09T10:00:00"},
+            "containers": {"cna": {"title": title, "descriptions": [{"lang": "en", "value": f"{title} ({cve_id})."}],
+                                   "affected": affected, "references": [{"url": ref}] if ref else [],
+                                   "metrics": [{"cvssV4_0": {"baseScore": score, "baseSeverity": "CRITICAL"}}]}}}
+
+
+CTX_REF = "https://support.citrix.com/support-home/kbsearch/article?articleNumber=CTX699001&articleTitle=Bulletin"
+NETSCALER_AFFECTED = [
+    {"vendor": "NetScaler", "product": "ADC", "versions": [
+        {"status": "affected", "version": "14.1", "lessThan": "47.46", "versionType": "semver"},
+        {"status": "affected", "version": "13.1", "lessThan": "59.19", "versionType": "semver"}]},
+    {"vendor": "NetScaler", "product": "Gateway", "versions": [
+        {"status": "affected", "version": "14.1", "lessThan": "47.46", "versionType": "semver"}]}]
+WORKSPACE_AFFECTED = [{"vendor": "Citirx", "product": "Workspace app for Windows", "versions": [
+    {"status": "affected", "version": "0", "lessThan": "2603.11 Current Release (CR)"},
+    {"status": "affected", "version": "0", "lessThan": "2507.1 LTSR CU3"}]}]
+
+
+def citrix_routes(nvd_items=None, records=None):
+    r = routes(rss_content=rss([]))
+    r.pop("https://cveawg.mitre.org/")  # the routes are matched in order: the records below first
+    items = nvd_items if nvd_items is not None else [
+        cna_nvd_item("CVE-2099-1301", CTX_REF), cna_nvd_item("CVE-2099-1302", CTX_REF, score=6.0),
+        cna_nvd_item("CVE-2099-1303", "https://support.citrix.com/support-home/kbsearch/article?articleNumber=CTX699002")]
+    r[monitor.NVD_URL] = FakeResponse(payload={"totalResults": len(items), "vulnerabilities": items})
+    for cve_id, record in (records if records is not None else {
+            "CVE-2099-1301": cve5_record("CVE-2099-1301", "Memory overflow in NetScaler", NETSCALER_AFFECTED,
+                                         ref=CTX_REF),
+            "CVE-2099-1302": cve5_record("CVE-2099-1302", "Second flaw", NETSCALER_AFFECTED, score=6.9, ref=CTX_REF),
+            "CVE-2099-1303": cve5_record("CVE-2099-1303", "Out-of-Bounds Read", WORKSPACE_AFFECTED,
+                                         score=4.8)}).items():
+        r[monitor.CVE_ORG_URL.format(cve_id)] = FakeResponse(payload=record)
+    return r
+
+
+def citrix_vulns(cfg, session=None):
+    cfg.vendors = ["citrix"]
+    return {v.id: v for v in monitor.collect(cfg, now=NOW, session=session or FakeSession(citrix_routes()))}
+
+
+def test_cna_vendor_groups_cves_by_bulletin(cfg):
+    session = FakeSession(citrix_routes())
+    vulns = citrix_vulns(cfg, session)
+    assert list(vulns) == ["CTX699001", "CTX699002"]
+    v = vulns["CTX699001"]
+    assert v.cves == ["CVE-2099-1301", "CVE-2099-1302"] and (v.score, v.severity) == (9.3, "CRITICAL")
+    assert v.products == ["NetScaler ADC", "NetScaler Gateway"] and v.source == "citrix"
+    assert v.advisory == ("CTX699001", monitor.CITRIX_ARTICLE_URL.format("CTX699001"))
+    assert [(f["branch"], f["fixed"]) for f in v.fixes][:2] == [("14.1", "14.1-47.46"), ("13.1", "13.1-59.19")]
+    nvd = [p for u, p in session.gets if u == monitor.NVD_URL][0]
+    assert nvd["sourceIdentifier"] == "secure@citrix.com" and nvd["pubStartDate"].startswith("2099-01-07")
+
+
+@pytest.mark.parametrize("version,expected", [
+    ("14.1-47.40", "affected"), ("14.1-47.46", "not_affected"), ("13.1-59.18", "affected"),
+    ("13.1-59.19", "not_affected"), ("14.1-51.80", "not_affected")])
+def test_cna_netscaler_branch_and_build(cfg, version, expected):
+    v = citrix_vulns(cfg)["CTX699001"]
+    assert monitor.parse_installed_versions(f"NetScaler ADC={version}") == {"netscaleradc": version}
+    assert monitor.version_status(v, {"netscaleradc": version}) == expected
+
+
+def test_cna_several_upper_bounds_bound_their_own_line(cfg):
+    v = citrix_vulns(cfg)["CTX699002"]
+    assert v.products == ["Citrix Workspace app for Windows"]  # the vendor's typo 'Citirx' is not shown
+    for version, expected in [("2507.1", "affected"), ("2507.1.3", "not_affected"), ("2507.2", "affected"),
+                              ("2603.10", "affected"), ("2603.11", "not_affected")]:
+        assert monitor.version_status(v, {"citrixworkspaceappforwindows": version}) == expected, version
+
+
+def test_cna_vendor_without_cve_org_record_keeps_the_nvd_data(cfg, capsys):
+    r = citrix_routes(records={})
+    r["https://cveawg.mitre.org/"] = FakeResponse(404)
+    vulns = citrix_vulns(cfg, FakeSession(r))
+    assert vulns["CTX699001"].score == 8.5 and vulns["CTX699001"].affected == []
+
+
+def test_cna_vendor_falls_back_to_the_nvd_keyword_search(cfg):
+    cfg.vendors = ["citrix"]
+    calls = []
+
+    class Session(FakeSession):
+        def get(self, url, params=None, headers=None, timeout=None):
+            calls.append(params or {})
+            if params and "sourceIdentifier" in params:
+                raise requests.ConnectionError("down")
+            return super().get(url, params, headers, timeout)
+    item = make_nvd_item(cve_id="CVE-2099-1320", desc="A flaw in NetScaler ADC.")
+    session = Session({monitor.NVD_URL: FakeResponse(payload={"totalResults": 1, "vulnerabilities": [item]})})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    assert [(v.id, v.vendor, v.source) for v in vulns] == [("CVE-2099-1320", "citrix", "nvd")]
+    assert [c.get("keywordSearch") for c in calls if "keywordSearch" in c] == ["citrix", "netscaler"]
+
+
+def test_citrix_names_owner_and_kev():
+    assert monitor.norm_product("Citrix ADC") == "netscaleradc"
+    assert monitor.product_owner("NetScaler Gateway") == "citrix"
+    assert monitor.product_owner("Citrix Workspace app") == "citrix" and monitor.product_owner("Gateway") is None
+    feed = kev_feed(("CVE-2099-1330", "Citrix", "2099-01-09"))
+    kev = monitor.fetch_kev(session=FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)}), vendors=["citrix"])
+    assert kev["CVE-2099-1330"]["vendor"] == "citrix"
+
+
+# ── Check Point, Zyxel, WatchGuard (CNA records) ─────────────────────────────────────────────────
+def cna_routes(vendor_items, records):
+    r = routes(rss_content=rss([]))
+    r.pop("https://cveawg.mitre.org/")
+    r[monitor.NVD_URL] = FakeResponse(payload={"totalResults": len(vendor_items), "vulnerabilities": vendor_items})
+    for cve_id, record in records.items():
+        r[monitor.CVE_ORG_URL.format(cve_id)] = FakeResponse(payload=record)
+    return r
+
+
+def cna_vulns(cfg, vendor, items, records):
+    cfg.vendors = [vendor]
+    session = FakeSession(cna_routes(items, records))
+    return {v.id: v for v in monitor.collect(cfg, now=NOW, session=session)}, session
+
+
+def test_checkpoint_jumbo_hotfix_takes(cfg):
+    ref = "https://support.checkpoint.com/results/sk/sk1009901"
+    affected = [{"vendor": "checkpoint", "product": "Quantum Security Gateway", "versions": [
+        {"status": "affected", "version": "R82.10 with Jumbo Hotfix Take 43 or below"},
+        {"status": "affected", "version": "R82.20 with no Jumbo Hotfix"},
+        {"status": "affected", "version": "R81.20 with Jumbo Hotfix Take 165 or below"}]}]
+    vulns, session = cna_vulns(cfg, "checkpoint", [cna_nvd_item("CVE-2099-1401", ref)],
+                               {"CVE-2099-1401": cve5_record("CVE-2099-1401", "Example VPN flaw", affected, ref=ref)})
+    v = vulns["sk1009901"]
+    assert v.products == ["Check Point Quantum Security Gateway"] and v.advisory == ("sk1009901", ref)
+    installed = monitor.parse_installed_versions("Check Point Quantum Security Gateway=R82.10-43")
+    assert installed == {"checkpointquantumsecuritygateway": "r82.10-43"}
+    for version, expected in [("R82.10-43", "affected"), ("R82.10-44", "not_affected"), ("R82.20", "affected"),
+                              ("R82.20-2", "not_affected"), ("R81.20-100", "affected"), ("R81.10-99", "not_affected")]:
+        assert monitor.version_status(v, {"checkpointquantumsecuritygateway": version}) == expected, version
+    assert [p for u, p in session.gets if u == monitor.NVD_URL][0]["sourceIdentifier"] == "cve@checkpoint.com"
+
+
+def test_zyxel_models_and_title_from_the_advisory_address(cfg):
+    ref = ("https://www.zyxel.com/global/en/support/security-advisories/zyxel-security-advisory-for-buffer-overflow-"
+           "vulnerability-in-gs1900-series-switches-01-09-2099")
+    affected = [{"vendor": "Zyxel", "product": "GS1900-24E firmware", "versions": [
+        {"status": "affected", "version": "<= 2.90(AAHK.2)C0"}]}]
+    record = cve5_record("CVE-2099-1501", "", affected, ref=ref)
+    vulns, _ = cna_vulns(cfg, "zyxel", [cna_nvd_item("CVE-2099-1501", ref)], {"CVE-2099-1501": record})
+    v = next(iter(vulns.values()))
+    assert v.title == "Buffer overflow vulnerability in gs1900 series switches"
+    assert v.products == ["Zyxel GS1900-24E"]
+    installed = monitor.parse_installed_versions("Zyxel GS1900-24E=2.90(AAHK.1)C0")
+    assert monitor.version_status(v, installed) == "affected"
+    assert monitor.version_status(v, {"zyxelgs190024e": "2.90(AAHK.3)C0"}) == "not_affected"
+    assert monitor.product_owner("Zyxel USG FLEX 100") == "zyxel"
+
+
+def test_watchguard_fireware_ranges(cfg):
+    ref = "https://psirt.watchguard.com/CVE-2099-1601"
+    affected = [{"vendor": "WatchGuard", "product": "Fireware OS", "versions": [
+        {"status": "affected", "version": "2025.0", "lessThan": "2026.2.1"},
+        {"status": "affected", "version": "12.0", "lessThan": "12.12.1"}]}]
+    vulns, _ = cna_vulns(cfg, "watchguard", [cna_nvd_item("CVE-2099-1601", ref)],
+                         {"CVE-2099-1601": cve5_record("CVE-2099-1601", "iked overflow", affected, ref=ref)})
+    v = vulns["CVE-2099-1601"]
+    assert v.products == ["WatchGuard Fireware OS"] and v.advisory == ("CVE-2099-1601", ref)
+    installed = monitor.parse_installed_versions("Fireware OS=12.11.5")
+    assert installed == {"firewareos": "12.11.5"} and monitor.version_status(v, installed) == "affected"
+    assert monitor.version_status(v, {"firewareos": "12.12.1"}) == "not_affected"
+    assert monitor.version_status(v, {"firewareos": "2026.2.0"}) == "affected"
+    assert monitor.product_owner("Fireware OS") == "watchguard"
+    assert monitor.product_owner("Firebox T45") == "watchguard"
+
+
+# ── VMware (Broadcom) and Veeam (CNA records) ────────────────────────────────────────────────────
+BROADCOM_REF = ("https://support.broadcom.com/web/ecx/support-content-notification/-/external/content/"
+                "SecurityAdvisories/0/39901")
+
+
+def test_vmware_releases_and_open_source_records_left_out(cfg):
+    affected = [
+        {"vendor": "VMware", "product": "VMware ESX", "versions": [
+            {"status": "affected", "version": "9.1.x.x", "lessThan": "ESXi-9.1.2.0-25946735"},
+            {"status": "affected", "version": "8.0", "lessThan": "ESXi80U3m-25926933"}]},
+        {"vendor": "VMware", "product": "VMware vCenter", "versions": [
+            {"status": "affected", "version": "8.0", "lessThan": "8.0 U3n"},
+            {"status": "affected", "version": "9.0.x.x"}]}]
+    items = [cna_nvd_item("CVE-2099-1701", BROADCOM_REF),
+             cna_nvd_item("CVE-2099-1702", "https://spring.io/security/cve-2099-1702")]  # Spring: not VMware's
+    vulns, session = cna_vulns(cfg, "vmware", items, {
+        "CVE-2099-1701": cve5_record("CVE-2099-1701", "ESX heap out-of-bounds write", affected, ref=BROADCOM_REF)})
+    assert list(vulns) == ["Broadcom-SA-39901"]
+    assert not any("CVE-2099-1702" in u for u, _ in session.gets)  # no CVE.org request for it either
+    v = vulns["Broadcom-SA-39901"]
+    assert v.products == ["VMware ESX", "VMware vCenter"] and v.advisory == ("Broadcom-SA-39901", BROADCOM_REF)
+    installed = monitor.parse_installed_versions("VMware ESXi=8.0.3l, vCenter=8.0.3m")
+    assert installed == {"vmwareesx": "8.0.3l", "vmwarevcenter": "8.0.3m"}
+    for product, version, expected in [("vmwareesx", "8.0.3l", "affected"), ("vmwareesx", "8.0.3m", "not_affected"),
+                                       ("vmwareesx", "9.1.1.0", "affected"), ("vmwareesx", "9.1.2.0", "not_affected"),
+                                       ("vmwarevcenter", "8.0.3m", "affected"),
+                                       ("vmwarevcenter", "8.0.3n", "not_affected"),
+                                       ("vmwarevcenter", "9.0.1.0", "affected")]:
+        assert monitor.version_status(v, {product: version}) == expected, (product, version)
+    assert Config.from_env({"DRY_RUN": "true", "VENDORS": "Broadcom"}).vendors == ["vmware"]
+
+
+def test_veeam_records_from_the_shared_hackerone_cna(cfg):
+    ref = "https://www.veeam.com/kb4934"
+    affected = [{"vendor": "Veeam", "product": "Backup and Replication", "versions": [
+        {"status": "affected", "version": "12", "lessThanOrEqual": "12.3.2"},
+        {"status": "affected", "version": "13", "lessThanOrEqual": "13.0.3"}]}]
+    items = [cna_nvd_item("CVE-2099-1801", ref), cna_nvd_item("CVE-2099-1802", "https://example.invalid/other")]
+    vulns, session = cna_vulns(cfg, "veeam", items, {
+        "CVE-2099-1801": cve5_record("CVE-2099-1801", "", affected, ref=ref)})
+    assert list(vulns) == ["KB4934"]
+    nvd = [p for u, p in session.gets if u == monitor.NVD_URL][0]
+    assert nvd["sourceIdentifier"] == "support@hackerone.com" and nvd["keywordSearch"] == "veeam"
+    v = vulns["KB4934"]
+    assert v.products == ["Veeam Backup and Replication"] and v.advisory == ("KB4934", "https://www.veeam.com/KB4934")
+    installed = monitor.parse_installed_versions("Veeam Backup & Replication=12.3.2.4165")
+    assert installed == {"veeambackupandreplication": "12.3.2.4165"}
+    assert monitor.version_status(v, {"veeambackupandreplication": "12.3.1"}) == "affected"
+    assert monitor.version_status(v, installed) == "affected"  # a build of 12.3.2, 'up to 12.3.2 included'
+    assert monitor.version_status(v, {"veeambackupandreplication": "12.3.3"}) == "not_affected"
+    assert monitor.version_status(v, {"veeambackupandreplication": "13.0.4"}) == "not_affected"
+    assert monitor.product_owner("VBR") == "veeam" and monitor.product_owner("vCenter Server") == "vmware"
+
+
+def test_kev_alert_uses_cisa_name_when_the_cve_record_has_no_title():
+    record = cve5_record("CVE-2099-1901", "", [])
+    session = FakeSession({monitor.CVE_ORG_URL.format("CVE-2099-1901"): FakeResponse(payload=record)})
+    v = monitor.vuln_from_kev("CVE-2099-1901", {"vendor": "veeam", "name": "Veeam Example Deserialization"},
+                              session=session)
+    assert v.title == "Veeam Example Deserialization" and v.vendor == "veeam"
+
+
+def test_watched_product_names_match_whole_words_only():
+    v = Vuln(id="x", title="Webex flaw", description="In some scenarios, a BIOS setting of the Pasadena office...")
+    assert not monitor.is_watched(v, ["IOS", "ASA"])
+    v.description = "A flaw in Cisco IOS and ASA software."
+    assert monitor.is_watched(v, ["IOS"]) and monitor.is_watched(v, ["ASA"])
+
+
+@pytest.mark.parametrize("vendor,kev_name", [
+    ("paloalto", "Palo Alto Networks"), ("stormshield", "Stormshield"), ("cisco", "Cisco"), ("cohesity", "Veritas"),
+    ("qnap", "QNAP"), ("sophos", "Sophos"), ("citrix", "Citrix"), ("checkpoint", "Check Point"), ("zyxel", "Zyxel"),
+    ("watchguard", "WatchGuard"), ("vmware", "Broadcom"), ("veeam", "Veeam")])
+def test_fetch_kev_every_new_vendor(vendor, kev_name):
+    feed = kev_feed(("CVE-2099-1990", kev_name, "2099-01-09"), ("CVE-2099-0001", "Fortinet", "2099-01-09"))
+    kev = monitor.fetch_kev(session=FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)}), vendors=[vendor])
+    assert list(kev) == ["CVE-2099-1990"] and kev["CVE-2099-1990"]["vendor"] == vendor
+
+
+def test_expressway_alone_is_cisco_not_unifi_express():
+    assert monitor.product_owner("Expressway") == "cisco" and monitor.product_owner("UniFi Express") == "unifi"

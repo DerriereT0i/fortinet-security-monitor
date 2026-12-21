@@ -49,6 +49,8 @@ jobs:
           NOTIFY_URLS: ${{ secrets.NOTIFY_URLS }}
           CALLMEBOT_PHONE: ${{ secrets.CALLMEBOT_PHONE }}
           CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
+          CISCO_CLIENT_ID: ${{ secrets.CISCO_CLIENT_ID }}
+          CISCO_CLIENT_SECRET: ${{ secrets.CISCO_CLIENT_SECRET }}
           # Optional settings, set as repository variables (Settings > Secrets and variables > Actions > Variables)
           VENDORS: ${{ vars.VENDORS }}
           SOURCES: ${{ vars.SOURCES }}
