@@ -133,6 +133,12 @@ footer { color: var(--muted); font-size: .85rem; text-align: center; padding: 1r
           <input id="digest" type="number" min="0" max="1000" value="5">
         </div>
       </div>
+      <div class="grid">
+        <div>
+          <label for="retention" data-i18n="retention">Forget notified advisories after (days, 0 = never)</label>
+          <input id="retention" type="number" min="0" max="36500" value="365">
+        </div>
+      </div>
       <label class="inline"><input type="checkbox" id="heartbeat"> <span data-i18n="heartbeat">Also send "scan OK" when nothing is new</span></label>
       <label class="inline"><input type="checkbox" id="unscored"> <span data-i18n="unscored">Also send vulnerabilities not scored yet</span></label>
       <label class="inline"><input type="checkbox" id="epss" checked> <span data-i18n="epss">Show the EPSS exploitation probability</span></label>
@@ -279,6 +285,7 @@ const I18N = {
     severityHint: "Les vulnérabilités exploitées (KEV de la CISA) sont toujours envoyées.",
     sources: "Sources", srcFg: "Flux des éditeurs (conseillé, NVD en secours)", srcBoth: "Flux des éditeurs + NVD", srcNvd: "NVD seulement",
     alertLang: "Langue des alertes", digest: "Message récapitulatif au-delà de (avis d'un coup, 0 = jamais)",
+    retention: "Oublier les avis notifiés après (jours, 0 = jamais)",
     heartbeat: "Envoyer aussi « scan OK » quand il n'y a rien de nouveau",
     unscored: "Envoyer aussi les vulnérabilités pas encore notées",
     epss: "Afficher la probabilité d'exploitation EPSS",
@@ -305,6 +312,7 @@ const I18N = {
     none: "(rien)",
     errNoChannel: "Choisissez au moins une application à l'étape 4.",
     errVersion: "Version invalide : utilisez des chiffres et des points, par exemple 7.4.3.",
+    errRetention: "Durée de conservation invalide : 0 (tout garder) ou un nombre de jours entre 4 et 36500.",
     errPhone: "Numéro invalide : format international, par exemple +33639980000.",
     errCmb: "WhatsApp : il faut le numéro ET la clé.",
     errTelegram: "Telegram : il faut le jeton ET le chat id.",
@@ -325,6 +333,7 @@ Object.assign(EN, {
   copyFailed: "Copy failed: select the text and copy it by hand.", none: "(none)",
   errNoChannel: "Choose at least one app in step 4.",
   errVersion: "Invalid version: use digits and dots, e.g. 7.4.3.",
+  errRetention: "Invalid retention: 0 (keep everything) or a number of days from 4 to 36500.",
   errPhone: "Invalid number: international format, e.g. +33639980000.",
   errCmb: "WhatsApp: both the number AND the key are needed.",
   errTelegram: "Telegram: both the token AND the chat id are needed.",
@@ -417,6 +426,12 @@ function build() {
   if ($("sources").value !== "vendor") vars.push(["SOURCES", $("sources").value]);
   if ($("alert-lang").value !== "en") vars.push(["ALERT_LANGUAGE", $("alert-lang").value]);
   if (val("digest") !== "" && val("digest") !== "5") vars.push(["DIGEST_THRESHOLD", val("digest")]);
+  // Must be 0 or greater than DAYS_BACK (3 by default, not set by this form).
+  if (val("retention") !== "" && val("retention") !== "365") {
+    const days = Number(val("retention"));
+    if (!/^[0-9]+$/.test(val("retention")) || days > 36500 || (days > 0 && days <= 3)) errors.push(t("errRetention"));
+    else vars.push(["SEEN_RETENTION_DAYS", String(days)]);
+  }
   if ($("heartbeat").checked) vars.push(["SEND_OK_MESSAGE", "true"]);
   if ($("unscored").checked) vars.push(["NOTIFY_UNSCORED", "true"]);
   if (!$("epss").checked) vars.push(["EPSS", "false"]);
