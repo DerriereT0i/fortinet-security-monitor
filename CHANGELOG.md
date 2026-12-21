@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `SEEN_RETENTION_DAYS` (default `365`): notified IDs older than this are removed from `seen_cves.json`, so the
   file no longer grows forever. `0` keeps everything; the value must be greater than `DAYS_BACK`. IDs stored
   without a date (old file format) get the date of the first run and expire one retention period later.
+  The configurator has the matching field.
 - Tests run on Python 3.10, 3.12, 3.13, 3.14 and 3.15, with a minimum test coverage and type checking (mypy).
 
 ### Fixed
