@@ -548,6 +548,15 @@ const VENDORS = [
             fr: "QNAP : indiquez la version affichée dans Panneau de configuration → Système → Mise à jour du microprogramme, sans la date de build (QTS 5.2.11.3661, QuTS hero h5.2.11.3661)." },
     sample: { source: "QNAP Security Advisories", id: "QSA-99-04", title: "Vulnerability in QTS and QuTS hero",
               product: "QTS", version: "5.2.10.3600", label: { en: "QNAP advisory", fr: "Avis QNAP" } } },
+  { key: "sophos", name: "Sophos", brand: "Sophos", everything: true,
+    sub: { en: "Sophos Firewall, UTM, Intercept X…", fr: "Sophos Firewall, UTM, Intercept X…" },
+    products: ["Sophos Firewall", "Sophos UTM", "Sophos SD-RED", "Sophos Intercept X", "Sophos Central",
+               "Sophos Mobile"],
+    noVersion: ["Sophos Central"],
+    help: { en: "Sophos: give the firewall version shown on the control center, for example Sophos Firewall 23.0.0.371.",
+            fr: "Sophos : indiquez la version du pare-feu affichée sur le centre de contrôle, par exemple Sophos Firewall 23.0.0.371." },
+    sample: { source: "Sophos Security Advisories", id: "sophos-sa-20990109-example", title: "Example Kernel Vulnerability",
+              product: "Sophos Firewall", version: "23.0.0.371", label: { en: "Sophos advisory", fr: "Avis Sophos" } } },
 ];
 
 const I18N = {

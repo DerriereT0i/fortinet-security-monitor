@@ -31,6 +31,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **QNAP support** as an optional vendor: `VENDORS=qnap`. Reads QNAP's official advisories list and each advisory
   page: affected operating systems (QTS, QuTS hero, QuTScloud) and apps, fixed version of each release line, QNAP's
   severity (or the CVSS score of the summary) and CVEs. Advisories in which no QNAP product is affected are skipped.
+- **Sophos support** as an optional vendor: `VENDORS=sophos`. Reads Sophos's security advisories feed (severity,
+  CVEs, first publication date) and each advisory page: overview, affected products and branches, fixes as Sophos
+  describes them (hotfixes), quoted in the "What to do" line. Advisories with no affected Sophos product, updates of
+  older advisories and services already fixed by Sophos are left out.
 - A vendor can have several CISA KEV names and several NVD keywords.
 - Versions with a final letter (`6.1.1c`) or a Cohesity update number (`6.8.1_u4`) are compared correctly.
 - `INSTALLED_VERSIONS` accepts PAN-OS hotfixes (`PAN-OS=11.1.4-h7`); `Panorama` is read as PAN-OS and

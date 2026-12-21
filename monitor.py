@@ -2552,6 +2552,177 @@ def fetch_qnap(cfg: Config, now: datetime | None = None, session=requests, sleep
     return vulns
 
 
+# ── Sophos (security advisories RSS + advisory pages) ─────────────────────────
+SOPHOS_RSS_URL = "https://www.sophos.com/en-us/security-advisories/feed"
+SOPHOS_ADVISORY_URL = "https://www.sophos.com/en-us/security-advisories/{}"
+SOPHOS_ID_RE = re.compile(r"(sophos-sa-[0-9]{8}-[a-z0-9-]{1,80})", re.IGNORECASE)
+SOPHOS_URL_RE = re.compile(r"https?://(?:www\.|community\.)?sophos\.com/(?:[a-z]{2}-[a-z]{2}/)?security-advisories/"
+                           r"(sophos-sa-[0-9]{8}-[a-z0-9-]{1,80})", re.IGNORECASE)
+SOPHOS_PAGE_MAX_CHARS = 1_500_000  # real pages are about 700 000 characters, most of it the site's own code
+SOPHOS_SEVERITY = {"critical": "CRITICAL", "high": "HIGH", "medium": "MEDIUM", "low": "LOW"}
+SOPHOS_ALIASES = {
+    "sfos": "sophosfirewall", "xgfirewall": "sophosfirewall", "sophosxgfirewall": "sophosfirewall",
+    "sophosfirewallsfos": "sophosfirewall", "utm": "sophosutm", "sgutm": "sophosutm", "sophossgutm": "sophosutm",
+    "interceptx": "sophosinterceptx", "sophosinterceptxendpoint": "sophosinterceptx",
+}
+_SOPHOS_NOT_AFFECTED_RE = re.compile(r"^\s*(?:not\s+(?:affected|vulnerable|impacted)|n/?a|unaffected)\b", re.IGNORECASE)
+
+
+def sophos_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Sophos one."""
+    return name.startswith("sophos") or name in ("sfos", "sgutm", "xgfirewall")
+
+
+def sophos_rows(page: str) -> list[tuple[str, str, str]]:
+    """Rows of the products table of an advisory page: (product, status, remediation or description). The table is
+    'Product | Remediation' (every row affected) or 'Product or Service | Status | Description'."""
+    page = (page or "")[:SOPHOS_PAGE_MAX_CHARS]
+    lower = page.lower()
+    at = lower.find("security-advisory-content")
+    start = lower.find("<table", max(at, 0))
+    rows: list[tuple[str, str, str]] = []
+    while start >= 0 and len(rows) < 200:
+        end = lower.find("</table", start)
+        parsed = []
+        for chunk in re.split(r"(?i)</tr\s*>", page[start: end if end > 0 else len(page)])[:200]:
+            cells = []
+            for part in re.split(r"(?i)</t[dh]\s*>", chunk)[:-1]:
+                cut = max(part.lower().rfind("<td"), part.lower().rfind("<th"))
+                if cut >= 0:
+                    cells.append(_html_to_text(part[cut:].partition(">")[2][:3000]))
+            if len(cells) >= 2:
+                parsed.append(cells)
+        header = [c.lower() for c in parsed[0]] if parsed else []
+        if header and "product" in header[0]:
+            status_col = next((i for i, h in enumerate(header) if h.startswith("status")), None)
+            for cells in parsed[1:]:
+                status = cells[status_col] if status_col is not None and status_col < len(cells) else "Affected"
+                rows.append((cells[0], status, cells[-1] if len(cells) > 1 else ""))
+        if end < 0:
+            break
+        start = lower.find("<table", end)
+    return rows
+
+
+def sophos_affected(rows: list[tuple[str, str, str]]) -> tuple[list[str], list[tuple[str, dict]], list[dict]]:
+    """(affected products, ranges, fixes) from sophos_rows(). 'Sophos Firewall v23.0' affects the 23.0 branch,
+    'Sophos Firewall v22.0 and earlier' every version below 22.1, 'Sophos Firewall' every version. Sophos describes
+    its fixes in words (hotfixes, pattern updates): the fix keeps that text instead of a version."""
+    products: dict[str, str] = {}
+    affected: list[tuple[str, dict]] = []
+    fixes: list[dict] = []
+    for cell, status, detail in rows:
+        if _SOPHOS_NOT_AFFECTED_RE.match(status):
+            continue
+        if re.match(r"\s*fixed\b", status, re.IGNORECASE) and re.search(r"\bSophos[- ]hosted\b|\bhosted\s+service\b",
+                                                                       detail, re.IGNORECASE):
+            continue  # a service hosted by Sophos, already fixed by Sophos (a product fixed by a hotfix is kept)
+
+        m = re.search(r"\s+v?([0-9]+(?:\.[0-9]+)+)(?:\s+(?:and|or)\s+(earlier|older|below|lower))?\b", cell)
+        product = re.sub(r"\s*\(.*?\)\s*$", "", cell[: m.start()] if m else cell).strip()[:100]
+        key = norm_product(product)
+        if not key:
+            continue
+        rng: dict
+        if m and m.group(2):
+            parts = [int(x) for x in m.group(1).split(".")[:2]] + [0]
+            rng = {"end_excl": f"{parts[0]}.{parts[1] + 1}"}
+        elif m:
+            rng = {"prefix": m.group(1)}
+        else:
+            rng = {"all": True}
+        products.setdefault(key, product)
+        if (key, rng) not in affected:
+            affected.append((key, rng))
+        sentence = re.split(r"(?<=[.!?])\s", detail.strip(), maxsplit=1)[0][:160]
+        fix = {"product": key, "name": product, "branch": m.group(1) if m and not m.group(2) else "", "fixed": None,
+               "upcoming": False, "note": True,
+               "text": f"{status}: {sentence}" if status and status != "Affected" else sentence}
+        if sentence and fix not in fixes:
+            fixes.append(fix)
+    return list(products.values()), affected, fixes
+
+
+def vuln_from_sophos(adv_id: str, title: str, description: str, published: str, page: str | None = None) -> Vuln:
+    """Build a Vuln from one RSS item (severity, CVEs) and, when it could be read, the advisory page (overview,
+    products table)."""
+    link = SOPHOS_ADVISORY_URL.format(adv_id)
+    clean = re.sub(r"\s+", " ", re.sub(r"^\s*Advisory:\s*", "", title or "", flags=re.IGNORECASE)).strip()[:300]
+    v = Vuln(id=adv_id, title=clean, published=published, advisory=(adv_id, link), references=[link], source="sophos",
+             vendor="sophos")
+    label = re.search(r"Severity:\s*(?:</[^>]+>)?\s*([A-Za-z]+)", description or "")
+    v.severity = SOPHOS_SEVERITY.get(label.group(1).lower(), "UNKNOWN") if label else "UNKNOWN"
+    v.cves = list(dict.fromkeys(CVE_RE.findall((title or "") + " " + (description or ""))))[:200]
+    page = (page or "")[:SOPHOS_PAGE_MAX_CHARS]
+    overview = re.search(r"(?is)>\s*Overview\s*</h2>(.{0,20000}?)<h2", page)
+    if overview:
+        paragraphs = [_html_to_text(p) for p in re.split(r"(?i)</p\s*>", overview.group(1))[:3]]
+        v.description = " ".join(p for p in paragraphs if p)[:3000]
+    v.products, v.affected, v.fixes = sophos_affected(sophos_rows(page))
+    if label and label.group(1).lower() == "informational":
+        v.severity = "LOW" if v.affected else "UNKNOWN"  # Sophos's level for third-party flaws it has assessed
+    return v
+
+
+def fetch_sophos(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories first published in Sophos's security advisories feed during the last `cfg.days_back` days."""
+    now = now or datetime.now(timezone.utc)
+    start = now - timedelta(days=cfg.days_back)
+    r = http_get(session, SOPHOS_RSS_URL, sleep=sleep, what="Sophos RSS")
+    try:
+        root = ElementTree.fromstring(r.content)
+    except Exception as exc:  # defusedxml raises several exception types
+        raise SourceError(f"Sophos RSS is not valid XML: {type(exc).__name__}") from exc
+
+    vulns = []
+    items = root.findall("./channel/item")
+    in_window = 0
+    for item in items:
+        title = (item.findtext("title") or "").strip()
+        description = item.findtext("description") or ""
+        first = re.search(r"First Published:.{0,80}?datetime=[\"']([0-9]{4}-[0-9]{2}-[0-9]{2})", description, re.DOTALL)
+        try:
+            updated = parsedate_to_datetime(item.findtext("pubDate") or "")
+        except (TypeError, ValueError, IndexError, OverflowError):
+            print(f"[WARN] Sophos RSS: item '{_truncate(title, 60)}' has no valid pubDate, skipped")
+            continue
+        updated = updated if updated.tzinfo else updated.replace(tzinfo=timezone.utc)
+        if updated < start:
+            continue
+        in_window += 1
+        published = first.group(1) if first else updated.strftime("%Y-%m-%d")
+        m = SOPHOS_ID_RE.search(item.findtext("link") or "") or SOPHOS_ID_RE.search(description)
+        if not m:
+            print(f"[WARN] Sophos RSS: item '{_truncate(title, 60)}' has no publication ID, skipped")
+            continue
+        adv_id = m.group(1).lower()
+        if published < start.strftime("%Y-%m-%d"):
+            print(f"[SKIP] {adv_id}: update of an advisory first published on {published}")
+            continue
+        page = None
+        try:
+            page = http_get(session, SOPHOS_ADVISORY_URL.format(adv_id), attempts=2, sleep=sleep,
+                            what=f"Sophos {adv_id}").text
+        except SourceError as exc:
+            print(f"[WARN] {exc}, using the RSS text")
+        try:
+            vuln = vuln_from_sophos(adv_id, title, description, published, page)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] Sophos RSS: item '{_truncate(title, 60)}' unusable ({type(exc).__name__}), skipped")
+            continue
+        if page is not None and sophos_rows(page) and not vuln.affected:
+            print(f"[SKIP] {adv_id}: Sophos states that none of its products is affected")
+            continue
+        if vuln.severity == "UNKNOWN" and page is not None:
+            print(f"[SKIP] {adv_id}: informational, no Sophos product listed as affected")
+            continue
+        vulns.append(vuln)
+    if items and in_window == len(items):
+        print(f"[WARN] Sophos: the {len(items)} advisories of the feed all fall in the look-back window; older ones "
+              "of the window are not listed by Sophos")
+    return vulns
+
+
 # ── Vendors ───────────────────────────────────────────────────────────────────
 @dataclass(frozen=True)
 class Vendor:
@@ -2701,6 +2872,22 @@ VENDORS_REGISTRY: dict[str, Vendor] = {
         advisory_url=QNAP_ADVISORY_URL,
         default_products=(),
         aliases=QNAP_ALIASES,
+    ),
+    "sophos": Vendor(
+        key="sophos",
+        name="Sophos",
+        advisory_source="sophos",
+        fetch_advisories=fetch_sophos,
+        source_name="Sophos Security Advisories",
+        advisory_label={"en": "Sophos advisory", "fr": "Avis Sophos"},
+        nvd_keyword="sophos",
+        kev_vendor="Sophos",
+        product_hint=sophos_product_hint,
+        advisory_url_re=SOPHOS_URL_RE,
+        advisory_url=SOPHOS_ADVISORY_URL,
+        default_products=(),
+        aliases=SOPHOS_ALIASES,
+        upper_id=False,
     ),
 }
 
@@ -3174,6 +3361,11 @@ def advice(vuln: Vuln, installed: dict[str, str] | None = None, lang: str = "en"
     if lines:
         more = f" (+{len(lines) - 4})" if len(lines) > 4 else ""
         return "; ".join(lines[:4]) + more
+    # Fixes described in words by the vendor (Sophos hotfixes): quote them.
+    notes = [f"{f['name']}{' ' + f['branch'] if f['branch'] else ''}: {f['text']}" for f in fixes
+             if f.get("note") and f.get("text")]
+    if notes:
+        return _truncate("; ".join(notes[:2]), 300)
     return t["see_advisory"]
 
 

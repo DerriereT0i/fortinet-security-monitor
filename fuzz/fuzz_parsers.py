@@ -103,6 +103,11 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 (name required by Atheris)
     for _product, qnap_rng in qnap.affected:
         assert isinstance(monitor.in_range(version, qnap_rng), bool)
 
+    # Sophos advisory pages (products table).
+    sophos = monitor.vuln_from_sophos("sophos-sa-20990101-x", range_text, rest, "2099-01-01", rest)
+    for _product, sophos_rng in sophos.affected:
+        assert isinstance(monitor.in_range(version, sophos_rng), bool)
+
 
 def main() -> None:
     atheris.Setup(sys.argv, TestOneInput)

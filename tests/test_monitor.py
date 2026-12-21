@@ -3356,3 +3356,130 @@ def test_qnap_parsers_mini_fuzz():
         for _product, rng_ in v.affected:
             assert isinstance(monitor.in_range("h5.2.11.3661", rng_), bool)
         assert isinstance(monitor.advice(v, {"qts": "5.2.11"}), str)
+
+
+# ── Sophos ───────────────────────────────────────────────────────────────────────────────────────
+def sophos_rss(items):
+    body = "".join(
+        f"""<item><title>Advisory: {title}</title><link>https://www.sophos.com/en-us/security-advisories/{adv}</link>
+        <description>&lt;div&gt;&lt;strong&gt;Severity:&lt;/strong&gt; {sev}&lt;/div&gt;&lt;div&gt;&lt;strong&gt;CVE:
+        &lt;/strong&gt; {cve}&lt;/div&gt;&lt;div&gt;&lt;strong&gt;First Published:&lt;/strong&gt; &lt;time
+        datetime="{first}T10:55:00.000Z"&gt;x&lt;/time&gt;&lt;/div&gt;&lt;div&gt;&lt;strong&gt;Publication ID:
+        &lt;/strong&gt; {adv}&lt;/div&gt;</description><pubDate>{date}</pubDate><guid>{adv}</guid></item>"""
+        for adv, title, sev, cve, first, date in items)
+    return (f'<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>S</title>{body}'
+            "</channel></rss>").encode()
+
+
+def sophos_page(header, rows, overview="A vulnerability in an example component has been disclosed."):
+    head = "".join(f"<th>{h}</th>" for h in header)
+    cells = "".join("<tr>" + "".join(f"<td><p>{c}</p></td>" for c in row) + "</tr>" for row in rows)
+    return ('<html><body><nav><table><tr><th>Product</th><td>menu</td></tr></table></nav>'
+            '<div class="rich-text-wrapper security-advisory-content">'
+            f"<h2>Overview</h2><p>{overview}</p><h2>Applies to</h2>"
+            f"<table><thead><tr>{head}</tr></thead><tbody>{cells}</tbody></table><h2>Guidance</h2></div></body></html>")
+
+
+SOPHOS_FW_PAGE = sophos_page(["Product or Service", "Status", "Description"], [
+    ["Sophos Firewall v23.0", "Fixed", "A hotfix released on January 8, 2099 fixes it. No action is required for "
+     "customers with automatic hotfix installation."],
+    ["Sophos Firewall v22.0 and earlier", "Not affected", "Component not present"],
+    ["Sophos Mobile EAS Proxy", "Affected", "EAS Proxy 9.8.3 and earlier are affected."],
+    ["Taegis", "Fixed", "Sophos-hosted service. Fixed; no customer action required."],
+])
+SOPHOS_RED_PAGE = sophos_page(["Product", "Remediation"], [
+    ["Sophos Firewall", "Hotfix HF010199.1 released on January 9, 2099 for v23.0 GA. A restart is required."]])
+SOPHOS_NONE_PAGE = sophos_page(["Product or Service", "Status", "Description"], [
+    ["Sophos Firewall (all versions)", "Not affected", "Component not present"]])
+SOPHOS_RSS = sophos_rss([
+    ("sophos-sa-20990109-example-tcp", "Example Kernel Vulnerability (CVE-2099-1201)", "High", "CVE-2099-1201",
+     "2099-01-09", "Fri, 09 Jan 2099 00:00:00 GMT"),
+    ("sophos-sa-20990108-example-java", "Example Java Vulnerability (CVE-2099-1202)", "Informational", "CVE-2099-1202",
+     "2099-01-08", "Thu, 08 Jan 2099 00:00:00 GMT"),
+    ("sophos-sa-20990108-example-none", "Example Library Vulnerability", "Informational", "CVE-2099-1203",
+     "2099-01-08", "Thu, 08 Jan 2099 00:00:00 GMT"),
+    ("sophos-sa-20981001-example-old", "Old advisory updated", "High", "CVE-2098-1204", "2098-10-01",
+     "Fri, 09 Jan 2099 00:00:00 GMT"),
+    ("sophos-sa-20981101-ancient", "Ancient", "High", "", "2098-11-01", "Mon, 01 Dec 2098 00:00:00 GMT"),
+])
+
+
+def sophos_routes(**kwargs):
+    r = routes(rss_content=rss([]), **kwargs)
+    r[monitor.SOPHOS_RSS_URL] = FakeResponse(content=SOPHOS_RSS)
+    for adv, page in (("sophos-sa-20990109-example-tcp", SOPHOS_RED_PAGE), ("sophos-sa-20990108-example-java",
+                                                                              SOPHOS_FW_PAGE),
+                      ("sophos-sa-20990108-example-none", SOPHOS_NONE_PAGE)):
+        r[monitor.SOPHOS_ADVISORY_URL.format(adv)] = FakeResponse(content=page.encode())
+    return r
+
+
+def sophos_vulns(cfg, session=None):
+    cfg.vendors = ["sophos"]
+    return {v.id: v for v in monitor.fetch_sophos(cfg, now=NOW, session=session or FakeSession(sophos_routes()))}
+
+
+def test_fetch_sophos_window_and_skips(cfg, capsys):
+    session = FakeSession(sophos_routes())
+    assert list(sophos_vulns(cfg, session)) == ["sophos-sa-20990109-example-tcp", "sophos-sa-20990108-example-java"]
+    out = capsys.readouterr().out
+    assert "[SKIP] sophos-sa-20990108-example-none: Sophos states that none of its products is affected" in out
+    assert "[SKIP] sophos-sa-20981001-example-old: update of an advisory first published on 2098-10-01" in out
+    assert not any("ancient" in u or "example-old" in u for u, _ in session.gets)
+
+
+def test_sophos_advisory_with_status_table(cfg):
+    v = sophos_vulns(cfg)["sophos-sa-20990108-example-java"]
+    assert v.title == "Example Java Vulnerability (CVE-2099-1202)" and v.cves == ["CVE-2099-1202"]
+    assert v.severity == "LOW"  # 'Informational', but Sophos lists affected products
+    # The hosted service already fixed by Sophos is left out.
+    assert v.products == ["Sophos Firewall", "Sophos Mobile EAS Proxy"]
+    assert monitor.version_status(v, {"sophosfirewall": "23.0.0.371"}) == "affected"
+    assert monitor.version_status(v, {"sophosfirewall": "22.0.1.10"}) == "not_affected"
+    assert monitor.advice(v, {}).startswith(
+        "Sophos Firewall 23.0: Fixed: A hotfix released on January 8, 2099 fixes it.")
+    assert v.description == "A vulnerability in an example component has been disclosed."
+    assert v.advisory == ("sophos-sa-20990108-example-java",
+                          "https://www.sophos.com/en-us/security-advisories/sophos-sa-20990108-example-java")
+
+
+def test_sophos_advisory_with_remediation_table(cfg):
+    v = sophos_vulns(cfg)["sophos-sa-20990109-example-tcp"]
+    assert (v.severity, v.products, v.affected) == ("HIGH", ["Sophos Firewall"], [("sophosfirewall", {"all": True})])
+    assert monitor.advice(v, {}, "fr") == "Sophos Firewall: Hotfix HF010199.1 released on January 9, 2099 for v23.0 GA."
+
+
+def test_sophos_names_owner_and_errors(cfg):
+    assert monitor.norm_product("SFOS") == "sophosfirewall" and monitor.product_owner("SFOS") == "sophos"
+    assert monitor.product_owner("Sophos Intercept X") == "sophos"
+    with pytest.raises(monitor.SourceError, match="Sophos RSS is not valid XML"):
+        monitor.fetch_sophos(cfg, now=NOW, session=FakeSession({monitor.SOPHOS_RSS_URL: FakeResponse(content=b"<x")}))
+
+
+def test_run_sophos_and_nvd_fallback(cfg):
+    cfg.vendors = ["sophos"]
+    session = FakeSession(sophos_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    alerts = [p["embeds"][0] for p in session.posts if "embeds" in p]
+    assert len(alerts) == 2 and alerts[0]["footer"]["text"] == "Sophos Security Monitor"
+    item = make_nvd_item(cve_id="CVE-2099-1220", desc="A flaw in Sophos Firewall.")
+    item["cve"]["references"] = [{"url": "https://www.sophos.com/en-us/security-advisories/sophos-sa-20990101-x"}]
+    session = FakeSession({monitor.SOPHOS_RSS_URL: requests.ConnectionError("down"),
+                           monitor.NVD_URL: FakeResponse(payload={"totalResults": 1, "vulnerabilities": [item]})})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    assert vulns[0].advisory == ("sophos-sa-20990101-x",
+                                 "https://www.sophos.com/en-us/security-advisories/sophos-sa-20990101-x")
+
+
+def test_sophos_parsers_mini_fuzz():
+    import random
+    rng = random.Random(2099)
+    pieces = ["<table>", "</table>", "<tr>", "</tr>", "<td>", "</td>", "<th>", "</th>", "Product", "Status",
+              "security-advisory-content", "Sophos Firewall", " v23.0", " and earlier", "Not affected", "Fixed",
+              "no customer action required", "9" * 40, ".", "é", "\x00", "<", ">", "Overview</h2>", "<h2>"]
+    for _ in range(300):
+        page = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 80)))
+        v = monitor.vuln_from_sophos("sophos-sa-20990101-x", page[:40], page, "2099-01-09", page)
+        for _product, rng_ in v.affected:
+            assert isinstance(monitor.in_range("23.0.0.371", rng_), bool)
+        assert isinstance(monitor.advice(v, {"sophosfirewall": "23.0"}), str)
