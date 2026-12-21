@@ -32,6 +32,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from typing import Any
 
 import requests
 from defusedxml import ElementTree
@@ -672,7 +673,7 @@ def unifi_text(raw: str) -> str:
 def _unifi_models(label: str) -> list[str]:
     """'UDM, UDM-Pro and UCG-Max' -> ['UDM', 'UDM-Pro', 'UCG-Max']; 'UDB-Pro/UDB-Pro-Sector' -> both names.
     'Audio/Video Bridge' is kept whole: a '/' splits only single words or ' / '."""
-    models = []
+    models: list[str] = []
     for part in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+|\s+/\s+", label):
         part = part.strip(" .;:")
         if "/" in part and not re.search(r"\s", part):
@@ -755,7 +756,7 @@ def _unifi_block(lines: list[str]) -> dict:
 
     affected = [(line, parse_unifi_affected(line)) for line in parts["affected"]]
     mitigations = [(line, parse_unifi_mitigation(line)) for line in parts["mitigation"]]
-    known = [(line, mit) for line, mit in mitigations if mit]
+    known: list[tuple[str, tuple[str, list[str], str]]] = [(line, mit) for line, mit in mitigations if mit]
     positional = len(affected) == len(mitigations)
     fixes = []
     for i, (_line, aff) in enumerate(affected):
@@ -765,7 +766,8 @@ def _unifi_block(lines: list[str]) -> dict:
         for model in models:
             key = norm_product(model)
             if positional:
-                chosen = [mitigations[i]] if mitigations[i][1] else []
+                text_i, parsed_i = mitigations[i]
+                chosen = [(text_i, parsed_i)] if parsed_i else []
             else:
                 chosen = [x for x in known if key in {norm_product(n) for n in x[1][1]}][:1] or known
             for text, mit in chosen:
@@ -1171,7 +1173,7 @@ def parse_severity(cve_item: dict) -> tuple[str, float]:
 
 def cpe_matches(cve_item: dict) -> list[dict]:
     """Every cpeMatch entry of an NVD 2.0 item (configurations[].nodes[].cpeMatch[])."""
-    out = []
+    out: list[dict] = []
     for config in cve_item.get("cve", {}).get("configurations", []):
         for node in config.get("nodes", []):
             out.extend(m for m in node.get("cpeMatch", []) if m.get("criteria"))
@@ -1307,7 +1309,7 @@ def fetch_epss(cve_ids: list[str], session=requests, sleep=None) -> dict[str, tu
 
 
 # ── Alerts ────────────────────────────────────────────────────────────────────
-TEXTS = {
+TEXTS: dict[str, dict[str, Any]] = {
     "en": {
         "sev": {"CRITICAL": "CRITICAL", "HIGH": "HIGH", "MEDIUM": "MEDIUM", "LOW": "LOW", "UNKNOWN": "NOT SCORED"},
         "exploited": "ACTIVELY EXPLOITED (CISA KEV)",

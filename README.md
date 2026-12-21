@@ -140,7 +140,8 @@ cd fortinet-security-monitor
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
 ruff check .
-pytest
+mypy
+pytest --cov
 ```
 
 Tests use fake NVD, EPSS and Discord responses; they never call the network.
