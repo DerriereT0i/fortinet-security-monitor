@@ -25,6 +25,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   The configurator has the matching field.
 - Tests run on Python 3.10, 3.12, 3.13, 3.14 and 3.15, with a minimum test coverage and type checking (mypy).
 
+### Changed
+- The signature at the bottom of Discord alerts names the vendor of the advisory ("Fortinet Security Monitor",
+  "Ubiquiti Security Monitor", "Synology Security Monitor") instead of always "Fortinet Security Monitor".
+
 ### Fixed
 - **No more duplicate alerts when one channel fails**: if Discord delivers and Apprise or WhatsApp fails (or the
   other way round), the advisory is remembered and only the failed channel is retried on the next run, while the

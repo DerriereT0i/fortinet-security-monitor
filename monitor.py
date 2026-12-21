@@ -1650,6 +1650,7 @@ TEXTS: dict[str, dict[str, Any]] = {
     },
 }
 
+FOOTER = "{} Security Monitor"  # alert signature, with the vendor(s) of the advisory: 'Synology Security Monitor'
 SOURCE_NAMES = {"nvd": "NVD", "cisa-kev": "CISA KEV", "cve.org": "CVE.org"}  # + each vendor's source_name
 
 
@@ -1764,7 +1765,7 @@ def build_alert(vuln: Vuln, epss: tuple[float, float] | None = None, version: st
         "description": _truncate("\n\n".join(x for x in (banner, desc, what) if x), 4096),
         "color": 0x8B0000 if vuln.kev else SEVERITY_COLOR.get(vuln.severity, 0x808080),
         "fields": fields,
-        "footer": {"text": "Fortinet Security Monitor"},
+        "footer": {"text": FOOTER.format(vendor.name)},
         "timestamp": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
 
@@ -1812,7 +1813,7 @@ def build_digest(items: list[tuple[Vuln, str]], lang: str = "en", now: datetime 
         "title": title,
         "description": _truncate("\n".join(lines), 4096),
         "color": SEVERITY_COLOR.get(worst, 0x808080),
-        "footer": {"text": "Fortinet Security Monitor"},
+        "footer": {"text": FOOTER.format(vendor_names(vendors) if vendors else get_vendor("").name)},
         "timestamp": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     return Alert(title=title, body="\n".join(lines), embed=embed)

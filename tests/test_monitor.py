@@ -775,7 +775,7 @@ def test_build_alert_names_the_vendor_source(acme):
     links = {f["name"]: f["value"] for f in embed["fields"]}["Links"]
     assert embed["author"]["name"] == "Acme PSIRT · ACME-1"
     assert "[Acme advisory](https://acme.example.invalid/ACME-1)" in links
-    assert embed["footer"]["text"] == "Fortinet Security Monitor"
+    assert embed["footer"]["text"] == "Acme Security Monitor"
     fr = monitor.build_alert(v, now=NOW, lang="fr").embed
     assert "[Avis Acme](" in {f["name"]: f["value"] for f in fr["fields"]}["Liens"]
 
@@ -796,6 +796,12 @@ def test_build_digest_titles_per_vendor(acme):
     assert (monitor.build_digest([fortinet, other], lang="fr", now=NOW).title
             == "📋 2 nouveaux avis de sécurité (Fortinet & Acme)")
     assert monitor.build_digest([fortinet], lang="fr", now=NOW).title == "📋 1 nouveaux avis Fortinet"
+    # The signature names the vendor(s) of the advisories.
+    assert monitor.build_digest([fortinet], now=NOW).embed["footer"]["text"] == "Fortinet Security Monitor"
+    assert monitor.build_digest([other], now=NOW).embed["footer"]["text"] == "Acme Security Monitor"
+    assert (monitor.build_digest([fortinet, other], now=NOW).embed["footer"]["text"]
+            == "Fortinet & Acme Security Monitor")
+    assert monitor.build_alert(fortinet[0], now=NOW).embed["footer"]["text"] == "Fortinet Security Monitor"
 
 
 @pytest.mark.parametrize("vendors,lang,expected", [
@@ -1238,7 +1244,7 @@ def test_build_alert_unifi():
     fields = {f["name"]: f["value"] for f in embed["fields"]}
     assert embed["author"]["name"] == "Ubiquiti Security Advisories · UI-SAB-999/CVE-2099-1001"
     assert f"[Ubiquiti bulletin]({UNIFI_LINK.format(999)})" in fields["Links"]
-    assert embed["footer"]["text"] == "Fortinet Security Monitor"
+    assert embed["footer"]["text"] == "Ubiquiti Security Monitor"
     assert alert.title == "\U0001f534 CRITICAL · UniFi Network application — Command Injection (Bulletin 999)"
     assert "Upgrade UniFi Network application 9.0.114 → **9.0.118** or later" in embed["description"]
     assert fields["CVE"] == "CVE-2099-1001, CVE-2099-1003"
@@ -1895,6 +1901,7 @@ def test_build_alert_synology(cfg):
     alert = monitor.build_alert(v, version="affected", now=NOW, lang="fr", installed={"dsm": "7.2.1-69057-2"})
     assert alert.title == "🔴 CRITIQUE · DSM — Synology-SA-99:03"
     assert alert.embed["author"]["name"] == "Synology Security Advisories · Synology-SA-99:03"
+    assert alert.embed["footer"]["text"] == "Synology Security Monitor"
     assert "[Avis Synology](https://www.synology.com/en-global/support/security/Synology_SA_99_03)" in \
         alert.embed["fields"][-1]["value"]
     assert "DSM 7.2.1-69057-2 touchée" in alert.body and "**7.2.1-69057-14**" in alert.body
