@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-21
+
 ### Added
 - **Synology support** as an optional vendor: `VENDORS=fortinet,synology` (or any combination with `unifi`). Reads
   Synology's Product Security Advisory feed and each advisory page: affected systems and packages, fixed version of
@@ -34,6 +36,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A malformed CVSS score, CISA KEV catalog, CVE.org record or NVD item no longer stops the run: the bad entry is
   skipped with a warning.
 - Discord messages are retried on HTTP 5xx errors, and the EPSS lookup is retried like the other sources.
+
+### Security
+- No known vulnerability is fixed in this release, so there is no CVE to report.
+  The new Synology source is read over HTTPS only, like every other source, and the address of each advisory page
+  is built from the advisory number, never taken from the feed.
 
 ## [1.3.0] - 2026-12-20
 

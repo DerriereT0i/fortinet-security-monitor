@@ -39,7 +39,7 @@ from typing import Any
 import requests
 from defusedxml import ElementTree
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 FORTIGUARD_RSS_URL = "https://filestore.fortinet.com/fortiguard/rss/ir.xml"
 CSAF_LINK_TAG = "{https://fortiguard.fortinet.com/rss/ns/csaf}link"
