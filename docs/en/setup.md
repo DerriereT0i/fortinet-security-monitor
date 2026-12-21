@@ -20,7 +20,7 @@ Prefer filling in a form? The [configurator](../configurator.html) writes the se
 Twice a day (or at the interval you choose), the bot:
 
 1. reads **Fortinet's own security advisories** (FortiGuard PSIRT feed and its machine-readable CSAF files)
-   and, if you add it, **Ubiquiti's security bulletins** for UniFi; if a feed is unreachable it falls back to
+   and, if you add them, **Ubiquiti's security bulletins** for UniFi and **Synology's security advisories**; if a feed is unreachable it falls back to
    the NVD database;
 2. keeps only the advisories about **your products**, **your versions** and the **severity** you chose;
 3. adds two signals: **known exploited** (CISA KEV catalog) and **EPSS**, the probability of exploitation in the next 30 days;
@@ -80,8 +80,8 @@ Set these as **Variables** on GitHub, or in your `.env` file.
 
 | Setting | Example | What it does |
 |---|---|---|
-| `VENDORS` | `fortinet,unifi` | Vendors you use: `fortinet` (default), `unifi`, or both. |
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Products you care about. Default: the main Fortinet products and every UniFi product. Each name counts for its own vendor. |
+| `VENDORS` | `fortinet,unifi` | Vendors you use, comma-separated: `fortinet` (default), `unifi`, `synology`. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Products you care about. Default: the main Fortinet products and every UniFi and Synology product. Each name counts for its own vendor. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Your versions. An advisory that does not affect them is skipped. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Exploited vulnerabilities (KEV) are always sent. |
 | `ALERT_LANGUAGE` | `fr` | Language of the alerts: `en` (default) or `fr`. |
@@ -101,6 +101,12 @@ Cloud Gateway, Cloud Key…), write its model and its **UniFi OS** version, show
 Updates*: for example `UDM-Pro=5.1.20` or `UCG-Max=5.1.20`. For an application, write its name as in the bulletins:
 `UniFi Network Application=9.0.114` (`UniFi Network=9.0.114` is also accepted), `UniFi Protect Application=7.1.87`…
 Bulletins that only name a family ("Dream Machines", "Cloud Gateways") also reach the models of that family.
+
+**Synology.** Add `synology` to `VENDORS` (for example `VENDORS=fortinet,synology`). For the system, write the full
+version shown in *Control Panel → Info Center*, with the update number after a hyphen: "DSM 7.2.2-72806 Update 3"
+becomes `DSM=7.2.2-72806-3` (same idea for `SRM` and `BeeStation OS`). For a package, write its name as in the
+advisories and the version shown in *Package Center*: `Hyper Backup=4.1.0-3718`, `Synology Photos=1.7.1-10015`…
+Advisories in which Synology states that none of its products is affected are not sent.
 
 > If an advisory gives no version data, it is still sent (better a message too many than a missed vulnerability).
 

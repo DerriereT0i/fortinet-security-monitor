@@ -1645,3 +1645,314 @@ def test_main_check_reports_an_invalid_configuration(monkeypatch, capsys):
     assert monitor.main(["--check"]) == 2
     out = capsys.readouterr().out
     assert "[CONFIG] MIN_SEVERITY" in out and "Configuration is valid" not in out
+
+
+# ── Synology ────────────────────────────────────────────────────────────────────────────────────
+def synology_page(rows, details=()):
+    """An advisory page: rows = (product, severity, fix cell); details = (cve, score, vector)."""
+    table = "".join(f"<tr>\n<td>{p}</td>\n<td>{sev}</td>\n<td>{fix}</td>\n</tr>" for p, sev, fix in rows)
+    detail = "".join(
+        f"<li><p>{cve}</p><ul><li>Severity: Important</li><li>CVSS3 Base Score: {score}</li>"
+        f'<li>CVSS3 Vector: <a href="https://www.first.org/cvss/calculator/3.1#{vector}">{vector}</a></li></ul></li>'
+        for cve, score, vector in details)
+    return (f"<html><body><p><strong>Abstract</strong></p><p><strong>Affected Products</strong>\n<table><thead><tr>"
+            f"<th>Product</th><th>Severity</th><th>Fixed Release Availability</th></tr></thead><tbody>{table}"
+            f"</tbody></table></p><p><strong>Detail</strong></p><ul>{detail}</ul><p><strong>Revision</strong>"
+            f"<table><tr><td>1</td><td>2099-01-08</td><td>Initial public release.</td></tr></table></p></body></html>")
+
+
+def synology_rss(items):
+    body = "".join(
+        f"<item><title>{title}</title><link>https://www.synology.com/en-global/support/security/{slug}</link>"
+        f"<description><![CDATA[{desc}\n\n]]></description><pubDate>{date}</pubDate></item>"
+        for title, slug, desc, date in items)
+    return f'<?xml version="1.0" encoding="utf-8" ?><rss version="2.0"><channel>{body}</channel></rss>'.encode()
+
+
+SYN_DSM_PAGE = synology_page([
+    ("APM 1.2", "Not affected", "N/A"),
+    ("DSM 7.3", "Critical", "Upgrade to 7.3.2-86009-6 or above."),
+    ("DSM 7.2.2", "Critical",
+     "Upgrade to 7.2.2-72806-11 or above.(Upgrading to 7.3.2-86009-6 or above is recommended)."),
+    ("DSM 7.2.1", "Critical", "Upgrade to 7.2.1-69057-14 or above."),
+    ("DSM 7.1", "Critical", "Ongoing"),
+    ("DSM 6.2", "Not affected", "N/A"),
+    ("SRM 1.3", "Not affected", "N/A"),
+], [("CVE-2099-0501", "9.8", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"),
+    ("CVE-2099-0502", "6.5", "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N")])
+
+SYN_PACKAGE_PAGE = synology_page([
+    ("Example Backup for DSM 7.3", "Important", "Upgrade to 3.2.1-1259 or above."),
+    ("Example Backup for DSM 7.2", "Important", "Upgrade to 3.2.1-1259 or above."),
+    ("Example Backup for DSM 7.1", "Important", "Upgrade to 3.1.2-1025 or above."),
+    ("Example Backup for DSM 6.2", "Important", "Upgrade to 2.1.5-0744 or above."),
+    ("Example Backup for SRM 1.3", "Not affected", "N/A"),
+])
+
+SYN_NOT_AFFECTED_PAGE = synology_page([("DSM 7.3", "Not affected", "N/A"), ("SRM 1.3", "Not affected", "N/A")],
+                                      [("CVE-2099-0520", "8.1", "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H")])
+
+SYN_RSS = synology_rss([
+    ("Synology-SA-99:03 DSM", "Synology_SA_99_03",
+     "Synology has released a security update to address vulnerabilities:\n\nCVE-2099-0501 allows remote attackers "
+     "to execute arbitrary code.", "Fri, 09 Jan 2099 10:00:00 +0800"),
+    ("Synology-SA-99:02 Example Backup", "Synology_SA_99_02",
+     "A vulnerability allows remote authenticated users to read arbitrary files via Example Backup.",
+     "Thu, 08 Jan 2099 10:00:00 +0800"),
+    ("Synology-SA-99:01 OpenSSH (example)", "Synology_SA_99_01", "CVE-2099-0520 does not affect Synology products.",
+     "Thu, 08 Jan 2099 09:00:00 +0800"),
+    ("Synology-SA-98:40 DSM", "Synology_SA_98_40", "Old advisory.", "Mon, 01 Dec 2098 10:00:00 +0800"),
+    ("Important Information Regarding Example Vulnerability", "Important_Information", "No number.",
+     "Fri, 09 Jan 2099 11:00:00 +0800"),
+    ("Synology-SA-99:04 Broken date", "Synology_SA_99_04", "No date.", "not a date"),
+])
+
+
+def synology_routes(**kwargs):
+    r = routes(**kwargs)
+    r[monitor.SYNOLOGY_RSS_URL] = FakeResponse(content=SYN_RSS)
+    for number, page in (("03", SYN_DSM_PAGE), ("02", SYN_PACKAGE_PAGE), ("01", SYN_NOT_AFFECTED_PAGE)):
+        r[monitor.SYNOLOGY_ADVISORY_URL.format("99", number)] = FakeResponse(content=page.encode())
+    return r
+
+
+def synology_vulns(cfg):
+    cfg.vendors = ["synology"]
+    return {v.id: v for v in monitor.fetch_synology(cfg, now=NOW, session=FakeSession(synology_routes()))}
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("DSM 7.2.2", ("DSM", "7.2.2")),
+    ("DSM Enterprise 1.0", ("DSM Enterprise", "1.0")),
+    ("BeeStation OS 1.5", ("BeeStation OS", "1.5")),
+    ("DSM 7.2[1]", ("DSM", "7.2")),
+    ("Node.js v22", ("Node.js", "22")),
+    ("Synology Photos for DSM 7.2", ("Synology Photos", "")),
+    ("Active Backup for Business for DSM 7.2.2", ("Active Backup for Business", "")),
+    ("Safe Access for SRM 1.3", ("Safe Access", "")),
+    ("BeeDrive for desktop", ("BeeDrive for desktop", "")),
+    ("  Hyper   Backup ", ("Hyper Backup", "")),
+    ("", ("", "")),
+])
+def test_parse_synology_product(name, expected):
+    assert monitor.parse_synology_product(name) == expected
+
+
+def test_synology_rows_reads_the_affected_products_table():
+    rows = monitor.synology_rows(SYN_DSM_PAGE)
+    assert [(r["name"], r["affected"], r["severity"], r["fixed"]) for r in rows] == [
+        ("APM 1.2", False, "UNKNOWN", []),
+        ("DSM 7.3", True, "CRITICAL", ["7.3.2-86009-6"]),
+        ("DSM 7.2.2", True, "CRITICAL", ["7.2.2-72806-11"]),  # the recommended upgrade is not the fix
+        ("DSM 7.2.1", True, "CRITICAL", ["7.2.1-69057-14"]),
+        ("DSM 7.1", True, "CRITICAL", []),
+        ("DSM 6.2", False, "UNKNOWN", []),
+        ("SRM 1.3", False, "UNKNOWN", []),
+    ]
+    assert monitor.synology_rows("") == [] and monitor.synology_rows("<table><tr><td>x</td></tr></table>") == []
+    # The revision table that follows is never read as products.
+    assert all(r["name"] != "1" for r in rows)
+
+
+@pytest.mark.parametrize("cell,expected", [
+    ("Upgrade to 7.2-64570-4 or above.", ["7.2-64570-4"]),
+    ("Upgrade to DSM 7.2-64561 or above.", ["7.2-64561"]),
+    ("Upgrade to 7.2.1-69057-6 or 7.2.2-72806-1 or above.", ["7.2.1-69057-6", "7.2.2-72806-1"]),
+    ("Upgrade to 3.2.1-1259 or above. (DSM 7.2 or above) Upgrade to 3.1.2-1025 or above. (DSM 7.1)",
+     ["3.2.1-1259", "3.1.2-1025"]),
+    ("Will not fix", []), ("Ongoing", []), ("N/A", []),
+    ("No fix will be provided as this version has reached end of life.", []),
+])
+def test_synology_rows_fixed_versions(cell, expected):
+    rows = monitor.synology_rows(synology_page([("DSM 7.2", "Important", cell)]))
+    assert rows[0]["fixed"] == expected
+
+
+def test_synology_affected_system_rows(cfg):
+    v = synology_vulns(cfg)["Synology-SA-99:03"]
+    assert v.products == ["DSM"] and v.title == ""  # the advisory name is the product: not repeated
+    assert v.score == 9.8 and v.severity == "CRITICAL"
+    assert v.cvss_vector == "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+    assert v.cves == ["CVE-2099-0501", "CVE-2099-0502"]
+    assert v.advisory == ("Synology-SA-99:03", monitor.SYNOLOGY_ADVISORY_URL.format("99", "03"))
+    for version, expected in [
+        ("7.3.2-86009-5", "affected"), ("7.3.2-86009-6", "not_affected"), ("7.3.1-80000", "affected"),
+        ("7.2.2-72806-10", "affected"), ("7.2.2-72806-11", "not_affected"),
+        ("7.2.1-69057-13", "affected"), ("7.2.1-69057-14", "not_affected"),
+        ("7.1.1-42962-9", "affected"),       # no fix yet for this branch: every 7.1 version
+        ("6.2.4-25556-8", "not_affected"),   # stated as not affected, and nothing older is assumed affected
+        ("7.4.1-90080", "not_affected"),     # newer than every listed branch
+    ]:
+        assert monitor.version_status(v, {"dsm": version}) == expected, version
+    assert monitor.version_status(v, {"srm": "1.3.1-9346"}) == "unknown"  # SRM is not affected: no range for it
+
+
+def test_synology_affected_versions_older_than_every_listed_branch():
+    rows = monitor.synology_rows(synology_page([("DSM 7.3", "Important", "Upgrade to 7.3.2-86009-6 or above.")]))
+    _products, affected, _fixes = monitor.synology_affected(rows)
+    v = Vuln(id="x", affected=affected)
+    assert monitor.version_status(v, {"dsm": "7.1.1-42962-9"}) == "affected"
+    assert monitor.version_status(v, {"dsm": "7.3.2-86009-6"}) == "not_affected"
+
+
+def test_synology_affected_package_rows(cfg):
+    v = synology_vulns(cfg)["Synology-SA-99:02"]
+    assert v.products == ["Example Backup"] and v.title == ""
+    assert v.score == 0.0 and v.severity == "HIGH"  # no CVSS on the page: Synology's "Important"
+    for version, expected in [
+        ("3.2.1-1258", "affected"), ("3.2.1-1259", "not_affected"), ("3.2.0-1200", "affected"),
+        ("3.1.2-1024", "affected"), ("3.1.2-1025", "not_affected"), ("3.1.9-2000", "not_affected"),
+        ("2.1.5-0743", "affected"), ("2.1.5-0744", "not_affected"), ("1.0.0-0001", "affected"),
+        ("3.0.4-0900", "affected"),   # a branch with no fix of its own: below the next fix
+        ("4.0.0-2000", "not_affected"),
+    ]:
+        assert monitor.version_status(v, {"examplebackup": version}) == expected, version
+    assert [(f["branch"], f["fixed"]) for f in v.fixes] == [("2.1", "2.1.5-0744"), ("3.1", "3.1.2-1025"),
+                                                            ("3.2", "3.2.1-1259")]
+
+
+def test_synology_package_without_any_fix_affects_every_version():
+    rows = monitor.synology_rows(synology_page([("Example Backup for DSM 7.2", "Moderate", "Will not fix")]))
+    products, affected, fixes = monitor.synology_affected(rows)
+    assert products == ["Example Backup"] and affected == [("examplebackup", {"all": True})]
+    assert fixes[0]["fixed"] is None
+
+
+def test_fetch_synology_window_skips_and_page_address(cfg, capsys):
+    cfg.vendors = ["synology"]
+    session = FakeSession(synology_routes())
+    vulns = monitor.fetch_synology(cfg, now=NOW, session=session)
+    assert [v.id for v in vulns] == ["Synology-SA-99:03", "Synology-SA-99:02"]
+    out = capsys.readouterr().out
+    assert "[SKIP] Synology-SA-99:01: Synology states that none of its products is affected" in out
+    assert "has no advisory number, skipped" in out
+    fetched = [url for url, _ in session.gets]
+    assert monitor.SYNOLOGY_ADVISORY_URL.format("98", "40") not in fetched  # outside the window: page not read
+    assert all(u == monitor.SYNOLOGY_RSS_URL or u.startswith("https://www.synology.com/en-global/support/security/")
+               for u in fetched)
+
+
+def test_fetch_synology_never_fetches_an_address_taken_from_the_feed(cfg):
+    feed = synology_rss([("Synology-SA-99:03 DSM", "Synology_SA_99_03", "x", "Fri, 09 Jan 2099 10:00:00 +0800")])
+    feed = feed.replace(b"https://www.synology.com/en-global/support/security/Synology_SA_99_03",
+                        b"https://attacker.example.invalid/Synology_SA_99_03")
+    r = synology_routes()
+    r[monitor.SYNOLOGY_RSS_URL] = FakeResponse(content=feed)
+    session = FakeSession(r)
+    vulns = monitor.fetch_synology(cfg, now=NOW, session=session)
+    assert not any("attacker" in url for url, _ in session.gets)
+    assert vulns[0].advisory[1] == monitor.SYNOLOGY_ADVISORY_URL.format("99", "03")
+
+
+def test_fetch_synology_page_unavailable_keeps_the_rss_text_and_no_severity(cfg, capsys):
+    r = synology_routes()
+    r[monitor.SYNOLOGY_ADVISORY_URL.format("99", "03")] = FakeResponse(404)
+    vulns = {v.id: v for v in monitor.fetch_synology(cfg, now=NOW, session=FakeSession(r))}
+    v = vulns["Synology-SA-99:03"]
+    assert v.severity == "UNKNOWN" and v.products == ["DSM"] and v.cves == ["CVE-2099-0501"] and v.affected == []
+    assert "using the RSS text" in capsys.readouterr().out
+
+
+def test_fetch_synology_invalid_xml(cfg):
+    session = FakeSession({monitor.SYNOLOGY_RSS_URL: FakeResponse(content=b"<rss><channel>")})
+    with pytest.raises(monitor.SourceError, match="Synology RSS is not valid XML"):
+        monitor.fetch_synology(cfg, now=NOW, session=session)
+
+
+def test_synology_title_kept_when_it_says_more_than_the_products():
+    page = synology_page([("DSM 7.3", "Important", "Upgrade to 7.3.2-86009-6 or above.")])
+    v = monitor.vuln_from_synology("Synology-SA-99:05", "Example2Root", "https://x.invalid", "text", "2099-01-09",
+                                   page)
+    assert v.title == "Example2Root"
+    v = monitor.vuln_from_synology("Synology-SA-99:06", "DSM (EXAMPLE 2099)", "https://x.invalid", "t", "2099-01-09",
+                                   page)
+    assert v.title == ""
+
+
+def test_synology_installed_versions_aliases_and_owner():
+    assert monitor.parse_installed_versions("DSM=7.2.2-72806-3, DiskStation Manager=7.3, SRM=1.3.1-9346") == {
+        "dsm": "7.3", "srm": "1.3.1-9346"}
+    with pytest.raises(ConfigError):
+        monitor.parse_installed_versions("DSM=7.2.2-72806 Update 3")
+    assert monitor.product_owner("DSM") == "synology" and monitor.product_owner("Synology Photos") == "synology"
+    assert monitor.product_owner("Hyper Backup") == "synology" and monitor.product_owner("FortiOS") == "fortinet"
+    assert monitor.product_owner("UniFi OS Server") == "unifi" and monitor.product_owner("Mail Station") is None
+    assert monitor.norm_product("DiskStation Manager (DSM)") == "dsm"
+    assert Config.from_env({"DRY_RUN": "true", "VENDORS": "Fortinet, Synology"}).vendors == ["fortinet", "synology"]
+
+
+@pytest.mark.parametrize("installed,lang,expected", [
+    ({"dsm": "7.2.2-72806-10"}, "en", "Upgrade DSM 7.2.2-72806-10 → **7.2.2-72806-11** or later"),
+    ({"dsm": "7.2.2-72806-10"}, "fr", "Mettre à jour DSM 7.2.2-72806-10 → **7.2.2-72806-11** ou plus récent"),
+    ({}, "en", "DSM 7.3 → 7.3.2-86009-6; DSM 7.2.2 → 7.2.2-72806-11; DSM 7.2.1 → 7.2.1-69057-14"),
+])
+def test_synology_advice(cfg, installed, lang, expected):
+    assert monitor.advice(synology_vulns(cfg)["Synology-SA-99:03"], installed, lang) == expected
+
+
+def test_build_alert_synology(cfg):
+    v = synology_vulns(cfg)["Synology-SA-99:03"]
+    alert = monitor.build_alert(v, version="affected", now=NOW, lang="fr", installed={"dsm": "7.2.1-69057-2"})
+    assert alert.title == "🔴 CRITIQUE · DSM — Synology-SA-99:03"
+    assert alert.embed["author"]["name"] == "Synology Security Advisories · Synology-SA-99:03"
+    assert "[Avis Synology](https://www.synology.com/en-global/support/security/Synology_SA_99_03)" in \
+        alert.embed["fields"][-1]["value"]
+    assert "DSM 7.2.1-69057-2 touchée" in alert.body and "**7.2.1-69057-14**" in alert.body
+
+
+def test_run_synology_filters_on_installed_versions_and_products(cfg):
+    cfg.vendors = ["synology"]
+    cfg.installed_versions = {"dsm": "7.3.2-86009-6", "examplebackup": "3.2.0-1200"}
+    session = FakeSession(synology_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    titles = embeds(session)
+    assert len(titles) == 1 and "Synology-SA-99:02" in titles[0]  # DSM is up to date, the package is not
+
+    cfg.installed_versions, cfg.products = {}, ["Example Backup"]
+    cfg.seen_file += ".2"
+    session = FakeSession(synology_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    titles = embeds(session)
+    assert len(titles) == 1 and "Synology-SA-99:02" in titles[0]
+
+
+def test_collect_fortinet_unifi_and_synology(cfg):
+    cfg.vendors = ["fortinet", "unifi", "synology"]
+    r = synology_routes()
+    r[monitor.UBIQUITI_RSS_URL] = FakeResponse(content=unifi_rss([]))
+    vulns = monitor.collect(cfg, now=NOW, session=FakeSession(r))
+    assert {v.vendor for v in vulns} == {"fortinet", "synology"}
+    assert {v.source for v in vulns if v.vendor == "synology"} == {"synology"}
+
+
+def test_collect_synology_falls_back_to_nvd(cfg):
+    cfg.vendors = ["synology"]
+    item = make_nvd_item(cve_id="CVE-2099-0530", desc="A flaw in Synology DiskStation Manager (DSM) before 7.3.2.")
+    item["cve"]["references"] = [{"url": "https://www.synology.com/en-global/security/advisory/Synology_SA_99_07"}]
+    session = FakeSession({monitor.SYNOLOGY_RSS_URL: requests.ConnectionError("down"),
+                           monitor.NVD_URL: FakeResponse(payload={"totalResults": 1, "vulnerabilities": [item]})})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    assert [(v.id, v.vendor, v.source) for v in vulns] == [("CVE-2099-0530", "synology", "nvd")]
+    assert vulns[0].advisory[1] == "https://www.synology.com/en-global/security/advisory/Synology_SA_99_07"
+    assert session.gets[-1][1]["keywordSearch"] == "synology"
+
+
+def test_fetch_kev_synology():
+    feed = kev_feed(("CVE-2099-0540", "Synology", "2099-01-09"), ("CVE-2099-0001", "Fortinet", "2099-01-09"))
+    kev = monitor.fetch_kev(session=FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)}), vendors=["synology"])
+    assert list(kev) == ["CVE-2099-0540"] and kev["CVE-2099-0540"]["vendor"] == "synology"
+
+
+def test_synology_parsers_mini_fuzz():
+    import random
+    rng = random.Random(2099)
+    pieces = ["<table>", "</table>", "<tr>", "</tr>", "<td>", "</td>", "Affected Products", "DSM 7.2", " for DSM 7.",
+              "Upgrade to ", "7.2.2-72806-3", " or above.", " or ", "Not affected", "Critical", "9" * 40, ".", "-",
+              "CVSS3 Base Score: ", "99.9", "CVE-2099-0001", "\x00", "é", "<", ">", "&amp;", "[1]", "v"]
+    for _ in range(400):
+        page = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 60)))
+        v = monitor.vuln_from_synology("Synology-SA-99:99", page[:30], "https://x.invalid", page, "2099-01-09", page)
+        assert 0.0 <= v.score <= 10.0
+        for _product, rng_ in v.affected:
+            assert isinstance(monitor.in_range("7.2.2-72806-3", rng_), bool)
+        assert isinstance(monitor.advice(v, {"dsm": "7.2.2-72806-3"}), str)

@@ -50,6 +50,15 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 (name required by Atheris)
     mitigation = monitor.parse_unifi_mitigation(range_text)
     assert mitigation is None or isinstance(mitigation[2], str)
 
+    # Synology advisories: product names, the 'Affected Products' table of a page, and the resulting ranges.
+    product, branch = monitor.parse_synology_product(range_text)
+    assert isinstance(product, str) and isinstance(branch, str)
+    vuln = monitor.vuln_from_synology("Synology-SA-99:99", range_text, "https://example.invalid", rest, "2099-01-01",
+                                      rest)
+    assert 0.0 <= vuln.score <= 10.0
+    for _product, synology_rng in vuln.affected:
+        assert isinstance(monitor.in_range(version, synology_rng), bool)
+
 
 def main() -> None:
     atheris.Setup(sys.argv, TestOneInput)

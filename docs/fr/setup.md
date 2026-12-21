@@ -20,7 +20,7 @@ Vous préférez remplir un formulaire ? Le [configurateur](../configurator.html)
 Deux fois par jour (ou à l'intervalle choisi), le bot :
 
 1. lit **les avis de sécurité de Fortinet** (flux PSIRT de FortiGuard et ses fichiers CSAF lisibles par machine)
-   et, si vous l'ajoutez, **les bulletins de sécurité d'Ubiquiti** pour UniFi ; si un flux ne répond pas, il passe
+   et, si vous les ajoutez, **les bulletins de sécurité d'Ubiquiti** pour UniFi et **les avis de sécurité de Synology** ; si un flux ne répond pas, il passe
    par la base NVD ;
 2. ne garde que les avis qui concernent **vos produits**, **vos versions** et la **sévérité** choisie ;
 3. ajoute deux indicateurs : **vulnérabilité exploitée** (catalogue KEV de la CISA) et **EPSS**, la probabilité d'exploitation dans les 30 jours ;
@@ -80,8 +80,8 @@ Créez ces réglages comme **Variables** sur GitHub, ou dans votre fichier `.env
 
 | Réglage | Exemple | Effet |
 |---|---|---|
-| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez : `fortinet` (par défaut), `unifi`, ou les deux. |
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet et tous les produits UniFi. Chaque nom compte pour son propre éditeur. |
+| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez, séparés par des virgules : `fortinet` (par défaut), `unifi`, `synology`. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet et tous les produits UniFi et Synology. Chaque nom compte pour son propre éditeur. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Vos versions. Un avis qui ne les touche pas est ignoré. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` ou `CRITICAL`. Les vulnérabilités exploitées (KEV) sont toujours envoyées. |
 | `ALERT_LANGUAGE` | `fr` | Langue des alertes : `en` (par défaut) ou `fr`. |
@@ -101,6 +101,13 @@ Cloud Gateway, Cloud Key…), écrivez son modèle et sa version d'**UniFi OS**,
 Updates* : par exemple `UDM-Pro=5.1.20` ou `UCG-Max=5.1.20`. Pour une application, écrivez son nom comme dans les bulletins :
 `UniFi Network Application=9.0.114` (`UniFi Network=9.0.114` est aussi accepté), `UniFi Protect Application=7.1.87`…
 Les bulletins qui ne citent qu'une famille (« Dream Machines », « Cloud Gateways ») concernent aussi les modèles de cette famille.
+
+**Synology.** Ajoutez `synology` à `VENDORS` (par exemple `VENDORS=fortinet,synology`). Pour le système, écrivez la
+version complète affichée dans *Panneau de configuration → Centre d'infos*, avec le numéro de mise à jour après un
+tiret : « DSM 7.2.2-72806 Update 3 » s'écrit `DSM=7.2.2-72806-3` (même principe pour `SRM` et `BeeStation OS`). Pour
+un paquet, écrivez son nom comme dans les avis et la version affichée dans le *Centre de paquets* :
+`Hyper Backup=4.1.0-3718`, `Synology Photos=1.7.1-10015`…
+Les avis où Synology indique qu'aucun de ses produits n'est touché ne sont pas envoyés.
 
 > Si un avis ne donne aucune information de version, il est quand même envoyé (mieux vaut un message de trop qu'une faille manquée).
 

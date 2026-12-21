@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
+- **Synology support** as an optional vendor: `VENDORS=fortinet,synology` (or any combination with `unifi`). Reads
+  Synology's Product Security Advisory feed and each advisory page: affected systems and packages, fixed version of
+  each branch, CVSS score and vector, CVEs. One alert per advisory (IDs such as `Synology-SA-26:24`); advisories in
+  which Synology states that none of its products is affected are skipped. CISA KEV entries of vendor Synology and
+  the NVD fallback are covered too.
+- `INSTALLED_VERSIONS` accepts versions with hyphens, as Synology writes them (`DSM=7.2.2-72806-3`,
+  `Hyper Backup=4.1.0-3718`).
+- Help site and configurator: Synology as a vendor, with its products and versions. Fuzzing extended to the
+  Synology parsers.
 - `fortinet-monitor --check` validates the configuration and prints a summary without any secret (nothing is
   fetched or sent; exit code `0` valid, `2` invalid). `--version` prints the version.
 - `SEEN_RETENTION_DAYS` (default `365`): notified IDs older than this are removed from `seen_cves.json`, so the

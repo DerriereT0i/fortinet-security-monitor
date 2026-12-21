@@ -8,7 +8,8 @@
 
 A small Python bot that watches **Fortinet's own security advisories** (FortiGuard PSIRT) for
 new vulnerabilities in FortiOS, FortiGate, FortiProxy, FortiWeb… and, optionally, **Ubiquiti UniFi**
-security bulletins (UniFi Network, UniFi OS, Dream Machines, gateways…). It sends an alert to
+security bulletins (UniFi Network, UniFi OS, Dream Machines, gateways…) and **Synology** security advisories
+(DSM, SRM, BeeStation, packages). It sends an alert to
 **Discord**, **WhatsApp**, e-mail, Telegram, ntfy, Slack, Teams, Home Assistant and many more.
 It runs for free on a GitHub Actions schedule, in Docker, or as a Python command.
 
@@ -16,11 +17,13 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
 · [Guide en français](https://derrieret0i.github.io/fortinet-security-monitor/fr/setup.html)
 · [Configurator](https://derrieret0i.github.io/fortinet-security-monitor/configurator.html)** (fill in a form, copy the settings)
 
-> **Not affiliated with Fortinet or Ubiquiti.** This is an independent community project. Fortinet,
+> **Not affiliated with Fortinet, Ubiquiti or Synology.** This is an independent community project. Fortinet,
 > FortiGate, FortiOS and other product names are trademarks of Fortinet, Inc.; Ubiquiti, UniFi and
-> other product names are trademarks of Ubiquiti Inc. Always check the official
-> [FortiGuard PSIRT advisories](https://www.fortiguard.com/psirt) or
-> [Ubiquiti security bulletins](https://community.ui.com/releases?tags=security) before acting.
+> other product names are trademarks of Ubiquiti Inc.; Synology, DSM and other product names are trademarks of
+> Synology Inc. Always check the official
+> [FortiGuard PSIRT advisories](https://www.fortiguard.com/psirt),
+> [Ubiquiti security bulletins](https://community.ui.com/releases?tags=security) or
+> [Synology security advisories](https://www.synology.com/security/advisory) before acting.
 
 ## Features
 
@@ -28,6 +31,8 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
   Fortinet publishes, with the CVSS score and the exact affected versions. No waiting for NVD.
 - **Ubiquiti UniFi** as an optional second vendor (`VENDORS=fortinet,unifi`): reads Ubiquiti's official Security
   Advisory Bulletins feed, with the affected products and versions, the fixed version, CVSS and CVEs of each issue.
+- **Synology** as an optional vendor (`VENDORS=fortinet,synology`): reads Synology's Product Security Advisory feed
+  and each advisory page, with the affected systems and packages, the fixed version of each branch, CVSS and CVEs.
 - Falls back to the [NVD](https://nvd.nist.gov/) API if a vendor's feed is unreachable (or use both with `SOURCES`).
 - Filters by product, minimum severity and **your installed versions** (e.g. only alerts that affect FortiOS 7.4.3).
 - **CISA KEV** flag (known exploited vulnerability), read directly from CISA: a new alert when an already
@@ -110,12 +115,12 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 |---|---|---|
 | `DISCORD_WEBHOOK` | *(empty)* | Discord webhook URL. |
 | `NOTIFY_URLS` | *(empty)* | Space or comma separated [Apprise URLs](https://github.com/caronc/apprise/wiki), e.g. `mailtos://user:pass@example.com` or `ntfy://my-topic`. Needs the `apprise` extra (included in Docker and GitHub Actions). |
-| `VENDORS` | `fortinet` | Vendors to watch: `fortinet`, `unifi` (alias `ubiquiti`), or `fortinet,unifi`. |
-| `SOURCES` | `vendor` | `vendor` (each vendor's own feed: FortiGuard PSIRT, Ubiquiti bulletins), `nvd`, or `vendor,nvd`. NVD is used automatically for a vendor whose feed fails. `fortiguard` is still accepted as a synonym of `vendor`. |
+| `VENDORS` | `fortinet` | Vendors to watch, comma-separated: `fortinet`, `unifi` (alias `ubiquiti`), `synology`. For example `fortinet,unifi,synology`. |
+| `SOURCES` | `vendor` | `vendor` (each vendor's own feed: FortiGuard PSIRT, Ubiquiti bulletins, Synology advisories), `nvd`, or `vendor,nvd`. NVD is used automatically for a vendor whose feed fails. `fortiguard` is still accepted as a synonym of `vendor`. |
 | `CALLMEBOT_PHONE` / `CALLMEBOT_APIKEY` | *(empty)* | WhatsApp through the free [CallMeBot](https://www.callmebot.com/blog/free-api-whatsapp-messages/) gateway: your number in international format and the key CallMeBot sent you. |
 | `NVD_API_KEY` | *(empty)* | Optional NVD API key (higher rate limit). |
-| `WATCHED_PRODUCTS` | main Fortinet products; every UniFi product | Comma-separated names matched against the advisory products, description and CPE data. Each name applies to its own vendor (`FortiGate` to Fortinet, `UniFi Network Application` or `UDM-Pro` to UniFi); a vendor with no name in the list keeps its defaults. A name that belongs to no known vendor (e.g. `SSL-VPN`) applies to every vendor. |
-| `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,UniFi Network Application=9.0.114,UDM-Pro=5.1.20` (`FortiGate` is accepted as FortiOS, `UniFi Network` as UniFi Network Application). Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
+| `WATCHED_PRODUCTS` | main Fortinet products; every UniFi and Synology product | Comma-separated names matched against the advisory products, description and CPE data. Each name applies to its own vendor (`FortiGate` to Fortinet, `UniFi Network Application` or `UDM-Pro` to UniFi); a vendor with no name in the list keeps its defaults. A name that belongs to no known vendor (e.g. `SSL-VPN`) applies to every vendor. |
+| `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,UniFi Network Application=9.0.114,UDM-Pro=5.1.20,DSM=7.2.2-72806-3` (`FortiGate` is accepted as FortiOS, `UniFi Network` as UniFi Network Application). A version is numbers separated by dots or hyphens. Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
 | `MIN_SEVERITY` | `LOW` | Lowest severity to notify: `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Known exploited (KEV) vulnerabilities are always notified. |
 | `DAYS_BACK` | `3` | Look-back window in days (1 to 120). |
 | `NOTIFY_UNSCORED` | `false` | Also notify CVEs not scored yet. When `false`, they are retried on later runs. |
@@ -139,6 +144,18 @@ of affected products, with an ID such as `UI-SAB-073`. Bulletins that name a dev
 Use the names of the bulletins: application names (`UniFi Network Application`, `UniFi Protect Application`,
 `UniFi Access Application`…) for the self-hosted or console applications, the model (`UDM-Pro`, `UCG-Max`…) with its
 UniFi OS version for consoles and gateways.
+
+### Synology
+
+Add `synology` to `VENDORS` (for example `VENDORS=fortinet,synology`, or `VENDORS=synology` alone). Each advisory
+gives one alert, with an ID such as `Synology-SA-26:24`. Advisories in which Synology states that none of its
+products is affected are skipped.
+
+- **Systems** (`DSM`, `SRM`, `BeeStation OS`, `DSMUC`…): give the full version shown in *Control Panel → Info Center*,
+  with the update number after a hyphen: "DSM 7.2.2-72806 Update 3" is written `DSM=7.2.2-72806-3`.
+- **Packages**: give the name used in the advisories and the version shown in *Package Center*, for example
+  `Hyper Backup=4.1.0-3718` or `Synology Photos=1.7.1-10015`.
+- `WATCHED_PRODUCTS` takes the same names (`DSM`, `Synology Photos`…). By default every Synology product is watched.
 
 ## Development
 
@@ -164,6 +181,12 @@ Tests use fake NVD, EPSS and Discord responses; they never call the network.
 - Ubiquiti bulletins give one upper bound per release channel ("10.1.85 and earlier", "9.0.114 and earlier"):
   an installed version of an older channel that already has its fix can still be reported as affected; the
   "What to do" line then gives the right fixed version.
+- Synology advisories list packages per system version ("X for DSM 7.2: upgrade to 3.2.1-1259") without saying which
+  package versions run on which system: a package version is compared with the fix of its own major.minor branch,
+  or with the next fix when its branch has none. A version older than every branch listed in an advisory is treated
+  as affected. Synology publishes no CVSS-based severity: the alert uses the highest CVSS score of the advisory, and
+  Synology's own level (Critical, Important, Moderate, Low) when there is no score. An advisory updated later
+  (for example when a fix is released) is not announced again.
 - EPSS and KEV are informative signals, not a risk assessment of your own network.
 - Without an API key the NVD allows about 5 requests per 30 seconds; the script waits between pages.
 

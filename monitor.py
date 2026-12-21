@@ -8,7 +8,8 @@ are enriched with CISA KEV (known exploited), FIRST EPSS and the affected
 versions, filtered by product, severity and installed version, and sent to
 Discord and/or any service supported by Apprise.
 
-Several vendors can be watched through the VENDORS setting (Fortinet by default):
+Several vendors can be watched through the VENDORS setting (Fortinet by default, Ubiquiti UniFi and
+Synology as options):
 each vendor of the registry brings its official advisory source, its NVD keyword,
 its CISA KEV vendor name and its default products.
 
@@ -142,15 +143,17 @@ def norm_product(name: str) -> str:
 
 
 def parse_installed_versions(raw: str) -> dict[str, str]:
-    """Parse 'FortiOS=7.4.3, FortiProxy=7.2.1' into {'fortios': '7.4.3', 'fortiproxy': '7.2.1'}."""
+    """Parse 'FortiOS=7.4.3, FortiProxy=7.2.1' into {'fortios': '7.4.3', 'fortiproxy': '7.2.1'}.
+    A version is made of numbers separated by dots or hyphens (Synology: 7.2.2-72806-3)."""
     out = {}
     for part in raw.split(","):
         part = part.strip()
         if not part:
             continue
         name, sep, version = part.partition("=")
-        if not sep or not name.strip() or not re.fullmatch(r"[0-9]+(\.[0-9]+)*", version.strip()):
-            raise ConfigError(f"INSTALLED_VERSIONS entry must look like 'FortiOS=7.4.3', got '{part}'")
+        if not sep or not name.strip() or not re.fullmatch(r"[0-9]+([.-][0-9]+)*", version.strip()):
+            raise ConfigError(f"INSTALLED_VERSIONS entry must look like 'FortiOS=7.4.3' or 'DSM=7.2.2-72806-3', "
+                              f"got '{part}'")
         out[norm_product(name)] = version.strip()
     return out
 
@@ -953,6 +956,251 @@ def enrich_unifi_nvd(v: Vuln) -> None:
             v.products.append(name)
 
 
+# ── Synology (Product Security Advisory RSS + advisory pages) ─────────────────
+SYNOLOGY_RSS_URL = "https://www.synology.com/api/rssfeed/security/en-global"
+SYNOLOGY_ADVISORY_URL = "https://www.synology.com/en-global/support/security/Synology_SA_{}_{}"
+SYNOLOGY_ID_RE = re.compile(r"Synology[-_ ]SA[-_ ]([0-9]{2})[:_]([0-9]{1,4})(?![0-9])", re.IGNORECASE)
+SYNOLOGY_URL_RE = re.compile(
+    r"https?://www\.synology\.com/(?:[a-z]{2}-[a-z]{2,6}/)?(?:support/)?security/(?:advisory/)?"
+    r"Synology_SA_([0-9]{2}_[0-9]{1,4})", re.IGNORECASE)
+SYNOLOGY_PAGE_MAX_CHARS = 2_000_000
+
+# Synology's own severity scale -> the scale of MIN_SEVERITY (used when the advisory gives no CVSS score).
+SYNOLOGY_SEVERITY = {"critical": "CRITICAL", "important": "HIGH", "moderate": "MEDIUM", "low": "LOW"}
+
+# Normalised names of Synology systems, devices and package families.
+SYNOLOGY_PRODUCT_PREFIXES = (
+    "synology", "dsm", "srm", "beestation", "beedrive", "beephotos", "diskstation", "rackstation", "activebackup",
+    "activeprotect", "activeinsight", "hyperbackup", "surveillancestation", "vsfirmware", "camerafirmware",
+    "mailplus", "skynas", "vs960hd", "vs600hd",
+)
+
+# Names people use -> product name used in the advisories (Synology).
+SYNOLOGY_ALIASES = {
+    "diskstationmanager": "dsm",
+    "synologydsm": "dsm",
+    "synologyroutermanager": "srm",
+    "synologysrm": "srm",
+    "diskstationmanagerdsm": "dsm",
+    "synologyroutermanagersrm": "srm",
+    "beestationosbsm": "beestationos",
+    "beestation": "beestationos",
+    "activeprotectmanager": "apm",
+}
+
+_SYNOLOGY_HOSTED_RE = re.compile(
+    r"^(.+)\s+for\s+(?:DSM(?:\s+Enterprise)?|DSMUC|SRM|APM|BeeStation(?:\s+OS)?)\s+[0-9][0-9.\[\]]*$", re.IGNORECASE)
+_SYNOLOGY_VERSIONED_RE = re.compile(r"^(.+?)\s+v?([0-9]+(?:\.[0-9]+)*)(?:\[[0-9]+\])?$")
+_SYNOLOGY_VERSION = r"v?([0-9]+(?:[.-][0-9]+)+)"
+_SYNOLOGY_FIX_RE = re.compile(
+    r"\bUpgrade\s+to\s+(?:[A-Za-z]+\s+)?" + _SYNOLOGY_VERSION + r"(?:\s+or\s+" + _SYNOLOGY_VERSION + r")?",
+    re.IGNORECASE)
+_SYNOLOGY_SCORE_RE = re.compile(r"CVSS[0-9.]*\s+Base\s+Score\s*:\s*([0-9]{1,2}(?:\.[0-9])?)(?![0-9.])", re.IGNORECASE)
+_SYNOLOGY_VECTOR_RE = re.compile(r"(CVSS:[0-9.]+/[A-Za-z0-9:/]+)")
+
+
+def synology_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Synology one."""
+    return name.startswith(SYNOLOGY_PRODUCT_PREFIXES)
+
+
+def parse_synology_product(name: str) -> tuple[str, str]:
+    """Row name of an advisory -> (product, branch).
+
+    'DSM 7.2.2' -> ('DSM', '7.2.2'); 'Synology Photos for DSM 7.2' -> ('Synology Photos', '') because the
+    version is the one of the system, not of the package; 'Hyper Backup' -> ('Hyper Backup', '').
+    """
+    name = re.sub(r"\s+", " ", name or "").strip()
+    m = _SYNOLOGY_HOSTED_RE.match(name)
+    if m:
+        return m.group(1).strip(), ""
+    m = _SYNOLOGY_VERSIONED_RE.match(name)
+    if m:
+        return m.group(1).strip(), m.group(2)
+    return name, ""
+
+
+def synology_rows(page: str) -> list[dict]:
+    """Rows of the 'Affected Products' table of an advisory page.
+
+    Each row: name, product, branch, affected (False for 'Not affected'), severity (CRITICAL..LOW or
+    UNKNOWN), fixed (versions of 'Upgrade to X or above', possibly empty: ongoing, will not fix),
+    text (the fix cell).
+    """
+    m = re.search(r"Affected\s+Products.*?<table[^>]*>(.*?)</table>", (page or "")[:SYNOLOGY_PAGE_MAX_CHARS],
+                  re.IGNORECASE | re.DOTALL)
+    if not m:
+        return []
+    rows = []
+    for row in re.findall(r"<tr[^>]*>(.*?)</tr>", m.group(1), re.IGNORECASE | re.DOTALL):
+        cells = [_html_to_text(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.IGNORECASE | re.DOTALL)]
+        if len(cells) < 3 or not cells[0]:
+            continue
+        label = cells[1].strip().lower()
+        product, branch = parse_synology_product(cells[0])
+        if not norm_product(product):
+            continue
+        fixed = [v for found in _SYNOLOGY_FIX_RE.findall(cells[-1]) for v in found if v]
+        rows.append({"name": cells[0], "product": product, "branch": branch,
+                     "affected": not label.startswith("not affected"),
+                     "severity": SYNOLOGY_SEVERITY.get(label, "UNKNOWN"),
+                     "fixed": list(dict.fromkeys(fixed)), "text": cells[-1]})
+    return rows
+
+
+def _synology_next_branch(version: str) -> str:
+    """'3.1.2-1025' -> '3.2': first version of the branch that follows."""
+    parts = list(_vtuple(version)[:2]) or [0]
+    parts[-1] += 1
+    return ".".join(str(x) for x in parts)
+
+
+def synology_affected(rows: list[dict]) -> tuple[list[str], list[tuple[str, dict]], list[dict]]:
+    """(product names, affected version ranges, fixes) from the rows of synology_rows().
+
+    A row with its own version ('DSM 7.2.2 -> 7.2.2-72806-3') affects that branch below the fix. A package
+    listed per system version ('X for DSM 7.2 -> 3.2.1-1259', 'X for DSM 7.1 -> 3.1.2-1025') does not say
+    which package versions run on which system: a package version is affected when it is below the fix of
+    its own major.minor branch, or below the next fix when its branch has none. Versions older than every
+    listed branch are treated as affected, unless the oldest listed branch is 'Not affected'.
+    No fixed version at all = every version.
+    """
+    products: dict[str, str] = {}
+    affected: list[tuple[str, dict]] = []
+    fixes: list[dict] = []
+
+    def add(key: str, rng: dict) -> None:
+        if (key, rng) not in affected:
+            affected.append((key, rng))
+
+    def add_fix(key: str, name: str, branch: str, fixed: str | None, text: str) -> None:
+        fix = {"product": key, "name": name, "branch": branch, "fixed": fixed, "upcoming": False, "text": text}
+        if fix not in fixes:
+            fixes.append(fix)
+
+    for row in rows:
+        if row["affected"]:
+            products.setdefault(norm_product(row["product"]), row["product"])
+    for key, name in products.items():
+        listed = [r for r in rows if norm_product(r["product"]) == key]
+        mine = [r for r in listed if r["affected"]]
+        versioned = [r for r in mine if r["branch"]]
+        if versioned:
+            lowest = min((r for r in listed if r["branch"]), key=lambda r: _vtuple(r["branch"]))
+            if lowest["affected"]:
+                add(key, {"end_excl": lowest["branch"]})  # older than every listed branch
+        for row in versioned:
+            branch = _vtuple(row["branch"])
+            same = sorted((f for f in row["fixed"] if _vtuple(f)[: len(branch)] == branch), key=_vtuple)
+            chosen = same or sorted(row["fixed"], key=_vtuple)[-1:]
+            if not chosen:
+                add(key, {"prefix": row["branch"]})
+                add_fix(key, name, row["branch"], None, row["text"])
+            for i, fixed in enumerate(chosen):
+                start = row["branch"] if i == 0 else ".".join(str(x) for x in _vtuple(fixed)[:3])
+                add(key, {"start_incl": start, "end_excl": fixed})
+                add_fix(key, name, row["branch"], fixed, row["text"])
+        hosted = [r for r in mine if not r["branch"]]
+        if not hosted:
+            continue
+        by_branch: dict[tuple[int, ...], str] = {}
+        for row in hosted:
+            for fixed in row["fixed"]:
+                branch = _vtuple(fixed)[:2]
+                if branch not in by_branch or _cmp(_vtuple(fixed), _vtuple(by_branch[branch])) > 0:
+                    by_branch[branch] = fixed
+        if not by_branch:
+            add(key, {"all": True})
+            add_fix(key, name, "", None, hosted[0]["text"])
+        previous = ""
+        for branch in sorted(by_branch):
+            fixed = by_branch[branch]
+            add(key, {"start_incl": _synology_next_branch(previous), "end_excl": fixed} if previous
+                else {"end_excl": fixed})
+            add_fix(key, name, ".".join(str(x) for x in branch), fixed,
+                    next(r["text"] for r in hosted if fixed in r["fixed"]))
+            previous = fixed
+    return list(products.values()), affected, fixes
+
+
+def vuln_from_synology(adv_id: str, name: str, link: str, description: str, published: str = "",
+                       page: str | None = None) -> Vuln:
+    """Build a Vuln from one RSS item and, when it could be read, the advisory page (affected products,
+    severity, fixed versions, CVSS). Without the page the Vuln has no severity: it is retried on later runs."""
+    text = re.sub(r"\s+", " ", description or "").strip()
+    v = Vuln(id=adv_id, description=text, published=published, advisory=(adv_id, link), references=[link],
+             source="synology", vendor="synology")
+    listed = synology_rows(page or "")
+    rows = [r for r in listed if r["affected"]]
+    v.products, v.affected, v.fixes = synology_affected(listed)
+    detail = (page or "")[:SYNOLOGY_PAGE_MAX_CHARS]
+    scores = [(_score(m.group(1)), m.end()) for m in _SYNOLOGY_SCORE_RE.finditer(detail)]
+    if scores:
+        v.score, end = max(scores)
+        vector = _SYNOLOGY_VECTOR_RE.search(detail[end: end + 600])
+        v.cvss_vector = vector.group(1) if vector else ""
+    worst = max((r["severity"] for r in rows), key=lambda x: SEVERITY_ORDER.get(x, 0), default="UNKNOWN")
+    v.severity = severity_from_score(v.score) if v.score else worst
+    v.cves = list(dict.fromkeys(CVE_RE.findall(text) + CVE_RE.findall(_html_to_text(detail))))
+    named = [x.strip() for x in re.sub(r"\s*\([^)]*\)", "", name or "").split(",") if x.strip()]
+    if not v.products:
+        v.products = named
+    # The alert title already names the product: keep the advisory name only when it says something else.
+    known = {norm_product(x) for x in v.products}
+    v.title = "" if named and all(norm_product(x) in known for x in named) else (name or "").strip()
+    return v
+
+
+def fetch_synology(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories published in Synology's Product Security Advisory feed during the last `cfg.days_back` days."""
+    now = now or datetime.now(timezone.utc)
+    start = now - timedelta(days=cfg.days_back)
+    r = http_get(session, SYNOLOGY_RSS_URL, sleep=sleep, what="Synology RSS")
+    try:
+        root = ElementTree.fromstring(r.content)
+    except Exception as exc:  # defusedxml raises several exception types
+        raise SourceError(f"Synology RSS is not valid XML: {type(exc).__name__}") from exc
+
+    vulns = []
+    for item in root.findall("./channel/item"):
+        title = (item.findtext("title") or "").strip()
+        try:
+            published = parsedate_to_datetime(item.findtext("pubDate") or "")
+        except (TypeError, ValueError, IndexError, OverflowError):
+            continue
+        if published.tzinfo is None:
+            published = published.replace(tzinfo=timezone.utc)
+        if published < start:
+            continue
+        m = SYNOLOGY_ID_RE.search(title) or SYNOLOGY_ID_RE.search(item.findtext("link") or "")
+        if not m:
+            print(f"[WARN] Synology RSS: item '{_truncate(title, 60)}' has no advisory number, skipped")
+            continue
+        adv_id = f"Synology-SA-{m.group(1)}:{int(m.group(2)):02d}"
+        name = SYNOLOGY_ID_RE.sub("", title, count=1).strip(" -:")
+        # The page address is built from the advisory number, never taken from the feed.
+        link = SYNOLOGY_ADVISORY_URL.format(m.group(1), f"{int(m.group(2)):02d}")
+        page = None
+        try:
+            page = http_get(session, link, attempts=2, sleep=sleep, what=f"Synology {adv_id}").text
+        except SourceError as exc:
+            print(f"[WARN] {exc}, using the RSS text")
+        try:
+            listed = synology_rows(page or "")
+            if listed and not any(r["affected"] for r in listed):
+                print(f"[SKIP] {adv_id}: Synology states that none of its products is affected")
+                continue
+            vuln = vuln_from_synology(adv_id, name, link, item.findtext("description") or "",
+                                      published.strftime("%Y-%m-%d"), page)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] Synology RSS: item '{_truncate(title, 60)}' unusable ({type(exc).__name__}), skipped")
+            continue
+        if page is not None and not vuln.affected:
+            print(f"[WARN] {adv_id}: no affected product could be read from the advisory page")
+        vulns.append(vuln)
+    return vulns
+
+
 # ── Vendors ───────────────────────────────────────────────────────────────────
 @dataclass(frozen=True)
 class Vendor:
@@ -1006,6 +1254,21 @@ VENDORS_REGISTRY: dict[str, Vendor] = {
         default_products=(),
         aliases=UNIFI_ALIASES,
         enrich_nvd=enrich_unifi_nvd,
+    ),
+    "synology": Vendor(
+        key="synology",
+        name="Synology",
+        advisory_source="synology",
+        fetch_advisories=fetch_synology,
+        source_name="Synology Security Advisories",
+        advisory_label={"en": "Synology advisory", "fr": "Avis Synology"},
+        nvd_keyword="synology",
+        kev_vendor="Synology",
+        product_hint=synology_product_hint,
+        advisory_url_re=SYNOLOGY_URL_RE,
+        advisory_id="Synology-SA-{}",
+        default_products=(),
+        aliases=SYNOLOGY_ALIASES,
     ),
 }
 
@@ -1839,8 +2102,8 @@ def describe_config(cfg: Config) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="fortinet-monitor",
-        description="Watches Fortinet (and optionally Ubiquiti UniFi) security advisories and sends alerts. "
-                    "Settings are environment variables, see .env.example.")
+        description="Watches Fortinet (and optionally Ubiquiti UniFi and Synology) security advisories and sends "
+                    "alerts. Settings are environment variables, see .env.example.")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--check", action="store_true",
                         help="validate the configuration, print a summary without secrets and exit "

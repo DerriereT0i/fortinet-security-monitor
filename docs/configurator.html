@@ -88,12 +88,14 @@ footer { color: var(--muted); font-size: .85rem; text-align: center; padding: 1r
       <div class="grid">
         <label class="inline"><input type="checkbox" name="vendor" value="fortinet" checked> Fortinet</label>
         <label class="inline"><input type="checkbox" name="vendor" value="unifi"> Ubiquiti UniFi</label>
+        <label class="inline"><input type="checkbox" name="vendor" value="synology"> Synology</label>
       </div>
       <div id="fortinet-box">
         <p class="hint" data-i18n="productsHint">Tick the Fortinet products you use.</p>
         <div id="products" class="grid"></div>
       </div>
       <p class="hint" id="unifi-box" hidden data-i18n="unifiHint">UniFi: every Ubiquiti product is watched. To narrow it, list names such as "UniFi Network Application" or "UDM-Pro" under Other products.</p>
+      <p class="hint" id="synology-box" hidden data-i18n="synologyHint">Synology: every Synology product is watched. To narrow it, list names such as "DSM" or "Synology Photos" under Other products. Write a DSM version with its update number after a hyphen: "7.2.2-72806 Update 3" becomes 7.2.2-72806-3.</p>
       <label for="extra-products" data-i18n="extraProducts">Other products (comma-separated)</label>
       <input id="extra-products" type="text" placeholder="FortiNAC, FortiEDR, UniFi Protect Application">
 
@@ -266,6 +268,9 @@ const UNIFI_PRODUCTS = ["UniFi Network Application", "UniFi Protect Application"
                         "UniFi Talk Application", "UniFi Connect Application", "UniFi OS Server", "UDM", "UDM-Pro",
                         "UDM-SE", "UDM-Pro-Max", "UDR", "UDR7", "UCG-Ultra", "UCG-Max", "UCG-Fiber", "UCK-G2-Plus",
                         "UNVR", "UX"];
+// Names used in Synology's advisories (systems, then common packages).
+const SYNOLOGY_PRODUCTS = ["DSM", "SRM", "BeeStation OS", "Synology Photos", "Synology Drive Server", "Hyper Backup",
+                           "Active Backup for Business", "Surveillance Station", "Synology MailPlus Server"];
 
 const I18N = {
   fr: {
@@ -277,6 +282,7 @@ const I18N = {
     productsTitle: "2. Produits et versions", vendorsHint: "Quels éditeurs utilisez-vous ?",
     productsHint: "Cochez les produits Fortinet que vous utilisez.",
     unifiHint: "UniFi : tous les produits Ubiquiti sont surveillés. Pour restreindre, indiquez des noms comme « UniFi Network Application » ou « UDM-Pro » dans Autres produits.",
+    synologyHint: "Synology : tous les produits Synology sont surveillés. Pour restreindre, indiquez des noms comme « DSM » ou « Synology Photos » dans Autres produits. Écrivez une version de DSM avec son numéro de mise à jour après un tiret : « 7.2.2-72806 Update 3 » devient 7.2.2-72806-3.",
     extraProducts: "Autres produits (séparés par des virgules)",
     versionsTitle: "Vos versions installées (facultatif)",
     versionsHint: "Seuls les avis qui touchent ces versions seront envoyés. Sur un FortiGate, la version est dans System Information → Firmware, ou avec « get system status ». Un FortiGate fonctionne sous FortiOS. Pour une console ou passerelle UniFi (UDM, UCG…), indiquez sa version d'UniFi OS (UniFi OS Settings → Control Plane → Updates).",
@@ -311,7 +317,7 @@ const I18N = {
     copied: "Copié dans le presse-papiers.", copyFailed: "Copie impossible : sélectionnez le texte et copiez-le à la main.",
     none: "(rien)",
     errNoChannel: "Choisissez au moins une application à l'étape 4.",
-    errVersion: "Version invalide : utilisez des chiffres et des points, par exemple 7.4.3.",
+    errVersion: "Version invalide : utilisez des chiffres séparés par des points ou des tirets, par exemple 7.4.3 ou 7.2.2-72806-3.",
     errRetention: "Durée de conservation invalide : 0 (tout garder) ou un nombre de jours entre 4 et 36500.",
     errPhone: "Numéro invalide : format international, par exemple +33639980000.",
     errCmb: "WhatsApp : il faut le numéro ET la clé.",
@@ -320,6 +326,7 @@ const I18N = {
     errMail: "E-mail : identifiant et mot de passe requis.",
     errVendor: "Cochez au moins un éditeur à l'étape 2.",
     errUnifiVersion: "Vous avez indiqué une version UniFi : cochez aussi Ubiquiti UniFi à l'étape 2.",
+    errSynologyVersion: "Vous avez indiqué une version Synology : cochez aussi Synology à l'étape 2.",
   },
 };
 
@@ -332,7 +339,7 @@ Object.assign(EN, {
   remove: "Remove", version: "Version", copied: "Copied to the clipboard.",
   copyFailed: "Copy failed: select the text and copy it by hand.", none: "(none)",
   errNoChannel: "Choose at least one app in step 4.",
-  errVersion: "Invalid version: use digits and dots, e.g. 7.4.3.",
+  errVersion: "Invalid version: use digits separated by dots or hyphens, e.g. 7.4.3 or 7.2.2-72806-3.",
   errRetention: "Invalid retention: 0 (keep everything) or a number of days from 4 to 36500.",
   errPhone: "Invalid number: international format, e.g. +33639980000.",
   errCmb: "WhatsApp: both the number AND the key are needed.",
@@ -341,6 +348,7 @@ Object.assign(EN, {
   errMail: "E-mail: login and password are required.",
   errVendor: "Tick at least one vendor in step 2.",
   errUnifiVersion: "You gave a UniFi version: also tick Ubiquiti UniFi in step 2.",
+  errSynologyVersion: "You gave a Synology version: also tick Synology in step 2.",
 });
 
 function applyLanguage() {
@@ -365,7 +373,8 @@ function addVersionRow(product = "FortiOS", version = "") {
   row.className = "row version-row";
   const sel = document.createElement("select");
   sel.setAttribute("aria-label", "Product");
-  [["Fortinet", PRODUCTS.filter((p) => p !== "FortiGate")], ["Ubiquiti UniFi", UNIFI_PRODUCTS]].forEach(([label, list]) => {
+  [["Fortinet", PRODUCTS.filter((p) => p !== "FortiGate")], ["Ubiquiti UniFi", UNIFI_PRODUCTS],
+   ["Synology", SYNOLOGY_PRODUCTS]].forEach(([label, list]) => {
     const group = document.createElement("optgroup");
     group.label = label;
     list.forEach((p) => group.appendChild(new Option(p, p, false, p === product)));
@@ -403,6 +412,7 @@ function build() {
   const fortinet = vendors.includes("fortinet");
   $("fortinet-box").hidden = !fortinet;
   $("unifi-box").hidden = !vendors.includes("unifi");
+  $("synology-box").hidden = !vendors.includes("synology");
   if (!vendors.length) errors.push(t("errVendor"));
   else if (vendors.join(",") !== "fortinet") vars.push(["VENDORS", vendors.join(",")]);
   const checked = fortinet
@@ -415,9 +425,10 @@ function build() {
   document.querySelectorAll(".version-row").forEach((row) => {
     const v = row.querySelector("input").value.trim();
     if (!v) return;
-    if (!/^[0-9]+(\.[0-9]+)*$/.test(v)) errors.push(t("errVersion"));
+    if (!/^[0-9]+([.-][0-9]+)*$/.test(v)) errors.push(t("errVersion"));
     const product = row.querySelector("select").value;
     if (UNIFI_PRODUCTS.includes(product) && !vendors.includes("unifi")) errors.push(t("errUnifiVersion"));
+    if (SYNOLOGY_PRODUCTS.includes(product) && !vendors.includes("synology")) errors.push(t("errSynologyVersion"));
     versions.push(`${product}=${v}`);
   });
   if (versions.length) vars.push(["INSTALLED_VERSIONS", versions.join(",")]);
