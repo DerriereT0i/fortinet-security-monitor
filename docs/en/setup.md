@@ -86,6 +86,7 @@ Set these as **Variables** on GitHub, or in your `.env` file.
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Exploited vulnerabilities (KEV) are always sent. |
 | `ALERT_LANGUAGE` | `fr` | Language of the alerts: `en` (default) or `fr`. |
 | `DIGEST_THRESHOLD` | `5` | Above this many new advisories at once, one summary message instead of one per advisory (`0` = never). |
+| `SEEN_RETENTION_DAYS` | `365` | Notified IDs older than this many days are forgotten, so the memory file stays small (`0` = keep everything; must be greater than `DAYS_BACK`). |
 | `SEND_OK_MESSAGE` | `false` | `true` adds a "scan OK" message when nothing is new (a heartbeat). |
 
 Each alert tells you **what to do**: with your version set, it gives the exact fixed version for your

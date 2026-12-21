@@ -1568,3 +1568,80 @@ def test_fetch_epss_retries_and_tolerates_bad_data():
     for payload in ([], {"data": [None]}, {"data": [{"cve": "CVE-2099-0001", "epss": "high"}]}):
         session = FakeSession({monitor.EPSS_URL: FakeResponse(payload=payload)})
         assert monitor.fetch_epss(["CVE-2099-0001"], session=session) == {}
+
+
+# ── State retention, --version and --check ──────────────────────────────────────────────────────
+def test_prune_seen_forgets_old_ids_and_dates_undated_ones():
+    seen = {
+        "CVE-2097-0001": {"notified": "2097-12-31", "kev": False},  # older than 365 days
+        "CVE-2098-0001": {"notified": "2098-01-10", "kev": True},   # exactly 365 days: kept
+        "CVE-2099-0001": {"notified": "2099-01-09", "kev": False},
+        "CVE-2090-0001": {"notified": None, "kev": False},          # old file format: no date
+        "CVE-2090-0002": {"notified": "yesterday"},
+    }
+    assert monitor.prune_seen(seen, 365, NOW) == 1
+    assert set(seen) == {"CVE-2098-0001", "CVE-2099-0001", "CVE-2090-0001", "CVE-2090-0002"}
+    assert seen["CVE-2090-0001"]["notified"] == seen["CVE-2090-0002"]["notified"] == "2099-01-10"
+    assert monitor.prune_seen(seen, 0, NOW) == 0 and len(seen) == 4
+
+
+def test_run_prunes_the_seen_file(cfg, capsys):
+    monitor.save_seen(cfg.seen_file, {"CVE-2090-0001": {"notified": "2090-01-01", "kev": False}})
+    assert monitor.run(cfg, session=FakeSession(routes()), now=NOW) == 0
+    seen = monitor.load_seen(cfg.seen_file)
+    assert "CVE-2090-0001" not in seen and "FG-IR-99-001" in seen
+    assert "1 ID(s) notified more than 365 days ago removed" in capsys.readouterr().out
+
+    cfg.seen_retention_days = 0
+    monitor.save_seen(cfg.seen_file, {"CVE-2090-0001": {"notified": "2090-01-01", "kev": False}})
+    monitor.run(cfg, session=FakeSession(routes()), now=NOW)
+    assert "CVE-2090-0001" in monitor.load_seen(cfg.seen_file)
+
+
+def test_config_seen_retention():
+    assert Config.from_env({"DRY_RUN": "true"}).seen_retention_days == 365
+    assert Config.from_env({"DRY_RUN": "true", "SEEN_RETENTION_DAYS": "0"}).seen_retention_days == 0
+    assert Config.from_env({"DRY_RUN": "true", "SEEN_RETENTION_DAYS": "4"}).seen_retention_days == 4
+    for env in ({"SEEN_RETENTION_DAYS": "3"}, {"SEEN_RETENTION_DAYS": "30", "DAYS_BACK": "30"},
+                {"SEEN_RETENTION_DAYS": "-1"}, {"SEEN_RETENTION_DAYS": "a year"}):
+        with pytest.raises(ConfigError):
+            Config.from_env({"DRY_RUN": "true", **env})
+
+
+def test_main_version(capsys):
+    with pytest.raises(SystemExit) as exc:
+        monitor.main(["--version"])
+    assert exc.value.code == 0 and monitor.__version__ in capsys.readouterr().out
+
+
+CHECK_ENV = {
+    "DISCORD_WEBHOOK": "https://discord.invalid/api/webhooks/1/secret-token",
+    "NOTIFY_URLS": "", "CALLMEBOT_PHONE": "+33639980000", "CALLMEBOT_APIKEY": "654321", "NVD_API_KEY": "nvd-secret",
+    "VENDORS": "fortinet,unifi", "INSTALLED_VERSIONS": "FortiGate=7.4.3", "MIN_SEVERITY": "high",
+    "WATCHED_PRODUCTS": "FortiOS,UDM-Pro", "DRY_RUN": "", "INTERVAL_MINUTES": "", "SEEN_RETENTION_DAYS": "",
+    "DAYS_BACK": "", "SOURCES": "fortiguard", "ALERT_LANGUAGE": "", "DIGEST_THRESHOLD": "", "SEEN_FILE": "",
+    "EPSS": "", "NOTIFY_UNSCORED": "", "SEND_OK_MESSAGE": "",
+}
+
+
+def test_main_check_prints_the_configuration_without_secrets(monkeypatch, capsys):
+    for name, value in CHECK_ENV.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(monitor, "run", lambda cfg: pytest.fail("--check must not scan"))
+    assert monitor.main(["--check"]) == 0
+    out = capsys.readouterr().out
+    for expected in ("Vendors: Fortinet & Ubiquiti", "Sources: vendor", "Watched products (Fortinet): FortiOS",
+                     "Watched products (Ubiquiti): UDM-Pro", "Installed versions: fortios 7.4.3",
+                     "Minimum severity: HIGH", "Channels: Discord, WhatsApp (CallMeBot)", "NVD API key: set",
+                     "IDs kept 365 days", "Mode: one scan", "[OK] Configuration is valid."):
+        assert expected in out
+    for secret in ("secret-token", "discord.invalid", "33639980000", "654321", "nvd-secret"):
+        assert secret not in out
+
+
+def test_main_check_reports_an_invalid_configuration(monkeypatch, capsys):
+    for name, value in {**CHECK_ENV, "MIN_SEVERITY": "urgent"}.items():
+        monkeypatch.setenv(name, value)
+    assert monitor.main(["--check"]) == 2
+    out = capsys.readouterr().out
+    assert "[CONFIG] MIN_SEVERITY" in out and "Configuration is valid" not in out

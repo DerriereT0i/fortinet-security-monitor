@@ -5,6 +5,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- `fortinet-monitor --check` validates the configuration and prints a summary without any secret (nothing is
+  fetched or sent; exit code `0` valid, `2` invalid). `--version` prints the version.
+- `SEEN_RETENTION_DAYS` (default `365`): notified IDs older than this are removed from `seen_cves.json`, so the
+  file no longer grows forever. `0` keeps everything; the value must be greater than `DAYS_BACK`. IDs stored
+  without a date (old file format) get the date of the first run and expire one retention period later.
+- Tests run on Python 3.10, 3.12, 3.13, 3.14 and 3.15, with a minimum test coverage and type checking (mypy).
+
+### Fixed
+- **No more duplicate alerts when one channel fails**: if Discord delivers and Apprise or WhatsApp fails (or the
+  other way round), the advisory is remembered and only the failed channel is retried on the next run, while the
+  advisory is still in the look-back window. Before, every channel received the alert again.
+- `seen_cves.json` is written in one step (temporary file, then rename), so a crash can no longer leave it
+  half-written. An unreadable file is set aside as `seen_cves.json.corrupt` and the bot starts again from an empty
+  memory instead of failing on every run.
+- Loop mode (Docker): an unexpected error in one scan no longer stops the container; the next scan runs as planned.
+- A malformed CVSS score, CISA KEV catalog, CVE.org record or NVD item no longer stops the run: the bad entry is
+  skipped with a warning.
+- Discord messages are retried on HTTP 5xx errors, and the EPSS lookup is retried like the other sources.
+
 ## [1.3.0] - 2026-12-20
 
 ### Added

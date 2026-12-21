@@ -86,6 +86,7 @@ Créez ces réglages comme **Variables** sur GitHub, ou dans votre fichier `.env
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` ou `CRITICAL`. Les vulnérabilités exploitées (KEV) sont toujours envoyées. |
 | `ALERT_LANGUAGE` | `fr` | Langue des alertes : `en` (par défaut) ou `fr`. |
 | `DIGEST_THRESHOLD` | `5` | Au-delà de ce nombre de nouveaux avis d'un coup, un seul message récapitulatif (`0` = jamais). |
+| `SEEN_RETENTION_DAYS` | `365` | Les identifiants notifiés depuis plus de ce nombre de jours sont oubliés, pour que le fichier mémoire reste petit (`0` = tout garder ; doit être supérieur à `DAYS_BACK`). |
 | `SEND_OK_MESSAGE` | `false` | `true` ajoute un message « scan OK » quand il n'y a rien de nouveau (signe de vie). |
 
 Chaque alerte indique **que faire** : si votre version est renseignée, elle donne la version corrigée exacte

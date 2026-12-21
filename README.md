@@ -95,6 +95,13 @@ Try it without sending anything:
 DRY_RUN=true DAYS_BACK=7 SEEN_FILE=/tmp/seen.json fortinet-monitor
 ```
 
+Check your settings (nothing is fetched or sent, no secret is printed), or print the version:
+
+```bash
+fortinet-monitor --check
+fortinet-monitor --version
+```
+
 ## Configuration
 
 All settings are environment variables. See [`.env.example`](.env.example) for a commented example.
@@ -117,6 +124,7 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 | `DIGEST_THRESHOLD` | `5` | Above this number of new advisories in one run, send one summary message. `0` = always one message per advisory. |
 | `SEND_OK_MESSAGE` | `false` | Also send a "scan OK" message when nothing new is found (a heartbeat). By default you only get a message when a vulnerability is detected. |
 | `SEEN_FILE` | `seen_cves.json` | File that stores notified CVEs. |
+| `SEEN_RETENTION_DAYS` | `365` | Notified IDs older than this many days are removed from `SEEN_FILE`, so it stays small. `0` keeps everything. Must be greater than `DAYS_BACK`. |
 | `INTERVAL_MINUTES` | `0` | `0` runs once; any other value scans in a loop (Docker default: 360). |
 | `DRY_RUN` | `false` | Print alerts instead of sending them. |
 

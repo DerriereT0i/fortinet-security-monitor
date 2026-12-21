@@ -20,6 +20,7 @@ Configuration is read from environment variables (see .env.example).
 
 from __future__ import annotations
 
+import argparse
 import html
 import json
 import os
@@ -175,6 +176,7 @@ class Config:
     interval_minutes: int = 0
     language: str = "en"
     digest_threshold: int = 5
+    seen_retention_days: int = 365
 
     @classmethod
     def from_env(cls, env: dict | None = None) -> Config:
@@ -236,6 +238,10 @@ class Config:
             raise ConfigError(f"ALERT_LANGUAGE must be one of {', '.join(TEXTS)}, got '{lang}'")
         cfg.language = lang
         cfg.digest_threshold = _env_int(env, "DIGEST_THRESHOLD", 5, 0, 1000)
+        cfg.seen_retention_days = _env_int(env, "SEEN_RETENTION_DAYS", 365, 0, 36500)
+        if cfg.seen_retention_days and cfg.seen_retention_days <= cfg.days_back:
+            raise ConfigError("SEEN_RETENTION_DAYS must be 0 (keep everything) or greater than DAYS_BACK, "
+                              "otherwise advisories would be notified again")
         return cfg
 
 
@@ -283,6 +289,26 @@ def save_seen(path: str, seen: dict[str, dict]) -> None:
         except OSError:
             pass
         raise
+
+
+def prune_seen(seen: dict[str, dict], retention_days: int, now: datetime) -> int:
+    """Forget the IDs notified more than `retention_days` days ago (0 = keep everything). Returns the
+    number of IDs removed. Entries without a usable date (old file format) get today's date, so that
+    they expire one retention period from now."""
+    if not retention_days:
+        return 0
+    today = now.strftime("%Y-%m-%d")
+    limit = (now - timedelta(days=retention_days)).strftime("%Y-%m-%d")
+    expired = []
+    for key, entry in seen.items():
+        date = entry.get("notified")
+        if not isinstance(date, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", date):
+            entry["notified"] = today
+        elif date < limit:
+            expired.append(key)
+    for key in expired:
+        del seen[key]
+    return len(expired)
 
 
 # ── Normalised vulnerability ──────────────────────────────────────────────────
@@ -1763,6 +1789,10 @@ def run(cfg: Config, session=requests, now: datetime | None = None) -> int:
               f"{' (retry: ' + ', '.join(only) + ')' if only else ''}")
         time.sleep(0 if cfg.dry_run else 1)
 
+    removed = prune_seen(seen, cfg.seen_retention_days, now)
+    if removed:
+        print(f"[INFO] {removed} ID(s) notified more than {cfg.seen_retention_days} days ago removed "
+              f"from {cfg.seen_file}")
     save_seen(cfg.seen_file, seen)
     print(f"\nSummary: {new_count} notified, {skipped} skipped, {errors} error(s).")
 
@@ -1777,9 +1807,51 @@ def run(cfg: Config, session=requests, now: datetime | None = None) -> int:
     return 1 if errors else 0
 
 
+def describe_config(cfg: Config) -> str:
+    """Summary of the effective configuration for --check. Never includes a secret (webhook, URLs,
+    phone number, keys)."""
+    channels = {"discord": "Discord", "apprise": f"Apprise ({len(cfg.notify_urls)} URL(s))",
+                "whatsapp": "WhatsApp (CallMeBot)"}
+    names = [channels[c] for c in configured_channels(cfg)]
+    lines = [
+        f"Vendors: {vendor_names(cfg.vendors)}",
+        f"Sources: {', '.join(dict.fromkeys(SOURCE_ALIASES.get(s, s) for s in cfg.sources))}",
+    ]
+    for key in cfg.vendors:
+        products = products_for(cfg, key)
+        lines.append(f"Watched products ({VENDORS_REGISTRY[key].name}): {', '.join(products) or 'all'}")
+    installed = ", ".join(f"{name} {version}" for name, version in cfg.installed_versions.items())
+    lines += [
+        f"Installed versions: {installed or 'none (no version filter)'}",
+        f"Minimum severity: {cfg.min_severity} (known exploited vulnerabilities are always notified)",
+        f"Look-back window: {cfg.days_back} day(s)",
+        f"Channels: {', '.join(names) or 'none'}" + (" [DRY_RUN: nothing is sent]" if cfg.dry_run else ""),
+        f"Alert language: {cfg.language}",
+        f"Summary message above: {cfg.digest_threshold or 'never'}",
+        f"NVD API key: {'set' if cfg.nvd_api_key else 'not set'}",
+        f"State file: {cfg.seen_file} (IDs kept "
+        f"{str(cfg.seen_retention_days) + ' days' if cfg.seen_retention_days else 'forever'})",
+        f"Mode: {'one scan' if not cfg.interval_minutes else f'one scan every {cfg.interval_minutes} minute(s)'}",
+    ]
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="fortinet-monitor",
+        description="Watches Fortinet (and optionally Ubiquiti UniFi) security advisories and sends alerts. "
+                    "Settings are environment variables, see .env.example.")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("--check", action="store_true",
+                        help="validate the configuration, print a summary without secrets and exit "
+                             "(0 = valid, 2 = invalid); nothing is fetched or sent")
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
         cfg = Config.from_env()
+        if args.check:
+            print(describe_config(cfg))
+            print("[OK] Configuration is valid.")
+            return 0
         if not cfg.interval_minutes:
             return run(cfg)
         print(f"[LOOP] Scanning every {cfg.interval_minutes} minute(s). Stop with Ctrl+C.")
