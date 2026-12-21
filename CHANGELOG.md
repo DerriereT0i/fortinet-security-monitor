@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-21
+
+Twelve new vendors, each with its affected versions, fixed versions, severity, CVEs, CISA KEV entries and NVD
+fallback, its documentation and its products in the configurator.
+
 ### Added
 - **Palo Alto Networks support** as an optional vendor: `VENDORS=paloalto` (alias `palo alto`). Reads the official
   security advisories list (JSON) of security.paloaltonetworks.com: affected versions of each branch, fixed hotfix of
@@ -56,6 +61,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `GlobalProtect` as the GlobalProtect app.
 
 ### Changed
+- `WATCHED_PRODUCTS` names are looked for in the advisory text as whole words: `IOS` no longer matches
+  "scenarios", nor `ASA` "Pasadena".
 - The "What to do" line without an installed version gives one line per product branch, with its latest fix.
   With an installed version outside every affected range, it no longer suggests an upgrade.
 

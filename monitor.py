@@ -2,8 +2,11 @@
 """
 Security Monitor.
 
-Watches the official security advisories of network and storage vendors (Fortinet,
-Ubiquiti UniFi, Synology), with the NVD API as an optional or fallback source. Alerts
+Watches the official security advisories of network, security and storage vendors
+(Fortinet, Ubiquiti UniFi, Synology, Palo Alto Networks, Stormshield, Cisco, Cohesity,
+QNAP, Sophos, Citrix, Check Point, Zyxel, WatchGuard, VMware, Veeam), from each vendor's
+own feed or, for vendors without one, from the CVE records the vendor publishes as CVE
+Numbering Authority, with the NVD API as an optional or fallback source. Alerts
 are enriched with CISA KEV (known exploited), FIRST EPSS and the affected
 versions, filtered by product, severity and installed version, and sent to
 Discord and/or any service supported by Apprise.
@@ -38,7 +41,7 @@ from typing import Any
 import requests
 from defusedxml import ElementTree
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 FORTIGUARD_RSS_URL = "https://filestore.fortinet.com/fortiguard/rss/ir.xml"
 CSAF_LINK_TAG = "{https://fortiguard.fortinet.com/rss/ns/csaf}link"
@@ -1862,6 +1865,7 @@ CISCO_ALIASES = {
     "ciscoidentityservicesenginesoftware": "ise",
     "anyconnect": "secureclient", "ciscosecureclient": "secureclient",
     "ciscoanyconnectsecuremobilityclient": "secureclient",
+    "expressway": "expressway",  # listed so that 'Expressway' alone is Cisco's, not a UniFi Express
     "ciscoexpressway": "expressway", "ciscoexpresswayseries": "expressway",
     "ciscotelepresencevideocommunicationservervcsexpressway": "expressway",
 }
@@ -3648,7 +3652,9 @@ def is_watched(vuln: Vuln, products: list[str]) -> bool:
         return True
     names = {norm_product(p) for p in vuln.products} | {p for p, _ in vuln.affected}
     text = " ".join([vuln.title, vuln.description, *vuln.products]).lower()
-    return any(norm_product(p) in names or p.lower() in text for p in products)
+    # A name is looked for as whole words: 'IOS' is not in 'scenarios', 'ASA' not in 'Pasadena'.
+    return any(norm_product(p) in names or re.search(r"(?<![a-z0-9])" + re.escape(p.lower()) + r"(?![a-z0-9])", text)
+               for p in products)
 
 
 def should_notify(severity: str, cfg: Config) -> bool:
@@ -4202,8 +4208,9 @@ def describe_config(cfg: Config) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="security-monitor",
-        description="Watches the security advisories of Fortinet, Ubiquiti UniFi and Synology and sends "
-                    "alerts. Settings are environment variables, see .env.example.")
+        description="Watches the security advisories of network, security and storage vendors (Fortinet, "
+                    "Palo Alto Networks, Cisco, Synology, QNAP... see VENDORS) and sends alerts. Settings are "
+                    "environment variables, see .env.example.")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--check", action="store_true",
                         help="validate the configuration, print a summary without secrets and exit "

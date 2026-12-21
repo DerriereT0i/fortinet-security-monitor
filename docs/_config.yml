@@ -1,5 +1,5 @@
 title: Security Monitor
-description: Alerts for new Fortinet, Ubiquiti UniFi and Synology vulnerabilities, on Discord, WhatsApp, Telegram, ntfy, e-mail and more.
+description: Alerts for new vulnerabilities of Fortinet, Palo Alto Networks, Cisco, Synology, QNAP and 10 more vendors, on Discord, WhatsApp, Telegram, ntfy, e-mail and more.
 markdown: kramdown
 kramdown:
   input: GFM

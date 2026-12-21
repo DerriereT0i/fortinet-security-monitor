@@ -3724,3 +3724,24 @@ def test_kev_alert_uses_cisa_name_when_the_cve_record_has_no_title():
     v = monitor.vuln_from_kev("CVE-2099-1901", {"vendor": "veeam", "name": "Veeam Example Deserialization"},
                               session=session)
     assert v.title == "Veeam Example Deserialization" and v.vendor == "veeam"
+
+
+def test_watched_product_names_match_whole_words_only():
+    v = Vuln(id="x", title="Webex flaw", description="In some scenarios, a BIOS setting of the Pasadena office...")
+    assert not monitor.is_watched(v, ["IOS", "ASA"])
+    v.description = "A flaw in Cisco IOS and ASA software."
+    assert monitor.is_watched(v, ["IOS"]) and monitor.is_watched(v, ["ASA"])
+
+
+@pytest.mark.parametrize("vendor,kev_name", [
+    ("paloalto", "Palo Alto Networks"), ("stormshield", "Stormshield"), ("cisco", "Cisco"), ("cohesity", "Veritas"),
+    ("qnap", "QNAP"), ("sophos", "Sophos"), ("citrix", "Citrix"), ("checkpoint", "Check Point"), ("zyxel", "Zyxel"),
+    ("watchguard", "WatchGuard"), ("vmware", "Broadcom"), ("veeam", "Veeam")])
+def test_fetch_kev_every_new_vendor(vendor, kev_name):
+    feed = kev_feed(("CVE-2099-1990", kev_name, "2099-01-09"), ("CVE-2099-0001", "Fortinet", "2099-01-09"))
+    kev = monitor.fetch_kev(session=FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)}), vendors=[vendor])
+    assert list(kev) == ["CVE-2099-1990"] and kev["CVE-2099-1990"]["vendor"] == vendor
+
+
+def test_expressway_alone_is_cisco_not_unifi_express():
+    assert monitor.product_owner("Expressway") == "cisco" and monitor.product_owner("UniFi Express") == "unifi"

@@ -116,6 +116,13 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 (name required by Atheris)
     for _product, cna_rng in monitor.split_upper_bounds([("x", r) for r in hooks] + [("x", {"end_excl": version})]):
         assert isinstance(monitor.in_range(rest[:64], cna_rng), bool)
     assert isinstance(monitor.cna_title(monitor.Vuln(id="x", description=rest, advisory=(range_text, ""))), str)
+    for key in ("citrix", "checkpoint", "zyxel", "watchguard", "vmware", "veeam"):
+        record = {"cveMetadata": {"cveId": "CVE-2099-0001"}, "containers": {"cna": {
+            "title": range_text, "affected": [{"vendor": range_text, "product": rest[:80], "versions": [
+                {"status": "affected", "version": range_text, "lessThan": version},
+                {"status": "affected", "version": rest[:60]}]}]}}}
+        for _product, rec_rng in monitor.vuln_from_cve5(record, monitor.VENDORS_REGISTRY[key]).affected:
+            assert isinstance(monitor.in_range(version, rec_rng), bool)
 
 
 def main() -> None:

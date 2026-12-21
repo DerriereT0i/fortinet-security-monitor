@@ -165,7 +165,7 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 |---|---|---|
 | `DISCORD_WEBHOOK` | *(empty)* | Discord webhook URL. |
 | `NOTIFY_URLS` | *(empty)* | Space or comma separated [Apprise URLs](https://github.com/caronc/apprise/wiki), e.g. `mailtos://user:pass@example.com` or `ntfy://my-topic`. Needs the `apprise` extra (included in Docker and GitHub Actions). |
-| `VENDORS` | `fortinet` | Vendors to watch, comma-separated: `fortinet`, `unifi` (alias `ubiquiti`), `synology`, `paloalto` (alias `palo alto`), `stormshield`, `cisco`, `cohesity`, `qnap`, `sophos`, `citrix`, `checkpoint`, `zyxel`, `watchguard`, `vmware`, `veeam`. For example `fortinet,unifi,synology`. |
+| `VENDORS` | `fortinet` | Vendors to watch, comma-separated: `fortinet`, `unifi` (alias `ubiquiti`), `synology`, `paloalto` (alias `palo alto`), `stormshield`, `cisco`, `cohesity`, `qnap`, `sophos`, `citrix`, `checkpoint` (alias `check point`), `zyxel`, `watchguard`, `vmware` (alias `broadcom`), `veeam`; `citrix` also accepts `netscaler`. For example `fortinet,unifi,synology`. |
 | `SOURCES` | `vendor` | `vendor` (each vendor's own feed: FortiGuard PSIRT, Ubiquiti bulletins, Synology advisories, Palo Alto Networks, Stormshield, Cisco, Cohesity, QNAP and Sophos advisories, Citrix, Check Point, Zyxel, WatchGuard, VMware and Veeam CVE records), `nvd`, or `vendor,nvd`. NVD is used automatically for a vendor whose feed fails. `fortiguard` is still accepted as a synonym of `vendor`. |
 | `CALLMEBOT_PHONE` / `CALLMEBOT_APIKEY` | *(empty)* | WhatsApp through the free [CallMeBot](https://www.callmebot.com/blog/free-api-whatsapp-messages/) gateway: your number in international format and the key CallMeBot sent you. |
 | `NVD_API_KEY` | *(empty)* | Optional NVD API key (higher rate limit). |
@@ -403,7 +403,7 @@ Tests use fake NVD, EPSS and Discord responses; they never call the network.
   branch in the products table, every version of the product is treated as affected. An advisory published while
   Sophos is still reviewing its products is skipped; if Sophos later adds an affected product, the update is read
   only while the first publication is still in the look-back window.
-- Citrix, Check Point, Zyxel and WatchGuard are announced when the CVE is published, usually the
+- Citrix, Check Point, Zyxel, WatchGuard, VMware and Veeam are announced when the CVE is published, usually the
   day of the bulletin. A CVE record that gives several "before X" bounds for one product (one per release stream,
   such as Current Release and LTSR) is read as one bound per release line; Workspace app streams whose numbers
   overlap cannot be told apart.
