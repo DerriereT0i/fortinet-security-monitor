@@ -25,7 +25,9 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -83,6 +85,7 @@ RETRY_STATUS = {403, 429, 500, 502, 503, 504}  # NVD answers 403 when rate-limit
 NVD_PAGE_SIZE = 200
 EPSS_BATCH = 100
 DISCORD_MAX_RETRIES = 3
+DISCORD_RETRY_STATUS = {500, 502, 503, 504}
 
 CVE_RE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
 FG_IR_RE = re.compile(r"FG-IR-[0-9]{2}-[0-9]+", re.IGNORECASE)
@@ -243,17 +246,42 @@ def load_seen(path: str) -> dict[str, dict]:
     """
     if not os.path.exists(path):
         return {}
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
-    if isinstance(data, list):
-        return {cve_id: {"notified": None, "kev": False} for cve_id in data}
-    return {k: dict(v) for k, v in data.items()}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            return {str(cve_id): {"notified": None, "kev": False} for cve_id in data}
+        if not isinstance(data, dict):
+            raise ValueError("not a JSON object")
+    except (ValueError, UnicodeDecodeError) as exc:
+        # A damaged file must not stop every later run: keep a copy and start again from an empty memory.
+        backup = path + ".corrupt"
+        try:
+            os.replace(path, backup)
+            kept = f"kept as {backup}"
+        except OSError:
+            kept = "could not be moved aside"
+        print(f"[WARN] {path} is unreadable ({type(exc).__name__}), {kept}; starting with an empty memory. "
+              "Advisories of the look-back window may be notified again.")
+        return {}
+    return {k: dict(v) if isinstance(v, dict) else {"notified": None, "kev": False} for k, v in data.items()}
 
 
 def save_seen(path: str, seen: dict[str, dict]) -> None:
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(dict(sorted(seen.items())), f, indent=2)
-        f.write("\n")
+    """Write the file in one step (temporary file, then rename): a crash never leaves it half-written."""
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix=".seen-", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(dict(sorted(seen.items())), f, indent=2)
+            f.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 # ── Normalised vulnerability ──────────────────────────────────────────────────
@@ -281,6 +309,15 @@ class Vuln:
     @property
     def keys(self) -> list[str]:
         return list(dict.fromkeys([self.id, *self.cves]))
+
+
+def _score(value) -> float:
+    """A CVSS base score as a float between 0 and 10; 0.0 for anything else (malformed feed)."""
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return score if 0.0 <= score <= 10.0 else 0.0  # also rejects NaN
 
 
 def severity_from_score(score: float) -> str:
@@ -438,7 +475,7 @@ def vuln_from_csaf(doc: dict) -> Vuln:
             for key in ("cvss_v4", "cvss_v3"):
                 cvss = score.get(key)
                 if cvss:
-                    value = float(cvss.get("baseScore", 0.0))
+                    value = _score(cvss.get("baseScore"))
                     if value > v.score:
                         v.score, v.severity = value, _severity(value, cvss.get("baseSeverity"))
         for pid in (item.get("product_status") or {}).get("known_affected", []):
@@ -548,7 +585,7 @@ def fetch_fortiguard(cfg: Config, now: datetime | None = None, session=requests,
         if not vuln.score:
             m = re.search(r"CVSSv3 Score:\s*([0-9.]+)", text)
             if m:
-                vuln.score = float(m.group(1))
+                vuln.score = _score(m.group(1))
                 vuln.severity = severity_from_score(vuln.score)
         vulns.append(vuln)
     return vulns
@@ -988,8 +1025,8 @@ def vuln_from_cve5(record: dict, vendor: Vendor | None = None) -> Vuln:
     for metric in cna.get("metrics", []) + [m for adp in containers.get("adp", []) for m in adp.get("metrics", [])]:
         for key in ("cvssV4_0", "cvssV3_1", "cvssV3_0"):
             cvss = metric.get(key)
-            if cvss and float(cvss.get("baseScore", 0.0)) > v.score:
-                v.score = float(cvss["baseScore"])
+            if cvss and _score(cvss.get("baseScore")) > v.score:
+                v.score = _score(cvss.get("baseScore"))
                 v.severity = _severity(v.score, cvss.get("baseSeverity"))
     for aff in cna.get("affected", []):
         product = aff.get("product", "")
@@ -1017,10 +1054,30 @@ def vuln_from_cve5(record: dict, vendor: Vendor | None = None) -> Vuln:
 
 def fetch_cve_record(cve_id: str, session=requests, sleep=None) -> dict | None:
     try:
-        return http_get(session, CVE_ORG_URL.format(cve_id), attempts=2, sleep=sleep, what=f"CVE.org {cve_id}").json()
+        record = http_get(session, CVE_ORG_URL.format(cve_id), attempts=2, sleep=sleep,
+                          what=f"CVE.org {cve_id}").json()
     except (SourceError, ValueError) as exc:
         print(f"[WARN] {exc}")
         return None
+    return record if isinstance(record, dict) else None
+
+
+def vuln_from_kev(cve_id: str, info: dict, session=requests, sleep=None) -> Vuln:
+    """Vuln for a CVE newly added to CISA KEV: details from CVE.org, or the KEV entry alone when the
+    CVE.org record is missing or malformed."""
+    vendor = get_vendor(info.get("vendor", ""))
+    record = fetch_cve_record(cve_id, session=session, sleep=sleep)
+    v = None
+    if record:
+        try:
+            v = vuln_from_cve5(record, vendor)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] CVE.org record of {cve_id} unusable ({type(exc).__name__}), using the KEV entry")
+    if v is None or v.id != cve_id:
+        v = Vuln(id=cve_id, cves=[cve_id], title=info.get("name") or "", description=info.get("description") or "",
+                 vendor=vendor.key)
+    v.kev, v.source = info, "cisa-kev"
+    return v
 
 
 # ── CISA KEV ──────────────────────────────────────────────────────────────────
@@ -1033,17 +1090,26 @@ def fetch_kev(session=requests, sleep=None, vendors: list[str] | None = None) ->
     except (SourceError, ValueError) as exc:
         print(f"[WARN] {exc}")
         return None
+    entries = data.get("vulnerabilities") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        print("[WARN] CISA KEV: unexpected format, catalog ignored for this run")
+        return None
+
+    def text(value) -> str:
+        return value if isinstance(value, str) else ""
+
     return {
         v["cveID"]: {
-            "added": v.get("dateAdded"),
-            "due": v.get("dueDate"),
-            "name": v.get("vulnerabilityName"),
-            "description": v.get("shortDescription", ""),
-            "ransomware": v.get("knownRansomwareCampaignUse"),
+            "added": text(v.get("dateAdded")),
+            "due": text(v.get("dueDate")),
+            "name": text(v.get("vulnerabilityName")),
+            "description": text(v.get("shortDescription")),
+            "ransomware": text(v.get("knownRansomwareCampaignUse")),
             "vendor": wanted[str(v.get("vendorProject", "")).lower()],
         }
-        for v in data.get("vulnerabilities", [])
-        if str(v.get("vendorProject", "")).lower() in wanted and v.get("cveID")
+        for v in entries
+        if isinstance(v, dict) and str(v.get("vendorProject", "")).lower() in wanted
+        and isinstance(v.get("cveID"), str) and v["cveID"]
     }
 
 
@@ -1070,9 +1136,14 @@ def fetch_nvd_cves(cfg: Config, vendor: Vendor, now: datetime | None = None, ses
             data = r.json()
         except ValueError as exc:
             raise SourceError("NVD returned invalid JSON") from exc
-        page = data.get("vulnerabilities", [])
+        page = data.get("vulnerabilities") if isinstance(data, dict) else None
+        if not isinstance(page, list):
+            raise SourceError("NVD returned an unexpected format")
         results.extend(page)
-        total = int(data.get("totalResults", len(results)))
+        try:
+            total = int(data.get("totalResults", len(results)))
+        except (TypeError, ValueError):
+            total = len(results)
         start_index += len(page)
         if not page or start_index >= total:
             return results
@@ -1093,7 +1164,7 @@ def parse_severity(cve_item: dict) -> tuple[str, float]:
             continue
         entry = next((m for m in entries if m.get("type") == "Primary"), entries[0])
         cvss = entry.get("cvssData", {})
-        score = float(cvss.get("baseScore", 0.0))
+        score = _score(cvss.get("baseScore"))
         return _severity(score, cvss.get("baseSeverity") or entry.get("baseSeverity")), score
     return "UNKNOWN", 0.0
 
@@ -1193,7 +1264,10 @@ def collect(cfg: Config, now: datetime | None = None, session=requests, sleep=No
                 items = fetch_nvd_cves(cfg, vendor, now=now, session=session, sleep=sleep)
                 print(f"[{vendor.name}] NVD: {len(items)} CVE(s) updated in the last {cfg.days_back} day(s).")
                 for item in items:
-                    add(vuln_from_nvd(item, vendor))
+                    try:
+                        add(vuln_from_nvd(item, vendor))
+                    except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+                        print(f"[WARN] [{vendor.name}] NVD item unusable ({type(exc).__name__}), skipped")
             except SourceError as exc:
                 failed(vendor, exc)
     if errors and len(errors) >= attempts:
@@ -1216,18 +1290,18 @@ def should_notify(severity: str, cfg: Config) -> bool:
     return SEVERITY_ORDER[severity] >= SEVERITY_ORDER[cfg.min_severity]
 
 
-def fetch_epss(cve_ids: list[str], session=requests) -> dict[str, tuple[float, float]]:
+def fetch_epss(cve_ids: list[str], session=requests, sleep=None) -> dict[str, tuple[float, float]]:
     """{cve_id: (EPSS probability, percentile)} from FIRST. Never raises: EPSS is optional."""
     out: dict[str, tuple[float, float]] = {}
     for i in range(0, len(cve_ids), EPSS_BATCH):
         batch = cve_ids[i:i + EPSS_BATCH]
         try:
-            r = session.get(EPSS_URL, params={"cve": ",".join(batch)},
-                            headers={"User-Agent": USER_AGENT}, timeout=20)
-            r.raise_for_status()
+            r = http_get(session, EPSS_URL, params={"cve": ",".join(batch)}, attempts=2, sleep=sleep, what="EPSS")
             for row in r.json().get("data", []):
                 out[row["cve"]] = (float(row["epss"]), float(row["percentile"]))
-        except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+        except SourceError as exc:
+            print(f"[WARN] {exc}")
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
             print(f"[WARN] EPSS lookup failed: {type(exc).__name__}")
     return out
 
@@ -1453,9 +1527,11 @@ def build_digest(items: list[tuple[Vuln, str]], lang: str = "en", now: datetime 
     return Alert(title=title, body="\n".join(lines), embed=embed)
 
 
-def post_discord(cfg: Config, payload: dict, session=requests, sleep=time.sleep) -> None:
-    """Post to the webhook, retrying on rate limits (HTTP 429). Errors never include the webhook URL."""
-    for _attempt in range(DISCORD_MAX_RETRIES + 1):
+def post_discord(cfg: Config, payload: dict, session=requests, sleep=None) -> None:
+    """Post to the webhook, retrying on rate limits (HTTP 429) and server errors (HTTP 5xx).
+    Errors never include the webhook URL."""
+    sleep = sleep or time.sleep
+    for attempt in range(DISCORD_MAX_RETRIES + 1):
         try:
             r = session.post(cfg.webhook_url, json=payload, timeout=10)
         except requests.RequestException as exc:
@@ -1463,9 +1539,12 @@ def post_discord(cfg: Config, payload: dict, session=requests, sleep=time.sleep)
         if r.status_code == 429:
             try:
                 wait = float(r.json().get("retry_after", 1.0))
-            except ValueError:
+            except (ValueError, TypeError, AttributeError):
                 wait = 1.0
-            sleep(min(wait, 30.0))
+            sleep(min(max(wait, 0.0), 30.0))
+            continue
+        if r.status_code in DISCORD_RETRY_STATUS and attempt < DISCORD_MAX_RETRIES:
+            sleep(2.0 * (attempt + 1))
             continue
         if r.status_code >= 400:
             raise requests.HTTPError(f"Discord returned HTTP {r.status_code}")
@@ -1505,18 +1584,55 @@ def post_callmebot(cfg: Config, alert: Alert, session=requests) -> None:
         raise requests.HTTPError("CallMeBot refused the message (check the phone number and API key)")
 
 
-def send_alert(cfg: Config, alert: Alert, session=requests) -> None:
-    """Send an alert to every configured channel. Raises requests.RequestException on failure."""
+CHANNELS = ("discord", "apprise", "whatsapp")
+
+
+class DeliveryError(requests.RequestException):
+    """Raised by send_alert when at least one channel failed.
+
+    `delivered` and `failed` list the channel names, so that the caller can retry the failed ones
+    only and never send the same alert twice to a channel that already received it.
+    """
+
+    def __init__(self, message: str, delivered: list[str], failed: list[str]):
+        super().__init__(message)
+        self.delivered = delivered
+        self.failed = failed
+
+
+def configured_channels(cfg: Config) -> list[str]:
+    """Names of the channels the configuration enables, in sending order."""
+    enabled = {"discord": cfg.webhook_url, "apprise": cfg.notify_urls, "whatsapp": cfg.callmebot_phone}
+    return [name for name in CHANNELS if enabled[name]]
+
+
+def send_alert(cfg: Config, alert: Alert, session=requests, only: list[str] | None = None) -> None:
+    """Send an alert to every configured channel, or to the channels of `only` that are configured.
+
+    Every channel is tried even when another one fails. Raises DeliveryError (a
+    requests.RequestException) when at least one channel failed.
+    """
     if cfg.dry_run:
         print("[DRY RUN] " + json.dumps({"title": alert.title, "body": alert.body})[:600])
         return
-    if cfg.webhook_url:
-        payload = {"embeds": [alert.embed]} if alert.embed else {"content": alert.title}
-        post_discord(cfg, payload, session=session)
-    if cfg.notify_urls:
-        post_apprise(cfg, alert)
-    if cfg.callmebot_phone:
-        post_callmebot(cfg, alert, session=session)
+    delivered, failed, messages = [], [], []
+    for channel in configured_channels(cfg):
+        if only is not None and channel not in only:
+            continue
+        try:
+            if channel == "discord":
+                payload = {"embeds": [alert.embed]} if alert.embed else {"content": alert.title}
+                post_discord(cfg, payload, session=session)
+            elif channel == "apprise":
+                post_apprise(cfg, alert)
+            else:
+                post_callmebot(cfg, alert, session=session)
+            delivered.append(channel)
+        except requests.RequestException as exc:
+            failed.append(channel)
+            messages.append(str(exc))
+    if failed:
+        raise DeliveryError("; ".join(messages), delivered, failed)
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -1540,24 +1656,26 @@ def run(cfg: Config, session=requests, now: datetime | None = None) -> int:
         covered = {c for v in vulns for c in v.cves}
         for cve_id, info in sorted(kev.items()):
             if (info.get("added") or "") >= window_start and cve_id not in covered:
-                record = fetch_cve_record(cve_id, session=session)
-                v = vuln_from_cve5(record, get_vendor(info["vendor"])) if record else Vuln(
-                    id=cve_id, cves=[cve_id], title=info.get("name") or "", description=info.get("description", ""),
-                    vendor=info["vendor"])
-                v.kev, v.source = info, "cisa-kev"
-                vulns.append(v)
+                vulns.append(vuln_from_kev(cve_id, info, session=session))
 
-    to_send: list[tuple[Vuln, str, bool]] = []  # (vuln, version status, kev update)
+    # (vuln, version status, kev update, channels to send to: None = every configured channel)
+    to_send: list[tuple[Vuln, str, bool, list[str] | None]] = []
     skipped = 0
+    channels = configured_channels(cfg)
     for v in vulns:
         known = [k for k in v.keys if k in seen]
         if known:
             if v.kev and not any(seen[k].get("kev") for k in known):
                 if (v.kev.get("added") or "") >= window_start:
-                    to_send.append((v, version_status(v, cfg.installed_versions), True))
+                    to_send.append((v, version_status(v, cfg.installed_versions), True, None))
                     continue
                 for k in known:  # added to KEV long ago: just remember it
                     seen[k]["kev"] = True
+            # Channels that failed on an earlier run while another one delivered: retry those only.
+            pending = [c for c in channels if any(c in (seen[k].get("pending") or []) for k in known)]
+            if pending and not cfg.dry_run:
+                to_send.append((v, version_status(v, cfg.installed_versions), False, pending))
+                continue
             skipped += 1
             continue
         if not is_watched(v, products_for(cfg, v.vendor)):
@@ -1573,47 +1691,74 @@ def run(cfg: Config, session=requests, now: datetime | None = None) -> int:
             print(f"[SKIP] {v.id}: installed version not affected")
             skipped += 1
             continue
-        to_send.append((v, version, False))
+        to_send.append((v, version, False, None))
 
-    all_cves = list(dict.fromkeys(c for v, _, _ in to_send for c in v.cves))
+    all_cves = list(dict.fromkeys(c for v, *_ in to_send for c in v.cves))
     epss = fetch_epss(all_cves, session=session) if cfg.epss and all_cves else {}
 
     new_count = errors = 0
     today = now.strftime("%Y-%m-%d")
 
-    def remember(v: Vuln) -> None:
+    def remember(v: Vuln, failed: list[str]) -> None:
         for k in v.keys:
-            seen.setdefault(k, {"notified": today})["kev"] = bool(v.kev)
+            entry = seen.setdefault(k, {"notified": today})
+            entry["kev"] = bool(v.kev)
+            if failed:
+                entry["pending"] = list(failed)
+            else:
+                entry.pop("pending", None)
+
+    def deliver(alert: Alert, covered: list[Vuln], only: list[str] | None, label: str) -> bool:
+        """Send one message and record its advisories. True if at least one channel received it.
+
+        When some channels fail and others deliver, the advisories are remembered with the failed
+        channels as 'pending': the next run retries those only, so no channel gets a duplicate.
+        """
+        nonlocal errors
+        failed: list[str] = []
+        try:
+            send_alert(cfg, alert, session=session, only=only)
+        except DeliveryError as exc:
+            print(f"[ERROR] {label}: {exc}")
+            errors += 1
+            if not exc.delivered:
+                return False
+            failed = exc.failed
+            print(f"[WARN] {label}: delivered to {', '.join(exc.delivered)}; "
+                  f"{', '.join(failed)} will be retried on the next run")
+        except requests.RequestException as exc:
+            print(f"[ERROR] {label}: {exc}")
+            errors += 1
+            return False
+        for v in covered:
+            remember(v, failed)
+        return True
 
     # Many advisories at once (Fortinet's monthly release): one summary message,
     # but exploited (KEV) ones always get their own alert.
-    batch = [(v, version) for v, version, kev_update in to_send if not v.kev and not kev_update]
-    if cfg.digest_threshold and len(batch) > cfg.digest_threshold:
-        to_send = [x for x in to_send if x[0].kev or x[2]]
+    batches: dict[tuple[str, ...] | None, list[tuple[Vuln, str]]] = {}
+    for v, version, kev_update, only in to_send:
+        if not v.kev and not kev_update:
+            batches.setdefault(tuple(only) if only else None, []).append((v, version))
+    for key, batch in batches.items():
+        if not cfg.digest_threshold or len(batch) <= cfg.digest_threshold:
+            continue
+        in_digest = {id(v) for v, _ in batch}
+        to_send = [x for x in to_send if id(x[0]) not in in_digest]
         digest = build_digest(batch, lang=cfg.language, now=now, installed=cfg.installed_versions)
-        try:
-            send_alert(cfg, digest, session=session)
-            for v, _ in batch:
-                remember(v)
+        if deliver(digest, [v for v, _ in batch], list(key) if key else None, "summary message"):
             new_count += len(batch)
             print(f"[OK] Summary message for {len(batch)} advisories")
-        except requests.RequestException as exc:
-            print(f"[ERROR] summary message: {exc}")
-            errors += 1
 
-    for v, version, kev_update in to_send:
+    for v, version, kev_update, only in to_send:
         scores = [epss[c] for c in v.cves if c in epss]
         alert = build_alert(v, max(scores) if scores else None, version, kev_update, now=now,
                             lang=cfg.language, installed=cfg.installed_versions)
-        try:
-            send_alert(cfg, alert, session=session)
-        except requests.RequestException as exc:
-            print(f"[ERROR] notification for {v.id}: {exc}")
-            errors += 1
+        if not deliver(alert, [v], only, f"notification for {v.id}"):
             continue
-        remember(v)
         new_count += 1
-        print(f"[OK] Notified {v.id}{' (now in KEV)' if kev_update else ''}")
+        print(f"[OK] Notified {v.id}{' (now in KEV)' if kev_update else ''}"
+              f"{' (retry: ' + ', '.join(only) + ')' if only else ''}")
         time.sleep(0 if cfg.dry_run else 1)
 
     save_seen(cfg.seen_file, seen)
@@ -1630,14 +1775,19 @@ def run(cfg: Config, session=requests, now: datetime | None = None) -> int:
     return 1 if errors else 0
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     try:
         cfg = Config.from_env()
         if not cfg.interval_minutes:
             return run(cfg)
         print(f"[LOOP] Scanning every {cfg.interval_minutes} minute(s). Stop with Ctrl+C.")
         while True:
-            run(cfg)
+            try:
+                run(cfg)
+            except Exception as exc:  # one bad scan must not stop the loop (Docker); the message may hold a URL
+                print(f"[ERROR] scan stopped by an unexpected error ({type(exc).__name__}); "
+                      f"next scan in {cfg.interval_minutes} minute(s)")
+                traceback.print_tb(exc.__traceback__, file=sys.stdout)
             time.sleep(cfg.interval_minutes * 60)
     except ConfigError as exc:
         print(f"[CONFIG] {exc}")

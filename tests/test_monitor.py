@@ -1348,3 +1348,223 @@ def test_unifi_title_names_the_flaw(summary, title):
     text = "<br>".join([summary, "Affected Products:", "UniFi Talk Application (Version 5.2.7 and earlier)",
                         "Impact:", "Base Score: 5.0 Medium", "CVE: CVE-2099-1301"])
     assert monitor.vulns_from_unifi_item("Security Advisory Bulletin 994", "", text)[0].title == title
+
+
+# ── Robustness: partial delivery, damaged state file, malformed feeds, loop mode ────────────────
+def embeds(session):
+    return [json.dumps(p["embeds"][0], ensure_ascii=False) for p in session.posts if "embeds" in p]
+
+
+def test_run_partial_delivery_retries_only_the_failed_channel(cfg, monkeypatch):
+    cfg.notify_urls = ["json://example.invalid"]
+    sent = []
+
+    def apprise_down(c, alert):
+        raise requests.RequestException("Apprise could not deliver the notification to every service")
+
+    monkeypatch.setattr(monitor, "post_apprise", apprise_down)
+    session = FakeSession(routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 1
+    assert len(embeds(session)) == 2  # Discord received both advisories
+    seen = monitor.load_seen(cfg.seen_file)
+    assert seen["FG-IR-99-001"]["pending"] == ["apprise"] and seen["CVE-2099-0003"]["pending"] == ["apprise"]
+
+    monkeypatch.setattr(monitor, "post_apprise", lambda c, alert: sent.append(alert.title))
+    session = FakeSession(routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    assert session.posts == []  # nothing sent twice to Discord
+    assert len(sent) == 2
+    assert all("pending" not in entry for entry in monitor.load_seen(cfg.seen_file).values())
+
+    session = FakeSession(routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    assert session.posts == [] and len(sent) == 2
+
+
+def test_run_total_delivery_failure_is_not_remembered(cfg):
+    session = FakeSession(routes(), post_responses=[FakeResponse(404), FakeResponse(404)])
+    assert monitor.run(cfg, session=session, now=NOW) == 1
+    assert monitor.load_seen(cfg.seen_file) == {}
+
+
+def test_run_digest_partial_delivery_retries_as_one_summary(cfg, monkeypatch):
+    cfg.notify_urls, cfg.digest_threshold = ["json://example.invalid"], 1
+    sent = []
+
+    def apprise_down(c, alert):
+        raise requests.RequestException("down")
+
+    monkeypatch.setattr(monitor, "post_apprise", apprise_down)
+    session = FakeSession(routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 1
+    assert len(session.posts) == 1  # one summary on Discord
+
+    monkeypatch.setattr(monitor, "post_apprise", lambda c, alert: sent.append(alert.body))
+    session = FakeSession(routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    assert session.posts == [] and len(sent) == 1
+    assert "FG-IR-99-001" in sent[0] and "FG-IR-99-003" in sent[0]
+
+
+def test_send_alert_tries_every_channel_and_reports_which_failed(cfg, monkeypatch):
+    cfg.notify_urls = ["json://example.invalid"]
+    sent = []
+    monkeypatch.setattr(monitor, "post_apprise", lambda c, a: sent.append(a.title))
+    session = FakeSession(post_responses=[FakeResponse(404)])
+    with pytest.raises(monitor.DeliveryError) as exc:
+        monitor.send_alert(cfg, monitor.Alert(title="t", body="b"), session=session)
+    assert exc.value.failed == ["discord"] and exc.value.delivered == ["apprise"] and sent == ["t"]
+    assert "discord.invalid" not in str(exc.value)
+
+    session = FakeSession()
+    monitor.send_alert(cfg, monitor.Alert(title="t", body="b"), session=session, only=["apprise"])
+    assert session.posts == [] and sent == ["t", "t"]
+
+
+def test_save_seen_is_atomic(cfg, monkeypatch, tmp_path):
+    monitor.save_seen(cfg.seen_file, {"CVE-2099-0001": {"notified": "2099-01-01", "kev": False}})
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(monitor.json, "dump", boom)
+    with pytest.raises(OSError):
+        monitor.save_seen(cfg.seen_file, {"CVE-2099-0002": {"notified": "2099-01-02", "kev": False}})
+    monkeypatch.undo()
+    assert list(monitor.load_seen(cfg.seen_file)) == ["CVE-2099-0001"]  # the old content is intact
+    assert [p.name for p in tmp_path.iterdir()] == ["seen.json"]  # no temporary file left behind
+
+
+@pytest.mark.parametrize("content", ['{"CVE-2099-0001": {"notif', "", "42", "\ufffd\x00"])
+def test_load_seen_damaged_file_is_set_aside(tmp_path, capsys, content):
+    path = tmp_path / "seen.json"
+    path.write_text(content, encoding="utf-8")
+    assert monitor.load_seen(str(path)) == {}
+    assert not path.exists() and (tmp_path / "seen.json.corrupt").read_text(encoding="utf-8") == content
+    assert "[WARN]" in capsys.readouterr().out
+
+
+def test_load_seen_repairs_entries_that_are_not_objects(tmp_path):
+    path = tmp_path / "seen.json"
+    path.write_text('{"CVE-2099-0001": true, "CVE-2099-0002": {"notified": "2099-01-01", "kev": true}}',
+                    encoding="utf-8")
+    assert monitor.load_seen(str(path)) == {"CVE-2099-0001": {"notified": None, "kev": False},
+                                            "CVE-2099-0002": {"notified": "2099-01-01", "kev": True}}
+
+
+def test_run_recovers_from_a_damaged_seen_file(cfg):
+    with open(cfg.seen_file, "w", encoding="utf-8") as f:
+        f.write("{not json")
+    assert monitor.run(cfg, session=FakeSession(routes()), now=NOW) == 0
+    assert "FG-IR-99-001" in monitor.load_seen(cfg.seen_file)
+
+
+def test_main_loop_survives_an_unexpected_error(monkeypatch, capsys):
+    monkeypatch.setenv("DRY_RUN", "true")
+    monkeypatch.setenv("INTERVAL_MINUTES", "5")
+    calls = []
+    message = "https://discord.invalid/webhook/" + "secret-token"
+
+    def fake_run(cfg):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError(message)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(monitor, "run", fake_run)
+    assert monitor.main([]) == 0
+    out = capsys.readouterr().out
+    assert len(calls) == 2 and "unexpected error (RuntimeError)" in out
+    assert "secret-token" not in out
+
+
+@pytest.mark.parametrize("value,expected", [
+    (9.8, 9.8), ("7.5", 7.5), ("abc", 0.0), (None, 0.0), ([], 0.0), (float("nan"), 0.0), (11, 0.0), (-1, 0.0)])
+def test_score_accepts_only_valid_cvss_values(value, expected):
+    assert monitor._score(value) == expected
+
+
+def test_vuln_from_csaf_ignores_a_malformed_score():
+    doc = json.loads(json.dumps(CSAF))
+    doc["vulnerabilities"][0]["scores"] = [{"cvss_v3": {"baseScore": "n/a"}}]
+    v = monitor.vuln_from_csaf(doc)
+    assert v.score == 0.0 and v.severity == "UNKNOWN" and v.cves == ["CVE-2099-0001"]
+
+
+@pytest.mark.parametrize("payload", [[], {"vulnerabilities": "none"}, "text", 3])
+def test_fetch_kev_unexpected_format_is_ignored(payload):
+    session = FakeSession({monitor.KEV_URL: FakeResponse(payload=payload)})
+    assert monitor.fetch_kev(session=session) is None
+
+
+def test_fetch_kev_skips_malformed_entries():
+    feed = kev_feed(("CVE-2099-0001", "Fortinet", "2099-01-09"))
+    feed["vulnerabilities"] += ["text", None, {"vendorProject": "Fortinet"}, {"vendorProject": "Fortinet", "cveID": 7},
+                                {"vendorProject": "Fortinet", "cveID": "CVE-2099-0002", "dateAdded": 20990109}]
+    kev = monitor.fetch_kev(session=FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)}))
+    assert set(kev) == {"CVE-2099-0001", "CVE-2099-0002"} and kev["CVE-2099-0002"]["added"] == ""
+
+
+@pytest.mark.parametrize("record", [
+    {"cveMetadata": {"cveId": "CVE-2099-0009"}, "containers": []},
+    {"cveMetadata": "text", "containers": {}},
+    {"cveMetadata": {"cveId": "CVE-2099-0009"}, "containers": {"cna": {"affected": [None]}}},
+    {"cveMetadata": {"cveId": "CVE-2099-0009"}, "containers": {"cna": {"metrics": [{"cvssV3_1": {"baseScore": "x"}}]}}},
+    ["not", "an", "object"],
+    {},
+])
+def test_run_kev_addition_survives_a_malformed_cve_record(cfg, record):
+    cfg.products = []  # the KEV entry alone names no product
+    kev = kev_feed(("CVE-2099-0009", "Fortinet", "2099-01-09"))
+    session = FakeSession(routes(kev=kev, cve5=record or None, rss_content=rss([])))
+    if not record:
+        session.routes["https://cveawg.mitre.org/"] = [FakeResponse(payload={})]
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    titles = embeds(session)
+    assert len(titles) == 1 and "CVE-2099-0009" in titles[0]
+    assert monitor.load_seen(cfg.seen_file)["CVE-2099-0009"]["kev"] is True
+
+
+def test_collect_skips_a_malformed_nvd_item(cfg, capsys):
+    cfg.sources = ["nvd"]
+    page = {"totalResults": "two", "vulnerabilities": [{"cve": "text"}, {"cve": {"id": "CVE-2099-0102", "metrics": []}},
+                                                       make_nvd_item()]}
+    vulns = monitor.collect(cfg, now=NOW, session=FakeSession({monitor.NVD_URL: FakeResponse(payload=page)}))
+    assert [v.id for v in vulns] == ["CVE-2099-0101"]
+    assert capsys.readouterr().out.count("NVD item unusable") == 2
+
+
+@pytest.mark.parametrize("payload", [[], {"vulnerabilities": {}}, "text"])
+def test_nvd_unexpected_format_is_a_source_error(cfg, payload):
+    session = FakeSession({monitor.NVD_URL: FakeResponse(payload=payload)})
+    with pytest.raises(monitor.SourceError):
+        monitor.fetch_nvd_cves(cfg, monitor.VENDORS_REGISTRY["fortinet"], now=NOW, session=session)
+
+
+def test_post_discord_retries_on_server_errors(cfg):
+    waits = []
+    session = FakeSession(post_responses=[FakeResponse(502), FakeResponse(503), FakeResponse(204)])
+    monitor.post_discord(cfg, {"content": "x"}, session=session, sleep=waits.append)
+    assert waits == [2.0, 4.0] and len(session.posts) == 3
+
+    session = FakeSession(post_responses=[FakeResponse(500)] * 10)
+    with pytest.raises(requests.HTTPError, match="HTTP 500"):
+        monitor.post_discord(cfg, {"content": "x"}, session=session, sleep=waits.append)
+    assert len(session.posts) == monitor.DISCORD_MAX_RETRIES + 1
+
+
+def test_post_discord_rate_limit_with_unexpected_body(cfg):
+    waits = []
+    session = FakeSession(post_responses=[FakeResponse(429, ["x"]), FakeResponse(429, {"retry_after": "soon"}),
+                                          FakeResponse(204)])
+    monitor.post_discord(cfg, {"content": "x"}, session=session, sleep=waits.append)
+    assert waits == [1.0, 1.0]
+
+
+def test_fetch_epss_retries_and_tolerates_bad_data():
+    good = FakeResponse(payload={"data": [{"cve": "CVE-2099-0001", "epss": "0.25", "percentile": "0.9"}]})
+    session = FakeSession({monitor.EPSS_URL: [FakeResponse(503), good]})
+    assert monitor.fetch_epss(["CVE-2099-0001"], session=session) == {"CVE-2099-0001": (0.25, 0.9)}
+    for payload in ([], {"data": [None]}, {"data": [{"cve": "CVE-2099-0001", "epss": "high"}]}):
+        session = FakeSession({monitor.EPSS_URL: FakeResponse(payload=payload)})
+        assert monitor.fetch_epss(["CVE-2099-0001"], session=session) == {}
