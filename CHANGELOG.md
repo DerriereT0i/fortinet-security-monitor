@@ -5,7 +5,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [1.4.0] - 2026-12-21
+## [2.0.0] - 2026-12-21
 
 ### Added
 - **Synology support** as an optional vendor: `VENDORS=fortinet,synology` (or any combination with `unifi`). Reads
