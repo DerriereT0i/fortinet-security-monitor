@@ -108,6 +108,12 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 (name required by Atheris)
     for _product, sophos_rng in sophos.affected:
         assert isinstance(monitor.in_range(version, sophos_rng), bool)
 
+    # MikroTik advisories (fixed releases written in words).
+    mikrotik = monitor.vuln_from_mikrotik("cve-2099-0001", range_text, rest, "2099-01-01")
+    for _product, mikrotik_rng in mikrotik.affected:
+        assert isinstance(monitor.in_range(version, mikrotik_rng), bool)
+    assert isinstance(monitor.advice(mikrotik, {"routeros": version}), str)
+
     # Vendors read from their CVE records: version spellings of Citrix, Check Point and Zyxel, split bounds, titles.
     hooks = [monitor.citrix_cve5_range("NetScaler ADC", {"start_incl": range_text, "end_excl": version}),
              monitor.checkpoint_cve5_range("x", {"exact": range_text}), monitor.zyxel_cve5_range("x", {"exact": rest}),

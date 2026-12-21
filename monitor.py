@@ -3,8 +3,8 @@
 Security Monitor.
 
 Watches the official security advisories of network, security and storage vendors
-(Check Point, Cisco, Citrix, Cohesity, Fortinet, Palo Alto Networks, QNAP, Sophos,
-Stormshield, Synology, Ubiquiti UniFi, Veeam, VMware, WatchGuard, Zyxel), from each vendor's
+(Check Point, Cisco, Citrix, Cohesity, Fortinet, MikroTik, Palo Alto Networks, QNAP,
+Sophos, Stormshield, Synology, Ubiquiti UniFi, Veeam, VMware, WatchGuard, Zyxel), from each vendor's
 own feed or, for vendors without one, from the CVE records the vendor publishes as CVE
 Numbering Authority, with the NVD API as an optional or fallback source. Alerts
 are enriched with CISA KEV (known exploited), FIRST EPSS and the affected
@@ -41,7 +41,7 @@ from typing import Any
 import requests
 from defusedxml import ElementTree
 
-__version__ = "2.1.0"
+__version__ = "2.2.0"
 
 FORTIGUARD_RSS_URL = "https://filestore.fortinet.com/fortiguard/rss/ir.xml"
 CSAF_LINK_TAG = "{https://fortiguard.fortinet.com/rss/ns/csaf}link"
@@ -2734,6 +2734,195 @@ def fetch_sophos(cfg: Config, now: datetime | None = None, session=requests, sle
     return vulns
 
 
+# ── MikroTik (security advisories RSS) ────────────────────────────────────────
+MIKROTIK_RSS_URL = "https://cdn.mikrotik.com/web-assets/supportsec/rss.xml"
+MIKROTIK_ADVISORY_URL = "https://mikrotik.com/supportsec/{}/"
+MIKROTIK_SLUG_RE = re.compile(r"mikrotik\.com/supportsec/([a-z0-9][a-z0-9-]{1,80})/?(?:[?#]|$)", re.IGNORECASE)
+MIKROTIK_URL_RE = re.compile(r"https?://(?:www\.)?mikrotik\.com/supportsec/([a-z0-9][a-z0-9-]{1,80})/?(?:[?#]|$)",
+                             re.IGNORECASE)
+MIKROTIK_MAX_CVE_RECORDS = 10  # CVE.org records read per advisory, for the CVSS score
+MIKROTIK_DESCRIPTION_MAX_CHARS = 100_000  # real descriptions are under 5 000 characters
+MIKROTIK_ALIASES = {
+    "mikrotikrouteros": "routeros", "ros": "routeros", "chr": "routeros", "mikrotikchr": "routeros",
+    "cloudhostedrouter": "routeros", "routerboard": "routeros", "mikrotikrouterboard": "routeros",
+    "mikrotikswos": "swos", "dude": "thedude", "mikrotikthedude": "thedude", "mikrotikwinbox": "winbox",
+}
+_MIKROTIK_VERSION = r"[67]\.[0-9]{1,3}(?:\.[0-9]{1,3})?(?:(?:beta|rc)[0-9]{1,3})?"
+_MIKROTIK_VERSION_RE = re.compile(rf"(?<![\w.])v?({_MIKROTIK_VERSION})(?![0-9]|\.[0-9])")
+_MIKROTIK_FIX_RES = (
+    # 'v7 stable - fixed, since 7.25.1'
+    re.compile(rf"\bfixed,?\s+since\s+(?:RouterOS\s+)?v?({_MIKROTIK_VERSION})", re.IGNORECASE),
+    # '7.24 (stable)', '7.23.3 (long-term)'
+    re.compile(rf"(?<![\w.])v?({_MIKROTIK_VERSION})\s*\((?:stable|long[- ]term|testing|development)\)", re.IGNORECASE),
+    # 'Fixed in 7.24.2, 7.23.4 and 6.49.21', 'fixed in RouterOS versions 7.14 / 6.49.13'
+    re.compile(rf"\bfixed\s+in\s+(?:RouterOS\s+)?(?:versions?\s+)?((?:v?{_MIKROTIK_VERSION}(?:\s*(?:,|/|\band\b|\bor\b)"
+               rf"\s*)?){{1,8}})", re.IGNORECASE),
+    # 'upgrade to RouterOS 7.20 or any later version'
+    re.compile(rf"\bupgrade\s+to\s+(?:RouterOS\s+)?(?:version\s+)?v?({_MIKROTIK_VERSION})\s+or\s+(?:any\s+)?"
+               r"(?:later|newer|above)", re.IGNORECASE),
+)
+# 'RouterOS versions before 7.21 (including RouterOS 6)': every older release, read when no fix is written otherwise
+_MIKROTIK_BEFORE_RE = re.compile(rf"\b(?:versions?|releases?)\s+(?:before|prior\s+to|older\s+than|below)\s+"
+                                 rf"(?:RouterOS\s+)?v?({_MIKROTIK_VERSION})", re.IGNORECASE)
+_MIKROTIK_INTRO_RES = (
+    re.compile(rf"\bintroduced\s+in\s+(?:RouterOS\s+)?v?({_MIKROTIK_VERSION})", re.IGNORECASE),
+    re.compile(rf"\b(?:RouterOS\s+)?(?:versions?\s+)?v?({_MIKROTIK_VERSION})\s+and\s+(?:up|newer|later)\b",
+               re.IGNORECASE),
+)
+
+
+def mikrotik_product_hint(name: str) -> bool:
+    """True if a normalised product name is a MikroTik one."""
+    return name.startswith("mikrotik") or name in ("routeros", "swos", "thedude", "winbox")
+
+
+def _mikrotik_branch(version: str) -> str:
+    return ".".join(version.split(".")[:2])
+
+
+def _mikrotik_next_branch(branch: str) -> str:
+    major, _, minor = branch.partition(".")
+    return f"{major}.{int(minor or 0) + 1}"
+
+
+def mikrotik_fixes(text: str, single: bool = True) -> tuple[list[tuple[str, dict]], list[dict]]:
+    """(RouterOS ranges, fixes) from the text of an advisory. MikroTik writes its fixed releases in words: 'v7 stable -
+    fixed, since 7.25.1', '7.23.3 (long-term)', 'Fixed in 7.24.2, 7.23.4 and 6.49.21', 'upgrade to RouterOS 7.20 or
+    any later version'. The latest fix of each branch (7.24) is kept, so that an advisory gathering several CVEs
+    gives the release that fixes them all. A version is affected below the fix of its branch, and below the
+    lowest fixed branch of its major version (a branch without a fix must move to a fixed one); 'versions before
+    7.21' alone affects every older release; 'introduced in 7.20'
+    or '7.20 and up' sets where the flaw starts, only in an advisory about a single flaw (`single`: in an advisory
+    gathering several CVEs, it may be true of one of them only). Beta and release-candidate builds are left out."""
+    text = (text or "")[:MIKROTIK_DESCRIPTION_MAX_CHARS]
+    latest: dict[str, str] = {}
+    for rx in _MIKROTIK_FIX_RES:
+        for m in rx.finditer(text):
+            for version in _MIKROTIK_VERSION_RE.findall(m.group(1)):
+                if re.search(r"[a-z]", version, re.IGNORECASE):
+                    continue
+                branch = _mikrotik_branch(version)
+                if branch not in latest or _cmp(_vtuple(version), _vtuple(latest[branch])) > 0:
+                    latest[branch] = version
+    intro: dict[str, str] = {}
+    for rx in _MIKROTIK_INTRO_RES if single else ():
+        for m in rx.finditer(text):
+            version = m.group(1)
+            major = version.split(".")[0]
+            if not re.search(r"[a-z]", version, re.IGNORECASE) and (
+                    major not in intro or _cmp(_vtuple(version), _vtuple(intro[major])) < 0):
+                intro[major] = version
+    ranges: list[tuple[str, dict]] = []
+    fixes: list[dict] = []
+    before = _MIKROTIK_BEFORE_RE.search(text) if not latest else None
+    if before and not re.search(r"[a-z]", before.group(1), re.IGNORECASE):
+        fixed = before.group(1)
+        return [("routeros", {"end_excl": fixed})], [{"product": "routeros", "name": "RouterOS",
+                                                       "branch": _mikrotik_branch(fixed), "fixed": fixed,
+                                                       "upcoming": False, "text": f"RouterOS {fixed}"}]
+    for major in sorted({b.split(".")[0] for b in latest}, reverse=True):
+        branches = sorted((b for b in latest if b.split(".")[0] == major), key=_vtuple)
+        start = major
+        for branch in branches:
+            fixed = latest[branch]
+            low = intro[major] if major in intro and _cmp(_vtuple(intro[major]), _vtuple(start)) > 0 else start
+            if _cmp(_vtuple(low), _vtuple(fixed)) < 0:
+                ranges.append(("routeros", {"start_incl": low, "end_excl": fixed}))
+            start = _mikrotik_next_branch(branch)
+        for branch in reversed(branches):
+            fixes.append({"product": "routeros", "name": "RouterOS", "branch": branch, "fixed": latest[branch],
+                          "upcoming": False, "text": f"RouterOS {latest[branch]}"})
+    return ranges, fixes
+
+
+def vuln_from_mikrotik(slug: str, title: str, description: str, published: str,
+                       records: list[dict] | None = None) -> Vuln:
+    """Build a Vuln from one item of MikroTik's security advisories feed. `records` are the CVE.org records of its
+    CVEs: MikroTik gives no CVSS score, so the highest score of the records is used, and when the text names no
+    fixed release, the RouterOS versions listed in the record of a single-CVE advisory."""
+    slug = slug.lower()
+    link = MIKROTIK_ADVISORY_URL.format(slug)
+    raw = (description or "")[:MIKROTIK_DESCRIPTION_MAX_CHARS]
+    text = _html_to_text(raw)
+    clean = re.sub(r"\s+", " ", title or "").strip()[:200] or slug
+    cves = list(dict.fromkeys(CVE_RE.findall((title or "").upper() + " " + text)))[:200]
+    if re.fullmatch(r"cve-[0-9]{4}-[0-9]{4,}", slug):
+        vid = slug.upper()
+        cves = list(dict.fromkeys([vid, *cves]))
+    else:
+        vid = f"mikrotik-{slug}"
+    first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0][:200]
+    full_title = f"{clean}: {first}" if first and CVE_RE.fullmatch(clean.upper()) else clean
+    v = Vuln(id=vid, cves=cves, title=full_title[:300], description=text[:3000], published=published,
+             advisory=(clean if CVE_RE.fullmatch(clean.upper()) else slug, link), references=[link],
+             source="mikrotik", vendor="mikrotik")
+    # '<li>7.24 (stable)</li><li>7.23.3 (long-term)</li>': keep the items apart for the patterns.
+    v.affected, v.fixes = mikrotik_fixes(_html_to_text(re.sub(r"(?i)</li\s*>", " . ", raw)), len(cves) <= 1)
+    products = ["RouterOS"]
+    for name, rx in (("SwOS", r"\bSwOS\b"), ("The Dude", r"\bThe Dude\b")):
+        if re.search(rx, clean + " " + text):
+            products.append(name)
+    v.products = products
+    for record in (records or [])[:MIKROTIK_MAX_CVE_RECORDS]:
+        try:
+            other = vuln_from_cve5(record, VENDORS_REGISTRY["mikrotik"])
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError):
+            continue
+        if other.score > v.score:
+            v.score, v.severity = other.score, other.severity
+        if not v.affected and len(v.cves) == 1 and other.id == v.cves[0]:
+            v.affected = [(p, rng) for p, rng in other.affected if p == "routeros"]
+    return v
+
+
+def fetch_mikrotik(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories published in MikroTik's security advisories feed during the last `cfg.days_back` days, with the
+    CVSS score of their CVE.org records."""
+    now = now or datetime.now(timezone.utc)
+    start = now - timedelta(days=cfg.days_back)
+    r = http_get(session, MIKROTIK_RSS_URL, sleep=sleep, what="MikroTik RSS")
+    try:
+        root = ElementTree.fromstring(r.content)
+    except Exception as exc:  # defusedxml raises several exception types
+        raise SourceError(f"MikroTik RSS is not valid XML: {type(exc).__name__}") from exc
+
+    vulns = []
+    items = root.findall("./channel/item")
+    in_window = 0
+    for item in items:
+        title = (item.findtext("title") or "").strip()
+        try:
+            published_at = parsedate_to_datetime(item.findtext("pubDate") or "")
+        except (TypeError, ValueError, IndexError, OverflowError):
+            print(f"[WARN] MikroTik RSS: item '{_truncate(title, 60)}' has no valid pubDate, skipped")
+            continue
+        published_at = published_at if published_at.tzinfo else published_at.replace(tzinfo=timezone.utc)
+        if published_at < start:
+            continue
+        in_window += 1
+        m = MIKROTIK_SLUG_RE.search(item.findtext("link") or "") or MIKROTIK_SLUG_RE.search(item.findtext("guid") or "")
+        if not m:
+            print(f"[WARN] MikroTik RSS: item '{_truncate(title, 60)}' has no advisory link, skipped")
+            continue
+        description = item.findtext("description") or ""
+        cves = list(dict.fromkeys(CVE_RE.findall(title.upper() + " " + _html_to_text(
+            description[:MIKROTIK_DESCRIPTION_MAX_CHARS]))))
+        records = [rec for rec in (fetch_cve_record(c, session=session, sleep=sleep)
+                                   for c in cves[:MIKROTIK_MAX_CVE_RECORDS]) if rec]
+        try:
+            vuln = vuln_from_mikrotik(m.group(1), title, description, published_at.strftime("%Y-%m-%d"), records)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] MikroTik RSS: item '{_truncate(title, 60)}' unusable ({type(exc).__name__}), skipped")
+            continue
+        if not vuln.affected:
+            print(f"[WARN] {vuln.id}: no fixed RouterOS release could be read from the advisory")
+        vulns.append(vuln)
+    if items and in_window == len(items):
+        print(f"[WARN] MikroTik: the {len(items)} advisories of the feed all fall in the look-back window; older "
+              "ones of the window are not listed by MikroTik")
+    return vulns
+
+
 # ── Vendors read from their CVE Numbering Authority records (NVD + CVE.org) ───
 CNA_MAX_CVES = 200  # CVE.org records read per run and vendor
 
@@ -3145,6 +3334,22 @@ VENDORS_REGISTRY: dict[str, Vendor] = {
         advisory_url="https://fortiguard.fortinet.com/psirt/{}",
         default_products=tuple(DEFAULT_PRODUCTS),
         aliases=PRODUCT_ALIASES,
+    ),
+    "mikrotik": Vendor(
+        key="mikrotik",
+        name="MikroTik",
+        advisory_source="mikrotik",
+        fetch_advisories=fetch_mikrotik,
+        source_name="MikroTik Security Advisories",
+        advisory_label={"en": "MikroTik advisory", "fr": "Avis MikroTik"},
+        nvd_keyword="mikrotik",
+        kev_vendor="MikroTik",
+        product_hint=mikrotik_product_hint,
+        advisory_url_re=MIKROTIK_URL_RE,
+        advisory_url=MIKROTIK_ADVISORY_URL,
+        default_products=(),
+        aliases=MIKROTIK_ALIASES,
+        upper_id=False,
     ),
     "paloalto": Vendor(
         key="paloalto",

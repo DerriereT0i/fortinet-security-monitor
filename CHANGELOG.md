@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-21
+
+### Added
+- **MikroTik support** as an optional vendor: `VENDORS=mikrotik`. Reads MikroTik's official security advisories feed,
+  one alert per advisory (an advisory gathering several CVEs gives one alert). The fixed RouterOS release of each
+  branch is read from MikroTik's own words ("v7 stable - fixed, since 7.25.1", "7.23.3 (long-term)", "Fixed in
+  7.24.2, 7.23.4 and 6.49.21", "versions before 7.21"); the latest fix of each branch is kept, and a version below
+  the lowest fixed branch of its major version is affected. MikroTik gives no severity: the highest CVSS score of
+  the CVE.org records of the advisory is used, and their RouterOS ranges when the text names no fix. Products:
+  RouterOS (`CHR`, `RouterBOARD` accepted), SwOS, WinBox, The Dude, all watched by default. NVD (keyword
+  `mikrotik`) as fallback, CISA KEV entries under "MikroTik". Configurator and setup guides updated.
+
 ### Changed
 - Vendors are listed in alphabetical order everywhere: the configurator, the README (one section per vendor), the
   setup guides and the `VENDORS` error message. Fortinet stays the default vendor when `VENDORS` is not set; alerts

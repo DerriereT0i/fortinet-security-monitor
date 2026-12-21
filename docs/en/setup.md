@@ -20,7 +20,7 @@ Prefer filling in a form? The [configurator](../configurator.html) writes the se
 Twice a day (or at the interval you choose), the bot:
 
 1. reads **the security advisories of the vendors you chose**: Fortinet (FortiGuard PSIRT feed and its
-   machine-readable CSAF files), Cisco, Cohesity, Palo Alto Networks, QNAP, Sophos, Stormshield and Synology
+   machine-readable CSAF files), Cisco, Cohesity, MikroTik, Palo Alto Networks, QNAP, Sophos, Stormshield and Synology
    (security advisories), Ubiquiti (security bulletins for UniFi), and the CVE records that Check Point, Citrix,
    Veeam, VMware, WatchGuard and Zyxel publish;
    if a feed is unreachable it falls back to the NVD database;
@@ -82,8 +82,8 @@ Set these as **Variables** on GitHub, or in your `.env` file.
 
 | Setting | Example | What it does |
 |---|---|---|
-| `VENDORS` | `fortinet,unifi` | Vendors you use, comma-separated: `checkpoint`, `cisco`, `citrix`, `cohesity`, `fortinet` (default), `paloalto`, `qnap`, `sophos`, `stormshield`, `synology`, `unifi`, `veeam`, `vmware`, `watchguard`, `zyxel`. |
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Products you care about. Default: every Check Point, Citrix and Cohesity product, the main Cisco network and security products, the main Fortinet products, the Palo Alto Networks products except Idira, and every QNAP, Sophos, Stormshield, Synology, UniFi, Veeam, VMware, WatchGuard and Zyxel product. Each name counts for its own vendor. |
+| `VENDORS` | `fortinet,unifi` | Vendors you use, comma-separated: `checkpoint`, `cisco`, `citrix`, `cohesity`, `fortinet` (default), `mikrotik`, `paloalto`, `qnap`, `sophos`, `stormshield`, `synology`, `unifi`, `veeam`, `vmware`, `watchguard`, `zyxel`. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Products you care about. Default: every Check Point, Citrix and Cohesity product, the main Cisco network and security products, the main Fortinet products, every MikroTik product, the Palo Alto Networks products except Idira, and every QNAP, Sophos, Stormshield, Synology, UniFi, Veeam, VMware, WatchGuard and Zyxel product. Each name counts for its own vendor. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Your versions. An advisory that does not affect them is skipped. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Exploited vulnerabilities (KEV) are always sent. |
 | `ALERT_LANGUAGE` | `fr` | Language of the alerts: `en` (default) or `fr`. |
@@ -114,6 +114,10 @@ build shown by `show version` with a hyphen: `NetScaler ADC=14.1-47.40`, `NetSca
 **Cohesity.** Add `cohesity` to `VENDORS` (for example `VENDORS=fortinet,cohesity`). NetBackup is included (Cohesity
 bought it from Veritas): write `NetBackup=11.0.0.1`, `DataProtect=7.1.2_u3` (Cohesity DataPlatform)… The bot reads
 the public advisories that Cohesity publishes on GitHub.
+
+**MikroTik.** Add `mikrotik` to `VENDORS` (for example `VENDORS=fortinet,mikrotik`). Write the RouterOS version
+shown in *System → Packages* or by `/system resource print`: `RouterOS=7.24.1` (a CHR or a RouterBOARD runs RouterOS).
+MikroTik gives no severity: the alert uses the CVSS score of the CVE records.
 
 **Palo Alto Networks.** Add `paloalto` to `VENDORS` (for example `VENDORS=fortinet,paloalto`). For a firewall or
 Panorama, write the **PAN-OS** version shown on the dashboard (*General Information → Software Version*) or in the

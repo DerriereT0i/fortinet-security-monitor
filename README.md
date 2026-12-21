@@ -9,7 +9,8 @@
 A small Python bot that watches the **official security advisories of the vendors you use** and tells you when
 a new vulnerability affects your equipment: **Check Point** (Quantum gateways and management…), **Cisco** (IOS,
 IOS XE, NX-OS, ASA, FTD, ISE, Meraki…), **Citrix** (NetScaler ADC and Gateway, Workspace app…), **Cohesity**
-(DataProtect, NetBackup…), **Fortinet** (FortiOS, FortiGate, FortiProxy, FortiWeb…), **Palo Alto Networks** (PAN-OS,
+(DataProtect, NetBackup…), **Fortinet** (FortiOS, FortiGate, FortiProxy, FortiWeb…), **MikroTik** (RouterOS, CHR,
+SwOS…), **Palo Alto Networks** (PAN-OS,
 GlobalProtect, Prisma Access…), **QNAP** (QTS, QuTS hero, apps…), **Sophos** (Sophos Firewall, SD-RED, Intercept
 X…), **Stormshield** (SNS firewalls, SMC…), **Synology** (DSM, SRM, BeeStation, packages), **Ubiquiti UniFi** (UniFi
 Network, UniFi OS, Dream Machines, gateways…), **Veeam** (Backup & Replication, agents…), **VMware by Broadcom**
@@ -27,7 +28,7 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
 > Quantum are trademarks of Check Point Software Technologies Ltd.; Cisco, IOS, Meraki and other product names are
 > trademarks of Cisco Systems, Inc.; Citrix and NetScaler are trademarks of Cloud Software Group, Inc.; Cohesity and
 > NetBackup are trademarks of Cohesity, Inc.; Fortinet, FortiGate, FortiOS and other product names are trademarks of
-> Fortinet, Inc.; Palo Alto Networks, PAN-OS, GlobalProtect, Prisma and Cortex are trademarks of Palo Alto Networks,
+> Fortinet, Inc.; MikroTik and RouterOS are trademarks of SIA Mikrotīkls; Palo Alto Networks, PAN-OS, GlobalProtect, Prisma and Cortex are trademarks of Palo Alto Networks,
 > Inc.; QNAP, QTS and QuTS hero are trademarks of QNAP Systems, Inc.; Sophos is a trademark of Sophos Ltd.;
 > Stormshield is a trademark of Stormshield SAS; Synology, DSM and other product names are trademarks of Synology
 > Inc.; Ubiquiti, UniFi and other product names are trademarks of Ubiquiti Inc.; Veeam is a trademark of Veeam
@@ -38,6 +39,7 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
 > [Citrix security bulletins](https://support.citrix.com/securitybulletins),
 > [Cohesity security advisories](https://github.com/cohesity/SecAdvisory),
 > [FortiGuard PSIRT advisories](https://www.fortiguard.com/psirt),
+> [MikroTik security advisories](https://mikrotik.com/supportsec/security),
 > [Palo Alto Networks security advisories](https://security.paloaltonetworks.com/),
 > [QNAP security advisories](https://www.qnap.com/en/security-advisories),
 > [Sophos security advisories](https://www.sophos.com/en-us/security-advisories),
@@ -64,6 +66,8 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
   - **Cohesity** (`cohesity`): the public advisories repository of Cohesity on GitHub, NetBackup included, with the
     affected products and versions, the fixed versions, CVSS (4.0 when given) and CVEs.
   - **Fortinet** (`fortinet`): the FortiGuard PSIRT feed and its machine-readable CSAF advisories.
+  - **MikroTik** (`mikrotik`): the security advisories feed, with the fixed RouterOS release of each branch (stable,
+    long-term, v6) as MikroTik writes it, and the CVSS score of the CVE records (MikroTik gives none).
   - **Palo Alto Networks** (`paloalto`): the official security advisories list (JSON), with the affected versions of
     each branch, the fixed hotfix of each maintenance release (`11.1.4-h7`), each platform of the GlobalProtect app,
     CVSS 4.0 and CVEs.
@@ -167,13 +171,13 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 |---|---|---|
 | `DISCORD_WEBHOOK` | *(empty)* | Discord webhook URL. |
 | `NOTIFY_URLS` | *(empty)* | Space or comma separated [Apprise URLs](https://github.com/caronc/apprise/wiki), e.g. `mailtos://user:pass@example.com` or `ntfy://my-topic`. Needs the `apprise` extra (included in Docker and GitHub Actions). |
-| `VENDORS` | `fortinet` | Vendors to watch, comma-separated: `checkpoint` (alias `check point`), `cisco`, `citrix` (alias `netscaler`), `cohesity`, `fortinet`, `paloalto` (alias `palo alto`), `qnap`, `sophos`, `stormshield`, `synology`, `unifi` (alias `ubiquiti`), `veeam`, `vmware` (alias `broadcom`), `watchguard`, `zyxel`. For example `fortinet,unifi,synology`. |
-| `SOURCES` | `vendor` | `vendor` (each vendor's own feed: Cisco, Cohesity, FortiGuard PSIRT, Palo Alto Networks, QNAP, Sophos, Stormshield and Synology advisories, Ubiquiti bulletins; Check Point, Citrix, Veeam, VMware, WatchGuard and Zyxel CVE records), `nvd`, or `vendor,nvd`. NVD is used automatically for a vendor whose feed fails. `fortiguard` is still accepted as a synonym of `vendor`. |
+| `VENDORS` | `fortinet` | Vendors to watch, comma-separated: `checkpoint` (alias `check point`), `cisco`, `citrix` (alias `netscaler`), `cohesity`, `fortinet`, `mikrotik`, `paloalto` (alias `palo alto`), `qnap`, `sophos`, `stormshield`, `synology`, `unifi` (alias `ubiquiti`), `veeam`, `vmware` (alias `broadcom`), `watchguard`, `zyxel`. For example `fortinet,unifi,synology`. |
+| `SOURCES` | `vendor` | `vendor` (each vendor's own feed: Cisco, Cohesity, FortiGuard PSIRT, MikroTik, Palo Alto Networks, QNAP, Sophos, Stormshield and Synology advisories, Ubiquiti bulletins; Check Point, Citrix, Veeam, VMware, WatchGuard and Zyxel CVE records), `nvd`, or `vendor,nvd`. NVD is used automatically for a vendor whose feed fails. `fortiguard` is still accepted as a synonym of `vendor`. |
 | `CALLMEBOT_PHONE` / `CALLMEBOT_APIKEY` | *(empty)* | WhatsApp through the free [CallMeBot](https://www.callmebot.com/blog/free-api-whatsapp-messages/) gateway: your number in international format and the key CallMeBot sent you. |
 | `NVD_API_KEY` | *(empty)* | Optional NVD API key (higher rate limit). |
 | `CISCO_CLIENT_ID` / `CISCO_CLIENT_SECRET` | *(empty)* | Optional, Cisco only: credentials of the free [Cisco PSIRT openVuln API](https://developer.cisco.com/psirt/), to get the first fixed release of your IOS, IOS XE, NX-OS, ASA, FTD, FMC or FXOS version. Keep them as secrets. |
-| `WATCHED_PRODUCTS` | every Check Point, Citrix and Cohesity product; main Cisco network and security products; main Fortinet products; Palo Alto Networks products except Idira; every QNAP, Sophos, Stormshield, Synology, UniFi, Veeam, VMware, WatchGuard and Zyxel product | Comma-separated names matched against the advisory products, description and CPE data. Each name applies to its own vendor (`FortiGate` to Fortinet, `UniFi Network Application` or `UDM-Pro` to UniFi); a vendor with no name in the list keeps its defaults. A name that belongs to no known vendor (e.g. `SSL-VPN`, or a Synology package such as `Media Server`) applies to every vendor, in addition to their own names or defaults. |
-| `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,UniFi Network Application=9.0.114,UDM-Pro=5.1.20,DSM=7.2.2-72806-3,PAN-OS=11.1.4-h7,SNS=4.8.12,IOS XE=17.9.4a,NetBackup=11.0.0.1,QTS=5.2.11.3661,NetScaler ADC=14.1-47.40,Fireware OS=12.11.5,VMware ESXi=8.0.3m` (`FortiGate` is accepted as FortiOS, `UniFi Network` as UniFi Network Application, `Panorama` as PAN-OS, `Stormshield Network Security` as SNS, `Veritas NetBackup` as NetBackup). A version is numbers separated by dots, optionally followed by one or two parts after hyphens (a build, an update number, or a hotfix such as `-h7`); Cisco releases are written as Cisco writes them (`17.9.4a`, `15.2(4)M3`, `X15.5.3`, `3.3 Patch 5`). Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
+| `WATCHED_PRODUCTS` | every Check Point, Citrix and Cohesity product; main Cisco network and security products; main Fortinet products; every MikroTik product; Palo Alto Networks products except Idira; every QNAP, Sophos, Stormshield, Synology, UniFi, Veeam, VMware, WatchGuard and Zyxel product | Comma-separated names matched against the advisory products, description and CPE data. Each name applies to its own vendor (`FortiGate` to Fortinet, `UniFi Network Application` or `UDM-Pro` to UniFi); a vendor with no name in the list keeps its defaults. A name that belongs to no known vendor (e.g. `SSL-VPN`, or a Synology package such as `Media Server`) applies to every vendor, in addition to their own names or defaults. |
+| `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,UniFi Network Application=9.0.114,UDM-Pro=5.1.20,DSM=7.2.2-72806-3,PAN-OS=11.1.4-h7,SNS=4.8.12,IOS XE=17.9.4a,NetBackup=11.0.0.1,QTS=5.2.11.3661,NetScaler ADC=14.1-47.40,Fireware OS=12.11.5,VMware ESXi=8.0.3m,RouterOS=7.24.1` (`FortiGate` is accepted as FortiOS, `CHR` as RouterOS, `UniFi Network` as UniFi Network Application, `Panorama` as PAN-OS, `Stormshield Network Security` as SNS, `Veritas NetBackup` as NetBackup). A version is numbers separated by dots, optionally followed by one or two parts after hyphens (a build, an update number, or a hotfix such as `-h7`); Cisco releases are written as Cisco writes them (`17.9.4a`, `15.2(4)M3`, `X15.5.3`, `3.3 Patch 5`). Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
 | `MIN_SEVERITY` | `LOW` | Lowest severity to notify: `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Known exploited (KEV) vulnerabilities are always notified. |
 | `DAYS_BACK` | `3` | Look-back window in days (1 to 120). |
 | `NOTIFY_UNSCORED` | `false` | Also notify CVEs not scored yet. When `false`, they are retried on later runs. |
@@ -252,6 +256,18 @@ announced again.
   and "netbackup".
 - By default every Cohesity product is watched. Backup Exec, InfoScale and Enterprise Vault, which went to Arctera
   rather than Cohesity, are not covered.
+
+### MikroTik
+
+Add `mikrotik` to `VENDORS` (for example `VENDORS=fortinet,mikrotik`). The bot reads MikroTik's security
+advisories feed, one alert per advisory (an advisory that gathers several CVEs gives one alert). Write the RouterOS
+version shown in *System → Packages* or by `/system resource print`: `RouterOS=7.24.1` (`CHR`, `RouterBOARD` and
+`MikroTik RouterOS` are accepted names). MikroTik writes its fixes in words ("v7 stable - fixed, since 7.25.1",
+"7.23.3 (long-term)", "Fixed in 7.24.2, 7.23.4 and 6.49.21"): the bot keeps the latest fix of each branch, and a
+version below the lowest fixed branch of its major version is treated as affected. Beta and release-candidate
+builds are not compared. MikroTik gives no severity: the alert uses the CVSS score of the CVE records on CVE.org
+(when there is none yet, see `NOTIFY_UNSCORED`). By default every MikroTik product (RouterOS, SwOS, WinBox, The
+Dude) is watched.
 
 ### Palo Alto Networks
 

@@ -20,7 +20,7 @@ Vous préférez remplir un formulaire ? Le [configurateur](../configurator.html)
 Deux fois par jour (ou à l'intervalle choisi), le bot :
 
 1. lit **les avis de sécurité des éditeurs que vous avez choisis** : Fortinet (flux PSIRT de FortiGuard et ses
-   fichiers CSAF lisibles par machine), Cisco, Cohesity, Palo Alto Networks, QNAP, Sophos, Stormshield et Synology
+   fichiers CSAF lisibles par machine), Cisco, Cohesity, MikroTik, Palo Alto Networks, QNAP, Sophos, Stormshield et Synology
    (avis de sécurité), Ubiquiti (bulletins de sécurité pour UniFi), et les fiches CVE que Check Point, Citrix,
    Veeam, VMware, WatchGuard et Zyxel publient ;
    si un flux ne répond pas, il passe par la base NVD ;
@@ -82,8 +82,8 @@ Créez ces réglages comme **Variables** sur GitHub, ou dans votre fichier `.env
 
 | Réglage | Exemple | Effet |
 |---|---|---|
-| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez, séparés par des virgules : `checkpoint`, `cisco`, `citrix`, `cohesity`, `fortinet` (par défaut), `paloalto`, `qnap`, `sophos`, `stormshield`, `synology`, `unifi`, `veeam`, `vmware`, `watchguard`, `zyxel`. |
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : tous les produits Check Point, Citrix et Cohesity, les principaux produits réseau et sécurité de Cisco, les principaux produits Fortinet, les produits Palo Alto Networks sauf Idira, et tous les produits QNAP, Sophos, Stormshield, Synology, UniFi, Veeam, VMware, WatchGuard et Zyxel. Chaque nom compte pour son propre éditeur. |
+| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez, séparés par des virgules : `checkpoint`, `cisco`, `citrix`, `cohesity`, `fortinet` (par défaut), `mikrotik`, `paloalto`, `qnap`, `sophos`, `stormshield`, `synology`, `unifi`, `veeam`, `vmware`, `watchguard`, `zyxel`. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : tous les produits Check Point, Citrix et Cohesity, les principaux produits réseau et sécurité de Cisco, les principaux produits Fortinet, tous les produits MikroTik, les produits Palo Alto Networks sauf Idira, et tous les produits QNAP, Sophos, Stormshield, Synology, UniFi, Veeam, VMware, WatchGuard et Zyxel. Chaque nom compte pour son propre éditeur. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Vos versions. Un avis qui ne les touche pas est ignoré. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` ou `CRITICAL`. Les vulnérabilités exploitées (KEV) sont toujours envoyées. |
 | `ALERT_LANGUAGE` | `fr` | Langue des alertes : `en` (par défaut) ou `fr`. |
@@ -115,6 +115,10 @@ et le build affichés par `show version`, séparés par un tiret : `NetScaler AD
 **Cohesity.** Ajoutez `cohesity` à `VENDORS` (par exemple `VENDORS=fortinet,cohesity`). NetBackup est inclus (Cohesity
 l'a racheté à Veritas) : écrivez `NetBackup=11.0.0.1`, `DataProtect=7.1.2_u3` (Cohesity DataPlatform)… Le bot lit les
 avis publics que Cohesity publie sur GitHub.
+
+**MikroTik.** Ajoutez `mikrotik` à `VENDORS` (par exemple `VENDORS=fortinet,mikrotik`). Écrivez la version de
+RouterOS affichée dans *System → Packages* ou par `/system resource print` : `RouterOS=7.24.1` (un CHR ou un
+RouterBOARD fonctionne sous RouterOS). MikroTik ne donne pas de sévérité : l'alerte reprend le score CVSS des fiches CVE.
 
 **Palo Alto Networks.** Ajoutez `paloalto` à `VENDORS` (par exemple `VENDORS=fortinet,paloalto`). Pour un pare-feu ou
 un Panorama, écrivez la version de **PAN-OS** affichée sur le tableau de bord (*General Information → Software
