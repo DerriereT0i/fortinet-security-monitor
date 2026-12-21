@@ -463,7 +463,7 @@ footer { color: var(--muted); font-size: .85rem; text-align: center; padding: 1r
   <button type="button" class="btn" id="dock-go" data-i18n="dockGo">View settings</button>
 </div>
 
-<footer><span data-i18n="footer">Configurator v2.0 · MIT License · Not affiliated with Fortinet, Ubiquiti or Synology.</span></footer>
+<footer><span data-i18n="footer">Configurator v2.0 · MIT License · Not affiliated with any of the vendors it watches.</span></footer>
 
 <script>
 "use strict";
@@ -503,6 +503,16 @@ const VENDORS = [
             fr: "Synology : voyez Panneau de configuration → Centre d'infos, et écrivez le numéro de mise à jour après un tiret : « 7.2.2-72806 Update 3 » devient 7.2.2-72806-3." },
     sample: { source: "Synology Security Advisories", id: "Synology-SA-99:01", title: "Synology-SA-99:01",
               product: "DSM", version: "7.2.2-72806-3", label: { en: "Synology advisory", fr: "Avis Synology" } } },
+  { key: "paloalto", name: "Palo Alto Networks", brand: "Palo Alto Networks", everything: false,
+    sub: { en: "PAN-OS, GlobalProtect, Prisma…", fr: "PAN-OS, GlobalProtect, Prisma…" },
+    products: ["PAN-OS", "Panorama", "GlobalProtect", "Prisma Access", "Prisma Access Agent", "Prisma Browser",
+               "Prisma SD-WAN", "Prisma Cloud", "Cloud NGFW", "Cortex XDR", "Cortex XSOAR", "Cortex XSIAM",
+               "Expedition", "WildFire", "User-ID Credential Agent"],
+    noVersion: ["Panorama", "Prisma Access", "Prisma Cloud", "Cloud NGFW", "Cortex XSIAM"],
+    help: { en: 'Palo Alto Networks: give the PAN-OS version shown on the dashboard or by "show system info", hotfix included (11.1.4-h7); Panorama runs PAN-OS. Idira products are only watched when you add them.',
+            fr: "Palo Alto Networks : indiquez la version de PAN-OS affichée sur le tableau de bord ou par « show system info », correctif à chaud compris (11.1.4-h7) ; Panorama fonctionne sous PAN-OS. Les produits Idira ne sont surveillés que si vous les ajoutez." },
+    sample: { source: "Palo Alto Networks Security Advisories", id: "CVE-2099-0701", title: "Authenticated Remote Code Execution",
+              product: "PAN-OS", version: "11.1.4-h7", label: { en: "Palo Alto Networks advisory", fr: "Avis Palo Alto Networks" } } },
 ];
 
 const I18N = {
@@ -555,7 +565,7 @@ const I18N = {
     varsTitle: "Variables", varsHint: "Même page, onglet Variables → New repository variable.",
     copy: "Copier", download: "Télécharger .env", dockGo: "Voir les réglages",
     envHint: "Enregistrez ceci dans un fichier nommé .env à côté de docker-compose.yml (ne le commitez jamais).",
-    footer: "Configurateur v2.0 · Licence MIT · Sans lien avec Fortinet, Ubiquiti ou Synology.",
+    footer: "Configurateur v2.0 · Licence MIT · Sans lien avec les éditeurs surveillés.",
     copied: "Copié dans le presse-papiers.", copiedShort: "Copié ✓",
     copyFailed: "Copie impossible : sélectionnez le texte et copiez-le à la main.",
     none: "(rien)", noSecrets: "Aucun pour l'instant : choisissez une application à l'étape 4.",
@@ -566,7 +576,7 @@ const I18N = {
     todoOne: "1 point à régler", todoMany: "{n} points à régler",
     toDark: "Passer au thème sombre", toLight: "Passer au thème clair",
     errNoChannel: "Choisissez au moins une application à l'étape 4.",
-    errVersion: "Version invalide : utilisez des chiffres séparés par des points ou des tirets, par exemple 7.4.3 ou 7.2.2-72806-3.",
+    errVersion: "Version invalide : utilisez des chiffres séparés par des points ou des tirets, par exemple 7.4.3, 7.2.2-72806-3 ou 11.1.4-h7.",
     errRetention: "Durée de conservation invalide : 0 (tout garder) ou un nombre de jours entre 4 et 36500.",
     errPhone: "Numéro invalide : format international, par exemple +33639980000.",
     errCmb: "WhatsApp : il faut le numéro ET la clé.",
@@ -595,7 +605,7 @@ Object.assign(EN, {
   todoOne: "1 point to fix", todoMany: "{n} points to fix",
   toDark: "Switch to the dark theme", toLight: "Switch to the light theme",
   errNoChannel: "Choose at least one app in step 4.",
-  errVersion: "Invalid version: use digits separated by dots or hyphens, e.g. 7.4.3 or 7.2.2-72806-3.",
+  errVersion: "Invalid version: use digits separated by dots or hyphens, e.g. 7.4.3, 7.2.2-72806-3 or 11.1.4-h7.",
   errRetention: "Invalid retention: 0 (keep everything) or a number of days from 4 to 36500.",
   errPhone: "Invalid number: international format, e.g. +33639980000.",
   errCmb: "WhatsApp: both the number AND the key are needed.",
@@ -617,7 +627,7 @@ const ERR_AT = {
   errLocal: "step-run", errMail: "ch-email", errVendor: "vendors",
 };
 const val = (id) => $(id).value.trim();
-const VERSION_RE = /^[0-9]+(\.[0-9]+)*(-[0-9]+){0,2}$/;
+const VERSION_RE = /^[0-9]+(\.[0-9]+)*(-[A-Za-z]{0,2}[0-9]+){0,2}$/;  // same rule as monitor.py
 const MASK = "••••••••••••";
 let reveal = false;   // secrets are masked on screen until the user asks to see them
 let envReal = "";

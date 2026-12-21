@@ -20,7 +20,8 @@ Vous préférez remplir un formulaire ? Le [configurateur](../configurator.html)
 Deux fois par jour (ou à l'intervalle choisi), le bot :
 
 1. lit **les avis de sécurité des éditeurs que vous avez choisis** : Fortinet (flux PSIRT de FortiGuard et ses
-   fichiers CSAF lisibles par machine), Ubiquiti (bulletins de sécurité pour UniFi) et Synology (avis de sécurité) ;
+   fichiers CSAF lisibles par machine), Ubiquiti (bulletins de sécurité pour UniFi), Synology (avis de sécurité) et
+   Palo Alto Networks (avis de sécurité) ;
    si un flux ne répond pas, il passe par la base NVD ;
 2. ne garde que les avis qui concernent **vos produits**, **vos versions** et la **sévérité** choisie ;
 3. ajoute deux indicateurs : **vulnérabilité exploitée** (catalogue KEV de la CISA) et **EPSS**, la probabilité d'exploitation dans les 30 jours ;
@@ -80,8 +81,8 @@ Créez ces réglages comme **Variables** sur GitHub, ou dans votre fichier `.env
 
 | Réglage | Exemple | Effet |
 |---|---|---|
-| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez, séparés par des virgules : `fortinet` (par défaut), `unifi`, `synology`. |
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet et tous les produits UniFi et Synology. Chaque nom compte pour son propre éditeur. |
+| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez, séparés par des virgules : `fortinet` (par défaut), `unifi`, `synology`, `paloalto`. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet, tous les produits UniFi et Synology, et les produits Palo Alto Networks sauf Idira. Chaque nom compte pour son propre éditeur. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Vos versions. Un avis qui ne les touche pas est ignoré. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` ou `CRITICAL`. Les vulnérabilités exploitées (KEV) sont toujours envoyées. |
 | `ALERT_LANGUAGE` | `fr` | Langue des alertes : `en` (par défaut) ou `fr`. |
@@ -108,6 +109,14 @@ tiret : « DSM 7.2.2-72806 Update 3 » s'écrit `DSM=7.2.2-72806-3` (même princ
 un paquet, écrivez son nom comme dans les avis et la version affichée dans le *Centre de paquets* :
 `Hyper Backup=4.1.0-3718`, `Synology Photos=1.7.1-10015`…
 Les avis où Synology indique qu'aucun de ses produits n'est touché ne sont pas envoyés.
+
+**Palo Alto Networks.** Ajoutez `paloalto` à `VENDORS` (par exemple `VENDORS=fortinet,paloalto`). Pour un pare-feu ou
+un Panorama, écrivez la version de **PAN-OS** affichée sur le tableau de bord (*General Information → Software
+Version*) ou en ligne de commande avec `show system info`, correctif à chaud compris : `PAN-OS=11.1.4-h7`
+(`Panorama=11.1.4-h7` est aussi accepté). Pour le client VPN, écrivez `GlobalProtect=6.3.3-h4` (version dans
+*Settings → About*). Par défaut, tous les produits réseau et sécurité de Palo Alto Networks sont surveillés ; les
+produits d'accès à privilèges **Idira** (ex-CyberArk) seulement si vous les nommez dans `WATCHED_PRODUCTS` (par
+exemple `Idira PAM Self-Hosted`). Les bulletins d'information ne sont pas envoyés.
 
 > Si un avis ne donne aucune information de version, il est quand même envoyé (mieux vaut un message de trop qu'une faille manquée).
 

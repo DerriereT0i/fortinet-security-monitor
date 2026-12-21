@@ -20,7 +20,8 @@ Prefer filling in a form? The [configurator](../configurator.html) writes the se
 Twice a day (or at the interval you choose), the bot:
 
 1. reads **the security advisories of the vendors you chose**: Fortinet (FortiGuard PSIRT feed and its
-   machine-readable CSAF files), Ubiquiti (security bulletins for UniFi) and Synology (security advisories);
+   machine-readable CSAF files), Ubiquiti (security bulletins for UniFi), Synology (security advisories) and
+   Palo Alto Networks (security advisories);
    if a feed is unreachable it falls back to the NVD database;
 2. keeps only the advisories about **your products**, **your versions** and the **severity** you chose;
 3. adds two signals: **known exploited** (CISA KEV catalog) and **EPSS**, the probability of exploitation in the next 30 days;
@@ -80,8 +81,8 @@ Set these as **Variables** on GitHub, or in your `.env` file.
 
 | Setting | Example | What it does |
 |---|---|---|
-| `VENDORS` | `fortinet,unifi` | Vendors you use, comma-separated: `fortinet` (default), `unifi`, `synology`. |
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Products you care about. Default: the main Fortinet products and every UniFi and Synology product. Each name counts for its own vendor. |
+| `VENDORS` | `fortinet,unifi` | Vendors you use, comma-separated: `fortinet` (default), `unifi`, `synology`, `paloalto`. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Products you care about. Default: the main Fortinet products, every UniFi and Synology product, and the Palo Alto Networks products except Idira. Each name counts for its own vendor. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Your versions. An advisory that does not affect them is skipped. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Exploited vulnerabilities (KEV) are always sent. |
 | `ALERT_LANGUAGE` | `fr` | Language of the alerts: `en` (default) or `fr`. |
@@ -107,6 +108,13 @@ version shown in *Control Panel → Info Center*, with the update number after a
 becomes `DSM=7.2.2-72806-3` (same idea for `SRM` and `BeeStation OS`). For a package, write its name as in the
 advisories and the version shown in *Package Center*: `Hyper Backup=4.1.0-3718`, `Synology Photos=1.7.1-10015`…
 Advisories in which Synology states that none of its products is affected are not sent.
+
+**Palo Alto Networks.** Add `paloalto` to `VENDORS` (for example `VENDORS=fortinet,paloalto`). For a firewall or
+Panorama, write the **PAN-OS** version shown on the dashboard (*General Information → Software Version*) or in the
+CLI with `show system info`, hotfix included: `PAN-OS=11.1.4-h7` (`Panorama=11.1.4-h7` is also accepted). For the
+VPN client, write `GlobalProtect=6.3.3-h4` (version in *Settings → About*). By default every Palo Alto Networks
+network and security product is watched; the **Idira** privileged access products (former CyberArk) only when you
+name them in `WATCHED_PRODUCTS` (for example `Idira PAM Self-Hosted`). Informational bulletins are not sent.
 
 > If an advisory gives no version data, it is still sent (better a message too many than a missed vulnerability).
 

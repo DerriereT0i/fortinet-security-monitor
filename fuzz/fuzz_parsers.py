@@ -59,6 +59,20 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 (name required by Atheris)
     for _product, synology_rng in vuln.affected:
         assert isinstance(monitor.in_range(version, synology_rng), bool)
 
+    # Palo Alto Networks advisories: version rows and the cells of the affected and fixed columns.
+    product, branch = monitor.parse_paloalto_row(range_text)
+    assert isinstance(product, str) and isinstance(branch, str)
+    for _platform, tokens, upcoming in monitor.parse_paloalto_cell(rest):
+        assert isinstance(tokens, list) and isinstance(upcoming, bool)
+    pan = monitor.vuln_from_paloalto({"ID": "CVE-2099-0001", "date": "2099-01-01", "baseScore": 5.0,
+                                      "title": range_text, "version": [range_text, version],
+                                      "affected": [rest, range_text], "fixed": [range_text, rest],
+                                      "problem": [{"value": rest}]})
+    if pan is not None:
+        assert 0.0 <= pan.score <= 10.0
+        for _product, pan_rng in pan.affected:
+            assert isinstance(monitor.in_range(version, pan_rng), bool)
+
 
 def main() -> None:
     atheris.Setup(sys.argv, TestOneInput)

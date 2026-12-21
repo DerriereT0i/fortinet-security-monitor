@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- **Palo Alto Networks support** as an optional vendor: `VENDORS=paloalto` (alias `palo alto`). Reads the official
+  security advisories list (JSON) of security.paloaltonetworks.com: affected versions of each branch, fixed hotfix of
+  each maintenance release (`< 12.1.4-h16, < 12.1.7-h16`), each platform of the GlobalProtect app, fixes announced
+  with an ETA, CVSS 4.0 base score and CVEs. One alert per advisory (`CVE-…` or `PAN-SA-…`); informational bulletins
+  and "Portfolio Status" advisories in which no product is affected are skipped. By default every network and
+  security product is watched, the Idira privileged access products only when named. CISA KEV entries of vendor
+  "Palo Alto Networks" and the NVD fallback are covered too.
+- `INSTALLED_VERSIONS` accepts PAN-OS hotfixes (`PAN-OS=11.1.4-h7`); `Panorama` is read as PAN-OS and
+  `GlobalProtect` as the GlobalProtect app.
+
+### Changed
+- The "What to do" line without an installed version gives one line per product branch, with its latest fix.
+  With an installed version outside every affected range, it no longer suggests an upgrade.
+
 ## [2.0.0] - 2026-12-21
 
 ### Added

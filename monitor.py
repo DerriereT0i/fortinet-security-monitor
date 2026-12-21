@@ -52,7 +52,11 @@ USER_AGENT = f"security-monitor/{__version__} (+https://github.com/DerriereT0i/f
 
 SOURCES = ("vendor", "nvd")
 SOURCE_ALIASES = {"fortiguard": "vendor"}  # former name of the official vendor source
-VENDOR_ALIASES = {"ubiquiti": "unifi"}  # other names accepted in VENDORS
+VENDOR_ALIASES = {  # other names accepted in VENDORS
+    "ubiquiti": "unifi",
+    "palo alto": "paloalto", "palo-alto": "paloalto", "paloaltonetworks": "paloalto",
+    "palo alto networks": "paloalto",
+}
 
 DEFAULT_PRODUCTS = [
     "FortiOS", "FortiGate", "FortiManager", "FortiAnalyzer",
@@ -141,19 +145,24 @@ def norm_product(name: str) -> str:
     return key
 
 
+INSTALLED_VERSION_RE = re.compile(r"[0-9]+(\.[0-9]+)*(-[A-Za-z]{0,2}[0-9]+){0,2}")
+
+
 def parse_installed_versions(raw: str) -> dict[str, str]:
     """Parse 'FortiOS=7.4.3, FortiProxy=7.2.1' into {'fortios': '7.4.3', 'fortiproxy': '7.2.1'}.
-    A version is numbers separated by dots, then at most two '-number' parts (Synology: 7.2.2-72806-3)."""
+    A version is numbers separated by dots, then at most two '-number' parts (Synology: 7.2.2-72806-3), each
+    possibly starting with one or two letters (PAN-OS hotfix: 11.1.4-h7)."""
     out = {}
     for part in raw.split(","):
         part = part.strip()
         if not part:
             continue
         name, sep, version = part.partition("=")
-        if not sep or not name.strip() or not re.fullmatch(r"[0-9]+(\.[0-9]+)*(-[0-9]+){0,2}", version.strip()):
-            raise ConfigError(f"INSTALLED_VERSIONS entry must look like 'FortiOS=7.4.3' or 'DSM=7.2.2-72806-3', "
+        if not sep or not name.strip() or not INSTALLED_VERSION_RE.fullmatch(version.strip()):
+            raise ConfigError(f"INSTALLED_VERSIONS entry must look like 'FortiOS=7.4.3', 'DSM=7.2.2-72806-3' or "
+                              f"'PAN-OS=11.1.4-h7', "
                               f"got '{part}'")
-        out[norm_product(name)] = version.strip()
+        out[norm_product(name)] = version.strip().lower()
     return out
 
 
@@ -1239,6 +1248,250 @@ def fetch_synology(cfg: Config, now: datetime | None = None, session=requests, s
     return vulns
 
 
+# ── Palo Alto Networks (security advisories JSON) ─────────────────────────────
+PALOALTO_JSON_URL = "https://security.paloaltonetworks.com/json/"
+PALOALTO_ADVISORY_URL = "https://security.paloaltonetworks.com/{}"
+PALOALTO_LIMIT = 200  # advisories per request; the site refuses 500 (about one year at the 2026 pace)
+PALOALTO_ID_RE = re.compile(r"(?:CVE-[0-9]{4}-[0-9]{4,7}|PAN-SA-[0-9]{4}-[0-9]{4,6})", re.IGNORECASE)
+PALOALTO_URL_RE = re.compile(
+    r"https?://security\.paloaltonetworks\.com/((?:CVE-[0-9]{4}-[0-9]{4,7}|PAN-SA-[0-9]{4}-[0-9]{4,6}))\b",
+    re.IGNORECASE)
+PALOALTO_MAX_ROWS = 100
+
+# Normalised names of Palo Alto Networks products (Idira is the former CyberArk portfolio).
+PALOALTO_PRODUCT_PREFIXES = (
+    "panos", "paloalto", "globalprotect", "prisma", "cortex", "panorama", "cloudngfw", "idira", "expedition",
+    "wildfire", "strata", "checkovbyprismacloud", "bridgecrew", "useridcredentialagent", "trustprotectionfoundation",
+    "autonomousdigitalexperiencemanager",
+)
+# Watched by default: the network and security products. Idira (privileged access) only when named.
+PALOALTO_DEFAULT_PRODUCTS = (
+    "PAN-OS", "GlobalProtect", "Prisma Access", "Prisma Access Agent", "Prisma Browser", "Prisma SD-WAN",
+    "Prisma Cloud", "Cloud NGFW", "Cortex XDR", "Cortex XSOAR", "Cortex XSIAM", "Expedition", "WildFire",
+    "User-ID Credential Agent",
+)
+# Names people use -> product name used in the advisories (Palo Alto Networks).
+PALOALTO_ALIASES = {
+    "panorama": "panos",             # Panorama runs PAN-OS: its advisories list PAN-OS versions
+    "panosfirewall": "panos",
+    "paloaltonetworkspanos": "panos",
+    "globalprotect": "globalprotectapp",
+    "globalprotectclient": "globalprotectapp",
+    "globalprotectagent": "globalprotectapp",
+    "cortexxdr": "cortexxdragent",
+}
+
+_PALOALTO_ROW_RE = re.compile(r"^(.*?)\s+v?([0-9]+(?:\.[0-9]+)*)(?:-CE)?$", re.IGNORECASE)
+_PALOALTO_TOKEN_RE = re.compile(r"^(>=|<=|>|<|=)?\s*v?([0-9]+(?:\.[0-9]+)*(?:-[a-z]{0,2}[0-9]+)?)(?:-CE)?(?![0-9.])",
+                                re.IGNORECASE)
+_PALOALTO_PLATFORM_RE = re.compile(r"\s+on\s+([A-Za-z][\w ]{0,30}?)\s*$", re.IGNORECASE)
+
+
+def paloalto_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Palo Alto Networks one."""
+    return name.startswith(PALOALTO_PRODUCT_PREFIXES)
+
+
+def parse_paloalto_row(name: str) -> tuple[str, str]:
+    """Version row of an advisory -> (product, branch): 'PAN-OS 11.2' -> ('PAN-OS', '11.2'),
+    'Cortex XDR Agent 8.3-CE' -> ('Cortex XDR Agent', '8.3'), 'Prisma Access' -> ('Prisma Access', '')."""
+    name = re.sub(r"\s+", " ", name or "").strip()[:200]
+    m = _PALOALTO_ROW_RE.match(name)
+    return (m.group(1).strip(), m.group(2)) if m else (name, "")
+
+
+def _paloalto_next_release(version: str) -> str:
+    """First release after `version` and its hotfixes: '12.1.4-h16' -> '12.1.5', '11.1.3' -> '11.1.4'."""
+    parts = list(_vtuple(version.partition("-")[0])) or [0]
+    parts[-1] += 1
+    return ".".join(str(x) for x in parts)
+
+
+def parse_paloalto_cell(text: str) -> list[tuple[str, list[tuple[str, str]], bool]]:
+    """One cell of the 'affected' or 'fixed' column -> [(platform, tokens, upcoming)], one entry per platform
+    in the order of the cell.
+
+    '< 12.1.4-h16, < 12.1.7-h16' -> [('', [('<', '12.1.4-h16'), ('<', '12.1.7-h16')], False)];
+    '< 6.3.3-h15 (6.3.3-c63) on Linux, < 6.3.3-h16 on macOS' -> [('Linux', [('<', '6.3.3-h15')], False),
+    ('macOS', [('<', '6.3.3-h16')], False)]; '>= 6.0.15 on Windows (ETA: 10/29)' -> upcoming fix.
+    'All' and 'None' are tokens of their own. Footnote marks (*), alternative build numbers in brackets and
+    conditions ('without CU-2120') are dropped."""
+    groups: dict[str, tuple[list[tuple[str, str]], list[bool]]] = {}
+    for part in re.sub(r"\s+", " ", (text or "")[:2000]).split(",")[:50]:
+        upcoming = bool(re.search(r"\(\s*ETA\b", part, re.IGNORECASE))
+        part = re.sub(r"\([^()]*\)", " ", part).replace("*", " ")
+        part = re.sub(r"\s+", " ", part).strip()
+        m = _PALOALTO_PLATFORM_RE.search(part)
+        platform = m.group(1).strip() if m else ""
+        if m:
+            part = part[: m.start()].strip()
+        tokens, flags = groups.setdefault(platform, ([], []))
+        flags.append(upcoming)
+        word = part.split(" ", 1)[0].lower()
+        if word in ("all", "none"):
+            tokens.append((word.capitalize(), ""))
+            continue
+        m = _PALOALTO_TOKEN_RE.match(part)
+        if m:
+            tokens.append((m.group(1) or "=", m.group(2).lower()))
+    return [(platform, tokens, any(flags)) for platform, (tokens, flags) in groups.items()]
+
+
+def _paloalto_ranges(branch: str, tokens: list[tuple[str, str]]) -> list[dict]:
+    """Version ranges of one platform of one row, read in order (see paloalto_affected)."""
+    ranges: list[dict] = []
+    start: dict = {"start_incl": branch} if branch else {}
+    for op, version in tokens:
+        if op == "All":
+            ranges.append({"prefix": branch} if branch else {"all": True})
+        elif op in (">=", ">"):
+            start = {"start_incl" if op == ">=" else "start_excl": version}
+        elif op in ("<", "<="):
+            rng = {**start, "end_excl" if op == "<" else "end_incl": version}
+            first = rng.get("start_incl") or rng.get("start_excl")
+            if not first or _cmp(_vtuple(first), _vtuple(version)) < 0:
+                ranges.append(rng)
+            start = {"start_incl": _paloalto_next_release(version)}
+        elif op == "=":
+            ranges.append({"exact": version})
+    return ranges
+
+
+def paloalto_affected(item: dict) -> tuple[list[str], list[tuple[str, dict]], list[dict]]:
+    """(affected product names, version ranges, fixes) from the 'version', 'affected' and 'fixed' columns.
+
+    Hotfix trains are read in order: in branch 12.1, '< 12.1.4-h16, < 12.1.7-h16' means 12.1.0 up to 12.1.4-h15
+    and 12.1.5 up to 12.1.7-h15 are affected; 12.1.4-h16 and its later hotfixes are fixed. 'All' = every version
+    of the branch (of the product when the row has no version), 'None' = not affected. Each platform ('on
+    Windows') is read on its own and named in its fixes; an installed version is compared with the ranges of
+    every platform."""
+    def column(key: str) -> list:
+        value = item.get(key)
+        return value[:PALOALTO_MAX_ROWS] if isinstance(value, list) else []
+
+    def cell(values: list, i: int) -> str:
+        return values[i] if i < len(values) and isinstance(values[i], str) else ""
+
+    names, affected_cells, fixed_cells = column("version"), column("affected"), column("fixed")
+    products: dict[str, str] = {}
+    affected: list[tuple[str, dict]] = []
+    fixes: list[dict] = []
+    for i, raw in enumerate(names):
+        if not isinstance(raw, str):
+            continue
+        product, branch = parse_paloalto_row(raw)
+        key = norm_product(product)
+        if not key:
+            continue
+        fixed_text = cell(fixed_cells, i)
+        fixed_groups = {platform: (tokens, upcoming) for platform, tokens, upcoming in parse_paloalto_cell(fixed_text)}
+        for platform, tokens, _ in parse_paloalto_cell(cell(affected_cells, i)):
+            ranges = _paloalto_ranges(branch, tokens)
+            if not ranges:
+                continue
+            products.setdefault(key, product)
+            for rng in ranges:
+                if (key, rng) not in affected:
+                    affected.append((key, rng))
+            fix_tokens, upcoming = fixed_groups.get(platform) or fixed_groups.get("") or ([], False)
+            versions = [v for op, v in fix_tokens if op == ">=" and v]
+            if not versions:  # no usable 'fixed' cell: the bounds of the affected ranges are the fixes
+                versions = [rng["end_excl"] for rng in ranges if rng.get("end_excl")]
+            label = f"{product} ({platform})" if platform else product
+            if not versions:
+                fix = {"product": key, "name": label, "branch": branch, "fixed": None, "upcoming": False,
+                       "text": fixed_text}
+                if fix not in fixes:
+                    fixes.append(fix)
+            for version in dict.fromkeys(versions):
+                fix = {"product": key, "name": label, "branch": branch, "fixed": version, "upcoming": upcoming,
+                       "text": fixed_text}
+                if fix not in fixes:
+                    fixes.append(fix)
+    return list(products.values()), affected, fixes
+
+
+def vuln_from_paloalto(item: dict) -> Vuln | None:
+    """Build a Vuln from one advisory of the JSON list. None for an advisory that is only informational or
+    in which no product is affected (e.g. 'Portfolio Status' bulletins listing only 'None')."""
+    raw_id = item.get("ID")
+    m = PALOALTO_ID_RE.fullmatch(raw_id.strip()) if isinstance(raw_id, str) else None
+    if not m:
+        raise ValueError("no advisory ID")
+    adv_id = m.group(0).upper()
+    label = str(item.get("baseSeverity") or "").upper()
+    score = _score(item.get("baseScore"))
+    if label == "INFORMATIONAL" and not score:
+        return None
+    link = PALOALTO_ADVISORY_URL.format(adv_id)
+    problem = item.get("problem")
+    texts = [p.get("value", "") for p in problem if isinstance(p, dict) and isinstance(p.get("value"), str)] \
+        if isinstance(problem, list) else []
+    description = re.sub(r"\s+", " ", " ".join(texts[:3]))[:5000].strip()
+    v = Vuln(id=adv_id, description=description, advisory=(adv_id, link), references=[link], source="paloalto",
+             vendor="paloalto", score=score, severity=_severity(score, label),
+             published=str(item.get("date") or "")[:10])
+    v.products, v.affected, v.fixes = paloalto_affected(item)
+    if isinstance(item.get("version"), list) and item["version"] and not v.affected:
+        return None
+    if not v.products:
+        listed = item.get("product")
+        v.products = [p.strip() for p in listed[:20] if isinstance(p, str) and p.strip()] \
+            if isinstance(listed, list) else []
+    cves = ([adv_id] if adv_id.startswith("CVE-") else []) + CVE_RE.findall(description)
+    v.cves = list(dict.fromkeys(cves))[:200]
+    title = re.sub(r"\s+", " ", str(item.get("title") or "")).strip()[:300]
+    head, sep, rest = title.partition(":")
+    known = {norm_product(p) for p in v.products}
+    # 'PAN-OS: Buffer Overflow' -> 'Buffer Overflow' when the alert already names PAN-OS.
+    lead = norm_product(head)
+    v.title = rest.strip() if sep and rest.strip() and lead and any(
+        k.startswith(lead) or lead.startswith(k) for k in known if k) else title
+    return v
+
+
+def fetch_paloalto(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories of Palo Alto Networks published during the last `cfg.days_back` days."""
+    now = now or datetime.now(timezone.utc)
+    start = (now - timedelta(days=cfg.days_back)).strftime("%Y-%m-%d")
+    r = http_get(session, PALOALTO_JSON_URL, params={"limit": PALOALTO_LIMIT}, sleep=sleep,
+                 what="Palo Alto Networks advisories")
+    try:
+        items = r.json()
+    except ValueError as exc:
+        raise SourceError("Palo Alto Networks advisories: invalid JSON") from exc
+    if not isinstance(items, list):
+        raise SourceError("Palo Alto Networks advisories: unexpected format")
+    vulns = []
+    dates = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        published = str(item.get("date") or "")[:10]
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", published):
+            print(f"[WARN] Palo Alto Networks: advisory '{_truncate(str(item.get('ID')), 40)}' has no valid date, "
+                  "skipped")
+            continue
+        dates.append(published)
+        if published < start:
+            continue
+        try:
+            vuln = vuln_from_paloalto(item)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] Palo Alto Networks: advisory '{_truncate(str(item.get('ID')), 40)}' unusable "
+                  f"({type(exc).__name__}), skipped")
+            continue
+        if vuln is None:
+            print(f"[SKIP] {str(item.get('ID')).strip().upper()}: informational, or no Palo Alto Networks product "
+                  "affected")
+            continue
+        vulns.append(vuln)
+    if len(items) >= PALOALTO_LIMIT and dates and min(dates) >= start:
+        print(f"[WARN] Palo Alto Networks: the {PALOALTO_LIMIT} latest advisories all fall in the look-back "
+              "window; older ones of the window are not read")
+    return vulns
+
+
 # ── Vendors ───────────────────────────────────────────────────────────────────
 @dataclass(frozen=True)
 class Vendor:
@@ -1307,6 +1560,21 @@ VENDORS_REGISTRY: dict[str, Vendor] = {
         advisory_id="Synology-SA-{}",
         default_products=(),
         aliases=SYNOLOGY_ALIASES,
+    ),
+    "paloalto": Vendor(
+        key="paloalto",
+        name="Palo Alto Networks",
+        advisory_source="paloalto",
+        fetch_advisories=fetch_paloalto,
+        source_name="Palo Alto Networks Security Advisories",
+        advisory_label={"en": "Palo Alto Networks advisory", "fr": "Avis Palo Alto Networks"},
+        nvd_keyword="palo alto networks",
+        kev_vendor="Palo Alto Networks",
+        product_hint=paloalto_product_hint,
+        advisory_url_re=PALOALTO_URL_RE,
+        advisory_url=PALOALTO_ADVISORY_URL,
+        default_products=PALOALTO_DEFAULT_PRODUCTS,
+        aliases=PALOALTO_ALIASES,
     ),
 }
 
@@ -1731,8 +1999,9 @@ def advice(vuln: Vuln, installed: dict[str, str] | None = None, lang: str = "en"
     fixes = vuln.fixes or fixes_from_ranges(vuln)
     for product, version in (installed or {}).items():
         mine = [f for f in fixes if f["product"] == product]
-        if not mine:
-            continue
+        ranges = [rng for p, rng in vuln.affected if p == product]
+        if not mine or (ranges and not any(in_range(version, rng) for rng in ranges)):
+            continue  # nothing listed for it, or this installed version is outside every affected range
         name = _display_name(vuln, product)
         same_branch = [f for f in mine if _vtuple(version)[: len(_vtuple(f["branch"]))] == _vtuple(f["branch"])]
         if same_branch:
@@ -1746,7 +2015,14 @@ def advice(vuln: Vuln, installed: dict[str, str] | None = None, lang: str = "en"
             listed = ", ".join(f["fixed"] for f in mine if f["fixed"] and not f["upcoming"])
             if listed:
                 return t["other_branch"].format(name=name, installed=version, fixes=listed)
-    lines = [t["fix_line_upcoming" if f["upcoming"] else "fix_line"].format(**f) for f in fixes if f["fixed"]]
+    # One line per product branch: the latest fix (PAN-OS lists one fix per hotfix train of a branch).
+    latest: dict[tuple, dict] = {}
+    for f in fixes:
+        key = (f["name"], f["branch"], f["upcoming"])
+        if f["fixed"] and (key not in latest or _cmp(_vtuple(f["fixed"]), _vtuple(latest[key]["fixed"])) > 0):
+            latest[key] = f
+    lines = [re.sub(r"\s+→", " →", t["fix_line_upcoming" if f["upcoming"] else "fix_line"].format(**f))
+             for f in latest.values()]  # no double space when the product has no branch ('Prisma Browser')
     if lines:
         more = f" (+{len(lines) - 4})" if len(lines) > 4 else ""
         return "; ".join(lines[:4]) + more

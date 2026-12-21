@@ -2185,3 +2185,253 @@ def test_html_to_text_is_linear_on_unclosed_tags():
     started = time.perf_counter()
     assert monitor._html_to_text("<" * 300_000 + "<b>text</b>") .endswith("text")
     assert time.perf_counter() - started < 3.0
+
+
+# ── Palo Alto Networks ───────────────────────────────────────────────────────────────────────────
+def pan_item(adv_id, title, date, versions=(), severity="HIGH", score=8.6, products=("PAN-OS",), problem=""):
+    """One advisory of the security.paloaltonetworks.com JSON list (fictitious data)."""
+    return {
+        "ID": adv_id, "title": title, "date": f"{date}T22:20:00.000Z", "updated": f"{date}T22:20:00.000Z",
+        "baseSeverity": severity, "baseScore": score, "threatSeverity": "MEDIUM", "product": list(products),
+        "version": [v[0] for v in versions] or None, "affected": [v[1] for v in versions] or None,
+        "fixed": [v[2] for v in versions] or None,
+        "problem": [{"lang": "en", "value": problem or f"A flaw in {products[0]} ({adv_id})."}],
+    }
+
+
+PAN_PANOS = pan_item("CVE-2099-0701", "PAN-OS: Authenticated Remote Code Execution (RCE)", "2099-01-09", [
+    ("Cloud NGFW", "None", "All"),
+    ("PAN-OS 12.1", "< 12.1.4-h16, < 12.1.7-h16, < 12.1.11-h1", ">= 12.1.4-h16, >= 12.1.7-h16, >= 12.1.11-h1"),
+    ("PAN-OS 11.2", ">= 11.2.8, < 11.2.10-h19", "< 11.2.8, >= 11.2.10-h19"),
+    ("PAN-OS 10.2", "None", "All"),
+    ("Prisma Access", "None", "All"),
+], products=("Cloud NGFW", "PAN-OS", "Prisma Access"))
+PAN_GLOBALPROTECT = pan_item("CVE-2099-0702", "GlobalProtect App: Local Privilege Escalation", "2099-01-08", [
+    ("GlobalProtect App 6.3", "< 6.3.3-h15 (6.3.3-c63) on Linux, < 6.3.3-h16 (6.3.3-1199) on Windows",
+     ">= 6.3.3-h15 (6.3.3-c63) on Linux, >= 6.3.3-h16 (6.3.3-1199) on Windows"),
+    ("GlobalProtect App 6.0", "< 6.0.15 on Windows (ETA: 1/29)", ">= 6.0.15 on Windows (ETA: 1/29)"),
+    ("GlobalProtect App", "None on iOS, None on Android", "All on iOS, All on Android"),
+], severity="MEDIUM", score=5.7, products=("GlobalProtect App",))
+PAN_IDIRA = pan_item("CVE-2099-0703", "Idira PAM Self-Hosted: Authenticated Remote Code Execution", "2099-01-09", [
+    ("Idira PAM Self-Hosted - Digital Vault 15.2", "< 15.2.5", ">= 15.2.5"),
+    ("Idira PAM Self-Hosted - Digital Vault 15.0", "All", "None"),
+], products=("Idira PAM Self-Hosted",))
+PAN_BULLETIN = pan_item("PAN-SA-2099-0005", "Informational Bulletin: OSS CVEs in PAN-OS", "2099-01-09",
+                        severity="INFORMATIONAL", score=0)
+PAN_PORTFOLIO = pan_item("CVE-2099-0704", "Portfolio Status: Impact of Example Library Vulnerability", "2099-01-09", [
+    ("PAN-OS 12.1", "None", "All"), ("Prisma Access", "None", "All")], severity="CRITICAL", score=9.2)
+PAN_BROWSER = pan_item("PAN-SA-2099-0006", "Chromium: Monthly Vulnerability Update (January 2099)", "2099-01-07", [
+    ("Prisma Browser", "< 140.1.2.3", ">= 140.1.2.3")], severity="CRITICAL", score=9.4, products=("Prisma Browser",),
+    problem="Fixes CVE-2099-0710 and CVE-2099-0711 in Chromium.")
+PAN_OLD = pan_item("CVE-2099-0600", "PAN-OS: Old issue", "2098-12-01", [("PAN-OS 12.1", "< 12.1.2", ">= 12.1.2")])
+PAN_LIST = [PAN_PANOS, PAN_GLOBALPROTECT, PAN_IDIRA, PAN_BULLETIN, PAN_PORTFOLIO, PAN_BROWSER, PAN_OLD,
+            {"ID": "CVE-2099-0705", "date": "not a date"}, "not an advisory",
+            {"ID": "<script>", "date": "2099-01-09T00:00:00.000Z"}]
+
+
+def pan_routes(items=None, **kwargs):
+    r = routes(rss_content=rss([]), **kwargs)
+    r[monitor.PALOALTO_JSON_URL] = FakeResponse(payload=PAN_LIST if items is None else items)
+    return r
+
+
+def pan_vulns(cfg, items=None):
+    cfg.vendors = ["paloalto"]
+    return {v.id: v for v in monitor.fetch_paloalto(cfg, now=NOW, session=FakeSession(pan_routes(items)))}
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("PAN-OS 11.2", ("PAN-OS", "11.2")), ("Cortex XDR Agent 8.3-CE", ("Cortex XDR Agent", "8.3")),
+    ("Idira PAM Self-Hosted - Digital Vault 15.2", ("Idira PAM Self-Hosted - Digital Vault", "15.2")),
+    ("WildFire WF-500 and WF-500-B 11.1", ("WildFire WF-500 and WF-500-B", "11.1")),
+    ("Prisma Access", ("Prisma Access", "")), ("  Cloud   NGFW ", ("Cloud NGFW", "")), ("", ("", "")),
+])
+def test_parse_paloalto_row(name, expected):
+    assert monitor.parse_paloalto_row(name) == expected
+
+
+@pytest.mark.parametrize("cell,expected", [
+    ("< 12.1.4-h16, < 12.1.7-h16", [("", [("<", "12.1.4-h16"), ("<", "12.1.7-h16")], False)]),
+    (">= 11.2.8, < 11.2.10-h19", [("", [(">=", "11.2.8"), ("<", "11.2.10-h19")], False)]),
+    ("All", [("", [("All", "")], False)]), ("None*", [("", [("None", "")], False)]),
+    ("< 6.3.3-h15 (6.3.3-c63) on Linux, < 6.3.3-h16 on macOS",
+     [("Linux", [("<", "6.3.3-h15")], False), ("macOS", [("<", "6.3.3-h16")], False)]),
+    (">= 6.0.15 on Windows (ETA: 1/29)", [("Windows", [(">=", "6.0.15")], True)]),
+    ("< 8.7.101-CE without CU-2120  on Windows", [("Windows", [("<", "8.7.101")], False)]),
+    ("All without CU-2120 on Chrome OS", [("Chrome OS", [("All", "")], False)]),
+    ("<  10.2.7-h3*", [("", [("<", "10.2.7-h3")], False)]),
+    ("", [("", [], False)]),
+])
+def test_parse_paloalto_cell(cell, expected):
+    assert monitor.parse_paloalto_cell(cell) == expected
+
+
+@pytest.mark.parametrize("version,expected", [
+    ("12.1.0", "affected"), ("12.1.4-h15", "affected"), ("12.1.4-h16", "not_affected"),
+    ("12.1.4-h20", "not_affected"),   # a later hotfix of the fixed release
+    ("12.1.5", "affected"), ("12.1.7-h15", "affected"), ("12.1.7-h16", "not_affected"),
+    ("12.1.8", "affected"),           # between two trains: affected until the next listed fix
+    ("12.1.11", "affected"), ("12.1.11-h1", "not_affected"), ("12.1.12", "not_affected"),
+    ("11.2.7-h3", "not_affected"),    # '>= 11.2.8': older releases of the branch are not affected
+    ("11.2.8", "affected"), ("11.2.10-h18", "affected"), ("11.2.10-h19", "not_affected"),
+    ("10.2.18-h1", "not_affected"),   # 'None'
+])
+def test_paloalto_hotfix_trains(cfg, version, expected):
+    v = pan_vulns(cfg)["CVE-2099-0701"]
+    assert monitor.version_status(v, {"panos": version}) == expected
+
+
+def test_paloalto_advisory_fields(cfg):
+    v = pan_vulns(cfg)["CVE-2099-0701"]
+    assert v.products == ["PAN-OS"]  # Cloud NGFW and Prisma Access are listed as not affected
+    assert v.title == "Authenticated Remote Code Execution (RCE)"  # the alert title already names PAN-OS
+    assert (v.score, v.severity, v.published, v.cves) == (8.6, "HIGH", "2099-01-09", ["CVE-2099-0701"])
+    assert v.advisory == ("CVE-2099-0701", "https://security.paloaltonetworks.com/CVE-2099-0701")
+    assert v.vendor == "paloalto" and v.source == "paloalto"
+    browser = pan_vulns(cfg)["PAN-SA-2099-0006"]
+    assert browser.cves == ["CVE-2099-0710", "CVE-2099-0711"] and browser.products == ["Prisma Browser"]
+    assert monitor.version_status(browser, {"prismabrowser": "139.9.9.9"}) == "affected"
+    assert monitor.advice(browser, {}) == "Prisma Browser → 140.1.2.3"
+
+
+def test_paloalto_platforms_and_upcoming_fixes(cfg):
+    v = pan_vulns(cfg)["CVE-2099-0702"]
+    assert v.products == ["GlobalProtect App"] and v.title == "Local Privilege Escalation"
+    assert monitor.version_status(v, {"globalprotectapp": "6.3.3-h14"}) == "affected"
+    assert monitor.version_status(v, {"globalprotectapp": "6.3.3-h16"}) == "not_affected"
+    assert monitor.version_status(v, {"globalprotectapp": "6.0.14"}) == "affected"
+    assert monitor.advice(v, {}) == ("GlobalProtect App (Linux) 6.3 → 6.3.3-h15; GlobalProtect App (Windows) 6.3 → "
+                                     "6.3.3-h16; GlobalProtect App (Windows) 6.0 → 6.0.15 (upcoming)")
+    assert "6.0.15 (pas encore sorti)" in monitor.advice(v, {"globalprotectapp": "6.0.14"}, "fr")
+    # 'GlobalProtect' (what people call the app) is the advisory product 'GlobalProtect App'.
+    assert monitor.parse_installed_versions("GlobalProtect=6.3.3-h14") == {"globalprotectapp": "6.3.3-h14"}
+
+
+def test_paloalto_skips_informational_and_unaffected_advisories(cfg, capsys):
+    vulns = pan_vulns(cfg)
+    assert set(vulns) == {"CVE-2099-0701", "CVE-2099-0702", "CVE-2099-0703", "PAN-SA-2099-0006"}
+    out = capsys.readouterr().out
+    assert "[SKIP] PAN-SA-2099-0005: informational" in out and "[SKIP] CVE-2099-0704: informational" in out
+    assert "'CVE-2099-0705' has no valid date, skipped" in out and "'<script>' unusable" in out
+
+
+@pytest.mark.parametrize("installed,lang,expected", [
+    ({"panos": "12.1.6"}, "en", "Upgrade PAN-OS 12.1.6 → **12.1.7-h16** or later"),
+    ({"panos": "12.1.4-h3"}, "fr", "Mettre à jour PAN-OS 12.1.4-h3 → **12.1.4-h16** ou plus récent"),
+    # One line per branch, with the latest fix of the branch.
+    ({}, "en", "PAN-OS 12.1 → 12.1.11-h1; PAN-OS 11.2 → 11.2.10-h19"),
+    # An installed version outside every affected range never gets an upgrade advice.
+    ({"panos": "12.1.4-h16"}, "en", "PAN-OS 12.1 → 12.1.11-h1; PAN-OS 11.2 → 11.2.10-h19"),
+])
+def test_paloalto_advice(cfg, installed, lang, expected):
+    assert monitor.advice(pan_vulns(cfg)["CVE-2099-0701"], installed, lang) == expected
+
+
+def test_paloalto_installed_versions_aliases_and_owner():
+    assert monitor.parse_installed_versions("PAN-OS=11.1.4-H7, Panorama=12.1.4-h16, Prisma Browser=140.1.2.3") == {
+        "panos": "12.1.4-h16", "prismabrowser": "140.1.2.3"}
+    with pytest.raises(ConfigError):
+        monitor.parse_installed_versions("PAN-OS=11.1.4-hotfix7")
+    assert monitor.product_owner("PAN-OS") == "paloalto" and monitor.product_owner("GlobalProtect") == "paloalto"
+    assert monitor.product_owner("Idira PAM Self-Hosted") == "paloalto"
+    assert monitor.product_owner("Cortex XDR") == "paloalto" and monitor.product_owner("SSL-VPN") is None
+    for name in ("paloalto", "Palo Alto", "palo-alto", "Palo Alto Networks"):
+        assert Config.from_env({"DRY_RUN": "true", "VENDORS": name}).vendors == ["paloalto"]
+    assert monitor._cmp(monitor._vtuple("11.1.4"), monitor._vtuple("11.1.4-h1")) < 0
+    assert monitor._cmp(monitor._vtuple("11.1.4-h9"), monitor._vtuple("11.1.4-h10")) < 0
+    assert monitor._cmp(monitor._vtuple("11.1.4-h41"), monitor._vtuple("11.1.5")) < 0
+
+
+def test_paloalto_default_products_leave_idira_out(cfg):
+    cfg.vendors = ["paloalto"]
+    session = FakeSession(pan_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    titles = embeds(session)
+    assert len(titles) == 3 and not any("CVE-2099-0703" in t for t in titles)
+    cfg.products, cfg.seen_file = ["Idira PAM Self-Hosted"], cfg.seen_file + ".2"
+    session = FakeSession(pan_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    assert [t for t in embeds(session) if "CVE-2099-07" in t] and all("CVE-2099-0703" in t for t in embeds(session))
+
+
+def test_run_paloalto_filters_on_installed_versions(cfg):
+    cfg.vendors, cfg.products = ["paloalto"], ["PAN-OS"]
+    cfg.installed_versions = {"panos": "12.1.4-h16"}
+    session = FakeSession(pan_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    assert embeds(session) == []  # PAN-OS 12.1.4-h16 is fixed
+    cfg.installed_versions, cfg.seen_file = {"panos": "12.1.7-h2"}, cfg.seen_file + ".2"
+    session = FakeSession(pan_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    alert = session.posts[0]["embeds"][0]
+    assert alert["author"]["name"] == "Palo Alto Networks Security Advisories · CVE-2099-0701"
+    assert alert["footer"]["text"] == "Palo Alto Networks Security Monitor"
+    assert alert["title"] == "🟠 HIGH · PAN-OS — Authenticated Remote Code Execution (RCE)"
+    assert "**12.1.7-h16**" in alert["description"]
+    assert "[Palo Alto Networks advisory](https://security.paloaltonetworks.com/CVE-2099-0701)" in \
+        alert["fields"][-1]["value"]
+
+
+def test_fetch_paloalto_errors(cfg):
+    for payload, message in ((None, "invalid JSON"), ({"error": "x"}, "unexpected format")):
+        session = FakeSession({monitor.PALOALTO_JSON_URL: FakeResponse(payload=payload)})
+        with pytest.raises(monitor.SourceError, match=message):
+            monitor.fetch_paloalto(cfg, now=NOW, session=session)
+    session = FakeSession({monitor.PALOALTO_JSON_URL: FakeResponse(payload=[])})
+    assert monitor.fetch_paloalto(cfg, now=NOW, session=session) == []
+    assert session.gets[0][1] == {"limit": monitor.PALOALTO_LIMIT}
+
+
+def test_fetch_paloalto_warns_when_the_list_may_be_cut(cfg, capsys, monkeypatch):
+    monkeypatch.setattr(monitor, "PALOALTO_LIMIT", 2)
+    assert len(pan_vulns(cfg, [PAN_PANOS, PAN_GLOBALPROTECT])) == 2
+    assert "older ones of the window are not read" in capsys.readouterr().out
+
+
+def test_collect_paloalto_falls_back_to_nvd(cfg):
+    cfg.vendors = ["paloalto"]
+    item = make_nvd_item(cve_id="CVE-2099-0720", desc="A flaw in Palo Alto Networks PAN-OS software.")
+    item["cve"]["references"] = [{"url": "https://security.paloaltonetworks.com/CVE-2099-0720"}]
+    session = FakeSession({monitor.PALOALTO_JSON_URL: requests.ConnectionError("down"),
+                           monitor.NVD_URL: FakeResponse(payload={"totalResults": 1, "vulnerabilities": [item]})})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    assert [(v.id, v.vendor, v.source) for v in vulns] == [("CVE-2099-0720", "paloalto", "nvd")]
+    assert vulns[0].advisory == ("CVE-2099-0720", "https://security.paloaltonetworks.com/CVE-2099-0720")
+    assert session.gets[-1][1]["keywordSearch"] == "palo alto networks"
+
+
+def test_fetch_kev_paloalto():
+    feed = kev_feed(("CVE-2099-0730", "Palo Alto Networks", "2099-01-09"), ("CVE-2099-0001", "Fortinet", "2099-01-09"))
+    kev = monitor.fetch_kev(session=FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)}), vendors=["paloalto"])
+    assert list(kev) == ["CVE-2099-0730"] and kev["CVE-2099-0730"]["vendor"] == "paloalto"
+
+
+def test_paloalto_parsers_mini_fuzz():
+    import random
+    rng = random.Random(2099)
+    pieces = ["<", "<=", ">=", ">", " ", ",", "12.1.4", "-h16", "-CE", "All", "None", " on Windows", " (ETA: 1/2)",
+              "(6.3.3-c63)", "*", "9" * 40, ".", "-", "without CU-2120", "\x00", "é", "PAN-OS ", "h"]
+    for _ in range(400):
+        def text():
+            return "".join(rng.choice(pieces) for _ in range(rng.randint(0, 25)))
+        item = {"ID": "CVE-2099-0799", "date": "2099-01-09", "baseScore": rng.choice([9.8, "x", None, 99, -1]),
+                "baseSeverity": rng.choice(["HIGH", None, 3, "INFORMATIONAL"]), "title": text(),
+                "version": [text() for _ in range(rng.randint(0, 4))] + [None],
+                "affected": [text() for _ in range(rng.randint(0, 4))], "fixed": [text(), 5],
+                "problem": rng.choice([[{"value": text()}], "x", None])}
+        v = monitor.vuln_from_paloalto(item)
+        if v is None:
+            continue
+        assert 0.0 <= v.score <= 10.0
+        for _product, rng_ in v.affected:
+            assert isinstance(monitor.in_range("12.1.4-h3", rng_), bool)
+        assert isinstance(monitor.advice(v, {"panos": "12.1.4-h3"}), str)
+
+
+def test_paloalto_parsing_stays_fast_on_a_huge_advisory():
+    started = time.perf_counter()
+    item = pan_item("CVE-2099-0798", "PAN-OS: x", "2099-01-09",
+                    [(f"PAN-OS {i}.1", ", ".join(f"< {i}.1.{j}-h{j}" for j in range(500)), "x") for i in range(5000)])
+    v = monitor.vuln_from_paloalto(item)
+    assert time.perf_counter() - started < 3.0
+    assert v is not None and len({r["start_incl"].split(".")[0] for _p, r in v.affected}) <= monitor.PALOALTO_MAX_ROWS

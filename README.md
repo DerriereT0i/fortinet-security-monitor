@@ -8,8 +8,8 @@
 
 A small Python bot that watches the **official security advisories of the vendors you use** and tells you when
 a new vulnerability affects your equipment: **Fortinet** (FortiOS, FortiGate, FortiProxy, FortiWeb…),
-**Ubiquiti UniFi** (UniFi Network, UniFi OS, Dream Machines, gateways…) and **Synology** (DSM, SRM, BeeStation,
-packages). It sends an alert to
+**Ubiquiti UniFi** (UniFi Network, UniFi OS, Dream Machines, gateways…), **Synology** (DSM, SRM, BeeStation,
+packages) and **Palo Alto Networks** (PAN-OS, GlobalProtect, Prisma Access…). It sends an alert to
 **Discord**, **WhatsApp**, e-mail, Telegram, ntfy, Slack, Teams, Home Assistant and many more.
 It runs for free on a GitHub Actions schedule, in Docker, or as a Python command.
 
@@ -17,13 +17,15 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
 · [Guide en français](https://derrieret0i.github.io/fortinet-security-monitor/fr/setup.html)
 · [Configurator](https://derrieret0i.github.io/fortinet-security-monitor/configurator.html)** (fill in a form, copy the settings)
 
-> **Not affiliated with Fortinet, Ubiquiti or Synology.** This is an independent community project. Fortinet,
+> **Not affiliated with any of the vendors it watches.** This is an independent community project. Fortinet,
 > FortiGate, FortiOS and other product names are trademarks of Fortinet, Inc.; Ubiquiti, UniFi and
 > other product names are trademarks of Ubiquiti Inc.; Synology, DSM and other product names are trademarks of
-> Synology Inc. Always check the official
+> Synology Inc.; Palo Alto Networks, PAN-OS, GlobalProtect, Prisma and Cortex are trademarks of Palo Alto Networks,
+> Inc. Always check the official
 > [FortiGuard PSIRT advisories](https://www.fortiguard.com/psirt),
-> [Ubiquiti security bulletins](https://community.ui.com/releases?tags=security) or
-> [Synology security advisories](https://www.synology.com/security/advisory) before acting.
+> [Ubiquiti security bulletins](https://community.ui.com/releases?tags=security),
+> [Synology security advisories](https://www.synology.com/security/advisory) or
+> [Palo Alto Networks security advisories](https://security.paloaltonetworks.com/) before acting.
 
 ## Features
 
@@ -34,6 +36,9 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
     versions, the fixed version, CVSS and CVEs of each issue.
   - **Synology** (`synology`): the Product Security Advisory feed and each advisory page, with the affected systems
     and packages, the fixed version of each branch, CVSS and CVEs.
+  - **Palo Alto Networks** (`paloalto`): the official security advisories list (JSON), with the affected versions of
+    each branch, the fixed hotfix of each maintenance release (`11.1.4-h7`), each platform of the GlobalProtect app,
+    CVSS 4.0 and CVEs.
 - Falls back to the [NVD](https://nvd.nist.gov/) API if a vendor's feed is unreachable (or use both with `SOURCES`).
 - Filters by product, minimum severity and **your installed versions** (e.g. only alerts that affect FortiOS 7.4.3).
 - **CISA KEV** flag (known exploited vulnerability), read directly from CISA: a new alert when an already
@@ -116,12 +121,12 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 |---|---|---|
 | `DISCORD_WEBHOOK` | *(empty)* | Discord webhook URL. |
 | `NOTIFY_URLS` | *(empty)* | Space or comma separated [Apprise URLs](https://github.com/caronc/apprise/wiki), e.g. `mailtos://user:pass@example.com` or `ntfy://my-topic`. Needs the `apprise` extra (included in Docker and GitHub Actions). |
-| `VENDORS` | `fortinet` | Vendors to watch, comma-separated: `fortinet`, `unifi` (alias `ubiquiti`), `synology`. For example `fortinet,unifi,synology`. |
-| `SOURCES` | `vendor` | `vendor` (each vendor's own feed: FortiGuard PSIRT, Ubiquiti bulletins, Synology advisories), `nvd`, or `vendor,nvd`. NVD is used automatically for a vendor whose feed fails. `fortiguard` is still accepted as a synonym of `vendor`. |
+| `VENDORS` | `fortinet` | Vendors to watch, comma-separated: `fortinet`, `unifi` (alias `ubiquiti`), `synology`, `paloalto` (alias `palo alto`). For example `fortinet,unifi,synology`. |
+| `SOURCES` | `vendor` | `vendor` (each vendor's own feed: FortiGuard PSIRT, Ubiquiti bulletins, Synology advisories, Palo Alto Networks advisories), `nvd`, or `vendor,nvd`. NVD is used automatically for a vendor whose feed fails. `fortiguard` is still accepted as a synonym of `vendor`. |
 | `CALLMEBOT_PHONE` / `CALLMEBOT_APIKEY` | *(empty)* | WhatsApp through the free [CallMeBot](https://www.callmebot.com/blog/free-api-whatsapp-messages/) gateway: your number in international format and the key CallMeBot sent you. |
 | `NVD_API_KEY` | *(empty)* | Optional NVD API key (higher rate limit). |
-| `WATCHED_PRODUCTS` | main Fortinet products; every UniFi and Synology product | Comma-separated names matched against the advisory products, description and CPE data. Each name applies to its own vendor (`FortiGate` to Fortinet, `UniFi Network Application` or `UDM-Pro` to UniFi); a vendor with no name in the list keeps its defaults. A name that belongs to no known vendor (e.g. `SSL-VPN`, or a Synology package such as `Media Server`) applies to every vendor, in addition to their own names or defaults. |
-| `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,UniFi Network Application=9.0.114,UDM-Pro=5.1.20,DSM=7.2.2-72806-3` (`FortiGate` is accepted as FortiOS, `UniFi Network` as UniFi Network Application). A version is numbers separated by dots, optionally followed by a build and an update number after hyphens. Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
+| `WATCHED_PRODUCTS` | main Fortinet products; every UniFi and Synology product; Palo Alto Networks products except Idira | Comma-separated names matched against the advisory products, description and CPE data. Each name applies to its own vendor (`FortiGate` to Fortinet, `UniFi Network Application` or `UDM-Pro` to UniFi); a vendor with no name in the list keeps its defaults. A name that belongs to no known vendor (e.g. `SSL-VPN`, or a Synology package such as `Media Server`) applies to every vendor, in addition to their own names or defaults. |
+| `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,UniFi Network Application=9.0.114,UDM-Pro=5.1.20,DSM=7.2.2-72806-3,PAN-OS=11.1.4-h7` (`FortiGate` is accepted as FortiOS, `UniFi Network` as UniFi Network Application, `Panorama` as PAN-OS). A version is numbers separated by dots, optionally followed by one or two parts after hyphens (a build, an update number, or a hotfix such as `-h7`). Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
 | `MIN_SEVERITY` | `LOW` | Lowest severity to notify: `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Known exploited (KEV) vulnerabilities are always notified. |
 | `DAYS_BACK` | `3` | Look-back window in days (1 to 120). |
 | `NOTIFY_UNSCORED` | `false` | Also notify CVEs not scored yet. When `false`, they are retried on later runs. |
@@ -158,6 +163,21 @@ products is affected are skipped.
   `Hyper Backup=4.1.0-3718` or `Synology Photos=1.7.1-10015`.
 - `WATCHED_PRODUCTS` takes the same names (`DSM`, `Synology Photos`…). By default every Synology product is watched.
 
+### Palo Alto Networks
+
+Add `paloalto` to `VENDORS` (for example `VENDORS=fortinet,paloalto`). Each advisory gives one alert, with its ID
+(`CVE-2026-0343`, or `PAN-SA-2026-0016` for bulletins without a CVE of their own). Informational bulletins and
+"Portfolio Status" advisories in which no product is affected are skipped.
+
+- **PAN-OS** (firewalls and Panorama): give the version shown on the dashboard, hotfix included:
+  `PAN-OS=11.1.4-h7`. `Panorama` is accepted as a name for PAN-OS.
+- **GlobalProtect app**: `GlobalProtect=6.3.3-h4` (also written `GlobalProtect App`).
+- Other products use the name of the advisories: `Prisma Access Agent`, `Cortex XDR Agent`, `Prisma Browser`…
+- By default the network and security products are watched (PAN-OS, GlobalProtect, Prisma Access, Prisma Browser,
+  Prisma SD-WAN, Prisma Cloud, Cloud NGFW, Cortex XDR, XSOAR and XSIAM, Expedition, WildFire, User-ID Credential
+  Agent). The **Idira** privileged access products (former CyberArk) are only watched when you name them in
+  `WATCHED_PRODUCTS`, for example `Idira PAM Self-Hosted`.
+
 ## Development
 
 ```bash
@@ -190,6 +210,13 @@ Tests use fake NVD, EPSS and Discord responses; they never call the network.
   treated as affected. Synology publishes no CVSS-based severity: the alert uses the highest CVSS score of the advisory, and
   Synology's own level (Critical, Important, Moderate, Low) when there is no score. An advisory updated later
   (for example when a fix is released) is not announced again.
+- Palo Alto Networks lists one fixed hotfix per maintenance release ("< 12.1.4-h16, < 12.1.7-h16"): a release between
+  two of them (12.1.5) is treated as affected until the next listed fix, as the advisory's solution table says. The
+  severity is the CVSS 4.0 base severity, not Palo Alto's own "threat" severity, which also weighs exploit
+  maturity. For the GlobalProtect app, an installed version is compared with the ranges of every platform
+  (Windows, macOS, Linux…): give the version of the platform you use. Fixes that depend on a content update rather
+  than a software version (some Cortex XDR advisories) are not read: the alert sends you to the advisory. The bot reads
+  the 200 latest advisories, more than a year of publications.
 - With `SEEN_RETENTION_DAYS`, an ID is forgotten after the retention period. The NVD source searches by
   last-modified date, so with `SOURCES=nvd` (or the NVD fallback) a CVE that NVD modifies after it was forgotten
   is announced again. Set `SEEN_RETENTION_DAYS=0` to keep everything.
