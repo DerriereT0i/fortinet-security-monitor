@@ -3,6 +3,6 @@ contact_links:
   - name: Report a security vulnerability in this project
     url: https://github.com/DerriereT0i/fortinet-security-monitor/security/advisories/new
     about: Please report vulnerabilities privately.
-  - name: Vulnerability in a Fortinet product
-    url: https://www.fortiguard.com/psirt
-    about: This project is not affiliated with Fortinet. Report to Fortinet PSIRT.
+  - name: Vulnerability in a Fortinet, Ubiquiti or Synology product
+    url: https://github.com/DerriereT0i/fortinet-security-monitor/blob/main/SECURITY.md
+    about: This project is not affiliated with these vendors. Report to the vendor (links in the security policy).

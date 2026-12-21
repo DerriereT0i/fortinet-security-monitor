@@ -1,4 +1,4 @@
-name: Fortinet CVE monitor
+name: Security advisory monitor
 
 on:
   schedule:

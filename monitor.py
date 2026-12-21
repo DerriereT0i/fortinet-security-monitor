@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """
-Fortinet Security Monitor.
+Security Monitor.
 
-Watches Fortinet's own PSIRT feed (FortiGuard RSS + CSAF advisories) for new
-security advisories, with the NVD API as an optional or fallback source. Alerts
+Watches the official security advisories of network and storage vendors (Fortinet,
+Ubiquiti UniFi, Synology), with the NVD API as an optional or fallback source. Alerts
 are enriched with CISA KEV (known exploited), FIRST EPSS and the affected
 versions, filtered by product, severity and installed version, and sent to
 Discord and/or any service supported by Apprise.
 
-Several vendors can be watched through the VENDORS setting (Fortinet by default, Ubiquiti UniFi and
-Synology as options):
+The vendors to watch are chosen with the VENDORS setting (fortinet when it is not set):
 each vendor of the registry brings its official advisory source, its NVD keyword,
 its CISA KEV vendor name and its default products.
 
@@ -49,7 +48,7 @@ WHATSAPP_MAX_CHARS = 1500
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 EPSS_URL = "https://api.first.org/data/v1/epss"
-USER_AGENT = f"fortinet-security-monitor/{__version__} (+https://github.com/DerriereT0i/fortinet-security-monitor)"
+USER_AGENT = f"security-monitor/{__version__} (+https://github.com/DerriereT0i/fortinet-security-monitor)"
 
 SOURCES = ("vendor", "nvd")
 SOURCE_ALIASES = {"fortiguard": "vendor"}  # former name of the official vendor source
@@ -2161,8 +2160,8 @@ def describe_config(cfg: Config) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="fortinet-monitor",
-        description="Watches Fortinet (and optionally Ubiquiti UniFi and Synology) security advisories and sends "
+        prog="security-monitor",
+        description="Watches the security advisories of Fortinet, Ubiquiti UniFi and Synology and sends "
                     "alerts. Settings are environment variables, see .env.example.")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--check", action="store_true",

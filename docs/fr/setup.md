@@ -2,7 +2,7 @@
 layout: default
 lang: fr
 title: Guide d'installation
-description: Installer Fortinet Security Monitor pas à pas (GitHub Actions, Docker ou Python) et le brancher sur chaque messagerie.
+description: Installer Security Monitor pas à pas (GitHub Actions, Docker ou Python) et le brancher sur chaque messagerie.
 ---
 
 # Guide d'installation
@@ -19,9 +19,9 @@ Vous préférez remplir un formulaire ? Le [configurateur](../configurator.html)
 
 Deux fois par jour (ou à l'intervalle choisi), le bot :
 
-1. lit **les avis de sécurité de Fortinet** (flux PSIRT de FortiGuard et ses fichiers CSAF lisibles par machine)
-   et, si vous les ajoutez, **les bulletins de sécurité d'Ubiquiti** pour UniFi et **les avis de sécurité de Synology** ; si un flux ne répond pas, il passe
-   par la base NVD ;
+1. lit **les avis de sécurité des éditeurs que vous avez choisis** : Fortinet (flux PSIRT de FortiGuard et ses
+   fichiers CSAF lisibles par machine), Ubiquiti (bulletins de sécurité pour UniFi) et Synology (avis de sécurité) ;
+   si un flux ne répond pas, il passe par la base NVD ;
 2. ne garde que les avis qui concernent **vos produits**, **vos versions** et la **sévérité** choisie ;
 3. ajoute deux indicateurs : **vulnérabilité exploitée** (catalogue KEV de la CISA) et **EPSS**, la probabilité d'exploitation dans les 30 jours ;
 4. envoie **un message par nouvel avis** sur vos applications, et s'en souvient pour ne jamais l'envoyer deux fois ;
@@ -47,7 +47,7 @@ Par défaut, il ne dit rien quand il n'y a rien de nouveau.
 4. Allez dans **Settings → Secrets and variables → Actions**.
    - Onglet **Secrets** : les valeurs privées (adresses de webhook, jetons, numéros de téléphone). Voir la [section 4](#4-brancher-votre-messagerie).
    - Onglet **Variables** : les réglages (produits, versions, sévérité). Voir la [section 3](#3-choisir-ce-que-vous-surveillez).
-5. Revenez dans **Actions**, choisissez **Fortinet CVE monitor** → **Run workflow**. Ouvrez l'exécution pour lire son journal.
+5. Revenez dans **Actions**, choisissez **Security advisory monitor** → **Run workflow**. Ouvrez l'exécution pour lire son journal.
 6. C'est prêt : le workflow tourne chaque jour à 06:00 et 11:00 UTC (GitHub peut le lancer avec quelques minutes de retard).
 
 > Un secret n'est plus jamais affiché une fois enregistré, et GitHub le masque dans les journaux.
@@ -67,9 +67,9 @@ Changez l'intervalle avec `INTERVAL_MINUTES` dans `docker-compose.yml`.
 ### C. Python
 
 ```bash
-pip install "fortinet-security-monitor[apprise] @ git+https://github.com/DerriereT0i/fortinet-security-monitor"
+pip install "security-monitor[apprise] @ git+https://github.com/DerriereT0i/fortinet-security-monitor"
 export DISCORD_WEBHOOK="https://discord.com/api/webhooks/..."   # ou une autre messagerie, voir section 4
-fortinet-monitor
+security-monitor
 ```
 
 Sous Windows PowerShell, écrivez `$env:DISCORD_WEBHOOK="..."` au lieu de `export`.
@@ -190,10 +190,10 @@ Pushover, Gotify, Matrix, Mattermost, Rocket.Chat, SMS par Twilio et une centain
 ## 5. Tester votre installation
 
 - **Sur GitHub** : ajoutez la variable `SEND_OK_MESSAGE` = `true`, lancez le workflow à la main (*Actions → Run workflow*).
-  Vous devez recevoir « Fortinet scan OK » (ou de vraies alertes). Remettez ensuite `false` ou supprimez la variable.
+  Vous devez recevoir un message « scan OK » (ou de vraies alertes). Remettez ensuite `false` ou supprimez la variable.
 - **En local, sans rien envoyer** :
-  `DRY_RUN=true DAYS_BACK=30 SEEN_FILE=/tmp/seen.json fortinet-monitor` affiche les alertes qui seraient envoyées.
-- **Vérifier seulement vos réglages** : `fortinet-monitor --check` (avec Docker : `docker compose run --rm fortinet-monitor --check`)
+  `DRY_RUN=true DAYS_BACK=30 SEEN_FILE=/tmp/seen.json security-monitor` affiche les alertes qui seraient envoyées.
+- **Vérifier seulement vos réglages** : `security-monitor --check` (avec Docker : `docker compose run --rm security-monitor --check`)
   affiche la configuration comprise par le bot, sans aucun secret, et dit si elle est valide. Rien n'est lu ni envoyé.
 
 ## 6. En cas de problème

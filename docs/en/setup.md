@@ -2,7 +2,7 @@
 layout: default
 lang: en
 title: Setup guide
-description: Step-by-step setup of Fortinet Security Monitor on GitHub Actions, Docker or Python, with every notification app.
+description: Step-by-step setup of Security Monitor on GitHub Actions, Docker or Python, with every notification app.
 ---
 
 # Setup guide
@@ -19,9 +19,9 @@ Prefer filling in a form? The [configurator](../configurator.html) writes the se
 
 Twice a day (or at the interval you choose), the bot:
 
-1. reads **Fortinet's own security advisories** (FortiGuard PSIRT feed and its machine-readable CSAF files)
-   and, if you add them, **Ubiquiti's security bulletins** for UniFi and **Synology's security advisories**; if a feed is unreachable it falls back to
-   the NVD database;
+1. reads **the security advisories of the vendors you chose**: Fortinet (FortiGuard PSIRT feed and its
+   machine-readable CSAF files), Ubiquiti (security bulletins for UniFi) and Synology (security advisories);
+   if a feed is unreachable it falls back to the NVD database;
 2. keeps only the advisories about **your products**, **your versions** and the **severity** you chose;
 3. adds two signals: **known exploited** (CISA KEV catalog) and **EPSS**, the probability of exploitation in the next 30 days;
 4. sends **one message per new advisory** to your apps, and remembers it so it is never sent twice;
@@ -47,7 +47,7 @@ By default it stays silent when there is nothing new.
 4. Go to **Settings → Secrets and variables → Actions**.
    - **Secrets** tab: the private values (webhook URLs, tokens, phone numbers). See [section 4](#4-connect-your-notification-app).
    - **Variables** tab: the settings (products, versions, severity). See [section 3](#3-choose-what-you-watch).
-5. Back in **Actions**, choose **Fortinet CVE monitor** → **Run workflow**. Open the run to read its log.
+5. Back in **Actions**, choose **Security advisory monitor** → **Run workflow**. Open the run to read its log.
 6. Done: the workflow now runs every day at 06:00 and 11:00 UTC (GitHub may start it a few minutes late).
 
 > Secrets are never shown again once saved, and GitHub hides them in logs.
@@ -67,9 +67,9 @@ Change the interval with `INTERVAL_MINUTES` in `docker-compose.yml`.
 ### C. Python
 
 ```bash
-pip install "fortinet-security-monitor[apprise] @ git+https://github.com/DerriereT0i/fortinet-security-monitor"
+pip install "security-monitor[apprise] @ git+https://github.com/DerriereT0i/fortinet-security-monitor"
 export DISCORD_WEBHOOK="https://discord.com/api/webhooks/..."   # or another channel, see section 4
-fortinet-monitor
+security-monitor
 ```
 
 On Windows PowerShell use `$env:DISCORD_WEBHOOK="..."` instead of `export`.
@@ -189,10 +189,10 @@ Pushover, Gotify, Matrix, Mattermost, Rocket.Chat, SMS through Twilio and about 
 ## 5. Test your setup
 
 - **On GitHub**: add the variable `SEND_OK_MESSAGE` = `true`, run the workflow by hand (*Actions → Run workflow*).
-  You should receive "Fortinet scan OK" (or real alerts). Then set it back to `false` or delete it.
+  You should receive a "scan OK" message (or real alerts). Then set it back to `false` or delete it.
 - **Locally, without sending anything**:
-  `DRY_RUN=true DAYS_BACK=30 SEEN_FILE=/tmp/seen.json fortinet-monitor` prints the alerts it would send.
-- **Check your settings only**: `fortinet-monitor --check` (with Docker: `docker compose run --rm fortinet-monitor --check`)
+  `DRY_RUN=true DAYS_BACK=30 SEEN_FILE=/tmp/seen.json security-monitor` prints the alerts it would send.
+- **Check your settings only**: `security-monitor --check` (with Docker: `docker compose run --rm security-monitor --check`)
   prints the configuration the bot understood, without any secret, and says whether it is valid. Nothing is fetched or sent.
 
 ## 6. If something goes wrong

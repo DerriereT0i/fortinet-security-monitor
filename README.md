@@ -1,4 +1,4 @@
-# Fortinet Security Monitor
+# Security Monitor
 
 [![Tests](https://github.com/DerriereT0i/fortinet-security-monitor/actions/workflows/tests.yml/badge.svg)](https://github.com/DerriereT0i/fortinet-security-monitor/actions/workflows/tests.yml)
 [![CodeQL](https://github.com/DerriereT0i/fortinet-security-monitor/actions/workflows/codeql.yml/badge.svg)](https://github.com/DerriereT0i/fortinet-security-monitor/actions/workflows/codeql.yml)
@@ -6,10 +6,10 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17346/badge)](https://www.bestpractices.dev/projects/17346)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A small Python bot that watches **Fortinet's own security advisories** (FortiGuard PSIRT) for
-new vulnerabilities in FortiOS, FortiGate, FortiProxy, FortiWeb… and, optionally, **Ubiquiti UniFi**
-security bulletins (UniFi Network, UniFi OS, Dream Machines, gateways…) and **Synology** security advisories
-(DSM, SRM, BeeStation, packages). It sends an alert to
+A small Python bot that watches the **official security advisories of the vendors you use** and tells you when
+a new vulnerability affects your equipment: **Fortinet** (FortiOS, FortiGate, FortiProxy, FortiWeb…),
+**Ubiquiti UniFi** (UniFi Network, UniFi OS, Dream Machines, gateways…) and **Synology** (DSM, SRM, BeeStation,
+packages). It sends an alert to
 **Discord**, **WhatsApp**, e-mail, Telegram, ntfy, Slack, Teams, Home Assistant and many more.
 It runs for free on a GitHub Actions schedule, in Docker, or as a Python command.
 
@@ -27,18 +27,19 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
 
 ## Features
 
-- Reads the **FortiGuard PSIRT feed** and its machine-readable **CSAF** advisories: alerts arrive the day
-  Fortinet publishes, with the CVSS score and the exact affected versions. No waiting for NVD.
-- **Ubiquiti UniFi** as an optional second vendor (`VENDORS=fortinet,unifi`): reads Ubiquiti's official Security
-  Advisory Bulletins feed, with the affected products and versions, the fixed version, CVSS and CVEs of each issue.
-- **Synology** as an optional vendor (`VENDORS=fortinet,synology`): reads Synology's Product Security Advisory feed
-  and each advisory page, with the affected systems and packages, the fixed version of each branch, CVSS and CVEs.
+- Reads each vendor's own feed, so alerts arrive the day the vendor publishes, with the CVSS score and the exact
+  affected versions. No waiting for NVD. Pick your vendors with `VENDORS` (for example `VENDORS=unifi,synology`):
+  - **Fortinet** (`fortinet`): the FortiGuard PSIRT feed and its machine-readable CSAF advisories.
+  - **Ubiquiti UniFi** (`unifi`): the official Security Advisory Bulletins feed, with the affected products and
+    versions, the fixed version, CVSS and CVEs of each issue.
+  - **Synology** (`synology`): the Product Security Advisory feed and each advisory page, with the affected systems
+    and packages, the fixed version of each branch, CVSS and CVEs.
 - Falls back to the [NVD](https://nvd.nist.gov/) API if a vendor's feed is unreachable (or use both with `SOURCES`).
 - Filters by product, minimum severity and **your installed versions** (e.g. only alerts that affect FortiOS 7.4.3).
 - **CISA KEV** flag (known exploited vulnerability), read directly from CISA: a new alert when an already
   notified CVE is later added to the catalog, and an alert for any CVE of a watched vendor newly added to it.
 - **EPSS** score: the probability that the CVE is exploited in the next 30 days ([FIRST](https://www.first.org/epss/)).
-- Direct link to the **FortiGuard** advisory when NVD references it.
+- Direct link to the vendor's advisory when NVD references it.
 - Discord embeds, plus any of the [100+ services supported by Apprise](https://github.com/caronc/apprise/wiki).
 - Each CVE is announced once; notified CVEs are stored in `seen_cves.json`.
 - Quiet by default: you only get a message when a vulnerability is detected (optional "scan OK" heartbeat).
@@ -71,7 +72,7 @@ Alerts can be in English or French (`ALERT_LANGUAGE=fr`). When Fortinet publishe
    - variables (optional) from the table below, for example `MIN_SEVERITY=HIGH` or `INSTALLED_VERSIONS=FortiOS=7.4.3`.
 4. Nothing to reset: the bot keeps its memory of notified advisories on a separate `monitor-state` branch,
    created on the first run (your fork starts empty).
-5. Open the *Actions* tab, enable workflows, and run **Fortinet CVE monitor** once by hand.
+5. Open the *Actions* tab, enable workflows, and run **Security advisory monitor** once by hand.
 
 The workflow then runs twice a day (06:00 and 11:00 UTC; GitHub may start scheduled jobs late)
 and saves its memory (`seen_cves.json`) on the `monitor-state` branch, so `main` stays protected.
@@ -89,22 +90,22 @@ docker compose logs -f
 Requires Python 3.10 or newer.
 
 ```bash
-pip install "fortinet-security-monitor[apprise] @ git+https://github.com/DerriereT0i/fortinet-security-monitor"
+pip install "security-monitor[apprise] @ git+https://github.com/DerriereT0i/fortinet-security-monitor"
 export DISCORD_WEBHOOK="https://discord.com/api/webhooks/..."   # your own webhook
-fortinet-monitor
+security-monitor
 ```
 
 Try it without sending anything:
 
 ```bash
-DRY_RUN=true DAYS_BACK=7 SEEN_FILE=/tmp/seen.json fortinet-monitor
+DRY_RUN=true DAYS_BACK=7 SEEN_FILE=/tmp/seen.json security-monitor
 ```
 
 Check your settings (nothing is fetched or sent, no secret is printed), or print the version:
 
 ```bash
-fortinet-monitor --check
-fortinet-monitor --version
+security-monitor --check
+security-monitor --version
 ```
 
 ## Configuration

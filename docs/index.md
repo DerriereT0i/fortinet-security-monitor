@@ -3,13 +3,13 @@ layout: default
 title: Home
 ---
 
-# Fortinet Security Monitor
+# Security Monitor
 
-Get an alert **the day Fortinet (or Ubiquiti for UniFi, or Synology) publishes a vulnerability** that affects *your* products and versions,
+Get an alert **the day Fortinet, Ubiquiti (UniFi) or Synology publishes a vulnerability** that affects *your* products and versions,
 on the messaging app you already use: WhatsApp, Telegram, ntfy, Discord, e-mail, Slack, Teams,
 Signal, Home Assistant… Free, open source, no server needed.
 
-*Recevez une alerte **le jour où Fortinet (ou Ubiquiti pour UniFi, ou Synology) publie une vulnérabilité** qui touche vos produits et vos versions,
+*Recevez une alerte **le jour où Fortinet, Ubiquiti (UniFi) ou Synology publie une vulnérabilité** qui touche vos produits et vos versions,
 sur la messagerie que vous utilisez déjà. Gratuit, open source, sans serveur.*
 
 <div class="cards">
@@ -32,9 +32,8 @@ sur la messagerie que vous utilisez déjà. Gratuit, open source, sans serveur.*
 
 ## What you get
 
-- Alerts from **Fortinet's own advisories** (FortiGuard PSIRT), with the exact affected versions.
-- Optional **Ubiquiti UniFi** support from Ubiquiti's official security bulletins (`VENDORS=fortinet,unifi`).
-- Optional **Synology** support from Synology's official security advisories (`VENDORS=fortinet,synology`).
+- Alerts from each vendor's own advisories, with the exact affected versions: **Fortinet** (FortiGuard PSIRT),
+  **Ubiquiti UniFi** (security bulletins) and **Synology** (security advisories). Pick the ones you use with `VENDORS`.
 - Only what concerns you: filter by product, by **your installed version**, and by severity.
 - A clear flag when a vulnerability is **known to be exploited** (CISA KEV), and its exploitation probability (EPSS).
 - Quiet by default: one message per new advisory, nothing when there is nothing to report.

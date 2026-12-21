@@ -17,7 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `Hyper Backup=4.1.0-3718`).
 - Help site and configurator: Synology as a vendor, with its products and versions. Fuzzing extended to the
   Synology parsers.
-- `fortinet-monitor --check` validates the configuration and prints a summary without any secret (nothing is
+- `security-monitor --check` validates the configuration and prints a summary without any secret (nothing is
   fetched or sent; exit code `0` valid, `2` invalid). `--version` prints the version.
 - `SEEN_RETENTION_DAYS` (default `365`): notified IDs older than this are removed from `seen_cves.json`, so the
   file no longer grows forever. `0` keeps everything; the value must be greater than `DAYS_BACK`. IDs stored
@@ -26,6 +26,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Tests run on Python 3.10 to 3.15, with a minimum test coverage and type checking (mypy).
 
 ### Changed
+- **The project is now called "Security Monitor"**: Fortinet was the first vendor, it is now one of three.
+  **Breaking for Python and Docker Compose installs**: the command `fortinet-monitor` is now `security-monitor`,
+  the Python package `fortinet-security-monitor` is now `security-monitor`, and the service of `docker-compose.yml`
+  is `security-monitor` (so `docker compose run --rm security-monitor --check`). The scheduled GitHub workflow is
+  named "Security advisory monitor". Settings, the state file and the alerts themselves do not change, and a fork
+  that runs on GitHub Actions needs no change.
+- **Configurator redesigned**: the four steps on the left, a live preview of the alert and your settings on the
+  right (below on a phone); vendors and apps as tiles, product choices for every vendor (not only Fortinet), advanced settings folded, each problem shown under its field,
+  secrets masked until you ask to see them, and a light/dark theme button. No vendor comes first any more: the page
+  is titled "Security Monitor", none of the three vendors is ticked when it opens, and the help site and the
+  configurator share a colour that belongs to no vendor. It still is a single offline file and produces the same
+  settings as before for the same choices.
 - The signature at the bottom of Discord alerts names the vendor of the advisory ("Fortinet Security Monitor",
   "Ubiquiti Security Monitor", "Synology Security Monitor") instead of always "Fortinet Security Monitor".
 

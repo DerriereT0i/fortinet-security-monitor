@@ -3,9 +3,9 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "fortinet-security-monitor"
+name = "security-monitor"
 dynamic = ["version"]
-description = "Watches Fortinet (FortiGuard PSIRT) and optionally Ubiquiti UniFi and Synology security advisories (with CISA KEV and EPSS) and sends alerts to Discord, WhatsApp, e-mail, Slack, Teams and more."
+description = "Watches the security advisories of Fortinet, Ubiquiti UniFi and Synology (with CISA KEV and EPSS) and sends alerts to Discord, WhatsApp, e-mail, Slack, Teams and more."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
@@ -32,7 +32,7 @@ Homepage = "https://github.com/DerriereT0i/fortinet-security-monitor"
 Issues = "https://github.com/DerriereT0i/fortinet-security-monitor/issues"
 
 [project.scripts]
-fortinet-monitor = "monitor:main"
+security-monitor = "monitor:main"
 
 [tool.setuptools]
 py-modules = ["monitor"]

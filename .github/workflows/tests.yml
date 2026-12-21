@@ -32,11 +32,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: docker build -t fortinet-monitor .
+      - run: docker build -t security-monitor .
       - name: Configuration check (no network call)
         run: |
           set +e
-          docker run --rm -e INTERVAL_MINUTES=0 fortinet-monitor
+          docker run --rm -e INTERVAL_MINUTES=0 security-monitor
           test $? -eq 2
 
   fuzz:
