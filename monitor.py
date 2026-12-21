@@ -146,10 +146,11 @@ def norm_product(name: str) -> str:
 
 
 INSTALLED_VERSION_RE = re.compile(
-    r"[0-9]+(\.[0-9]+)*[A-Za-z]?(_[Uu][0-9]+)?(-[A-Za-z]{0,7}[0-9]+(\.[0-9]+)?){0,2}"
-    # 7.4.3, 7.2.2-72806-3, 11.1.4-h7, Cohesity 6.8.1_u4 and 6.5.1d-hotfix10, NetScaler 14.1-43.50
-    r"|[A-Za-z]?[0-9]+(\.[0-9]+)*[A-Za-z]{0,3}(\([0-9]+[A-Za-z]?\)[A-Za-z0-9]*)?( ?([Pp]atch|p) ?[0-9]+)?"
-    # Cisco: 17.9.4a, 15.2(4)M3, 10.3(4a), X15.5.3, 3.1.0 Patch 1
+    r"[Rr]?[0-9]+(\.[0-9]+)*[A-Za-z]?(_[Uu][0-9]+)?(-[A-Za-z]{0,7}[0-9]+(\.[0-9]+)?){0,2}"
+    # 7.4.3, 7.2.2-72806-3, 11.1.4-h7, Cohesity 6.8.1_u4 and 6.5.1d-hotfix10, NetScaler 14.1-43.50,
+    # Check Point R81.20-99 (release and Jumbo Hotfix take)
+    r"|[A-Za-z]?[0-9]+(\.[0-9]+)*[A-Za-z]{0,3}(\([0-9A-Za-z.]+\)[A-Za-z0-9]*)?( ?([Pp]atch|p) ?[0-9]+)?"
+    # Cisco: 17.9.4a, 15.2(4)M3, 10.3(4a), X15.5.3, 3.1.0 Patch 1; Zyxel: 2.90(AAHK.2)C0
 )
 
 
@@ -2727,6 +2728,20 @@ def fetch_sophos(cfg: Config, now: datetime | None = None, session=requests, sle
 CNA_MAX_CVES = 200  # CVE.org records read per run and vendor
 
 
+def cna_title(v: Vuln) -> str:
+    """A title for a CVE record that has none: the subject of the advisory address when it is written in words
+    ('zyxel-security-advisory-for-buffer-overflow-in-gs1900-series-switches-12-15-2026' -> 'Buffer overflow in
+    gs1900 series switches'), otherwise the first sentence of the description."""
+    slug = v.advisory[0] if v.advisory else ""
+    if slug.count("-") >= 4 and re.search(r"[a-z]{4}", slug):
+        words = re.sub(r"^.*?security-advisory-(?:for|on|about)-", "", slug.lower())
+        words = re.sub(r"-[0-9]{1,2}-[0-9]{1,2}-[0-9]{4}$", "", words).replace("-", " ").strip()
+        if words:
+            return (words[0].upper() + words[1:])[:200]
+    first = re.split(r"(?<=[.!?])\s", v.description.strip(), maxsplit=1)[0]
+    return _truncate(first, 160)
+
+
 def split_upper_bounds(affected: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
     """Several 'before X' bounds for one product (one per release line: 'before 2603.11 CR, before 2507.1 LTSR CU3')
     each bound their own line: only the lowest one also covers every older version, the next ones start after the
@@ -2764,6 +2779,8 @@ def fetch_cna(cfg: Config, vendor: Vendor, now: datetime | None = None, session=
             params = {"sourceIdentifier": source, "pubStartDate": start.strftime("%Y-%m-%dT%H:%M:%S.000"),
                       "pubEndDate": now.strftime("%Y-%m-%dT%H:%M:%S.000"), "resultsPerPage": NVD_PAGE_SIZE,
                       "startIndex": start_index}
+            if vendor.cna_keyword:
+                params["keywordSearch"] = vendor.cna_keyword
             r = http_get(session, NVD_URL, params=params, headers=headers, sleep=sleep,
                          what=f"NVD ({vendor.name} CVE records)")
             try:
@@ -2792,6 +2809,8 @@ def fetch_cna(cfg: Config, vendor: Vendor, now: datetime | None = None, session=
             continue
         if not v.id or v.id in grouped or any(v.id in x.cves for x in grouped.values()):
             continue
+        if vendor.cna_require_advisory and not v.advisory:
+            continue  # not about a product of the vendor (VMware's CNA also publishes Spring and Salt CVEs)
         record = fetch_cve_record(v.id, session=session, sleep=sleep) if read < CNA_MAX_CVES else None
         read += 1
         if record:
@@ -2808,6 +2827,8 @@ def fetch_cna(cfg: Config, vendor: Vendor, now: datetime | None = None, session=
                     v.score, v.severity = detail.score, detail.severity
                 v.advisory = v.advisory or detail.advisory
         v.source = vendor.advisory_source
+        if not v.title:
+            v.title = cna_title(v)
         v.affected = split_upper_bounds(v.affected)
         v.fixes = fixes_from_ranges(v)
         key = v.advisory[0] if v.advisory else v.id
@@ -2857,6 +2878,82 @@ def citrix_cve5_product(vendor: str, product: str) -> str:
     return product if re.match(r"(?i)(?:citrix|netscaler|xenserver)\b", product) else f"{brand} {product}"
 
 
+def branded(brand: str, short: bool = False) -> Callable[[str, str], str]:
+    """A cve5_product hook that puts the brand in front of a product that does not name it ('ESXi' -> 'VMware ESXi').
+    With short=True, the word 'firmware' is dropped too ('GS1900-24E firmware' -> 'Zyxel GS1900-24E')."""
+    def name(_vendor: str, product: str) -> str:
+        product = re.sub(r"\s+", " ", product).strip()
+        if short:
+            product = re.sub(r"\s+firmware$", "", product, flags=re.IGNORECASE)
+        return product if product.lower().replace(" ", "").startswith(brand.lower().replace(" ", "")) \
+            else f"{brand} {product}"
+    return name
+
+
+# ── Check Point (CVE records of the Check Point CNA) ──────────────────────────
+CHECKPOINT_SK_URL = "https://support.checkpoint.com/results/sk/{}"
+CHECKPOINT_URL_RE = re.compile(r"https?://(?:support|supportcenter)\.checkpoint\.com/\S*?(sk[0-9]{4,8})(?![0-9])",
+                               re.IGNORECASE)
+CHECKPOINT_PRODUCT_PREFIXES = ("checkpoint", "quantum", "harmony", "cloudguard", "gaia", "smartconsole", "zonealarm",
+                               "infinity")
+_CHECKPOINT_TAKE_RE = re.compile(r"^R?([0-9]{2}(?:\.[0-9]{1,2})?)\b.*?\btake\s+([0-9]{1,4})\s+(?:or|and)\s+"
+                                 r"(?:below|lower|earlier)", re.IGNORECASE)
+_CHECKPOINT_NO_JHF_RE = re.compile(r"^R?([0-9]{2}(?:\.[0-9]{1,2})?)\s+with\s+no\s+jumbo", re.IGNORECASE)
+_CHECKPOINT_RELEASE_RE = re.compile(r"^R?([0-9]{2}(?:\.[0-9]{1,2})?)\s*(?:\(all\b.*\)|all\s+(?:jumbo|takes?)\b.*)?$",
+                                    re.IGNORECASE)
+
+
+def checkpoint_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Check Point one."""
+    return name.startswith(CHECKPOINT_PRODUCT_PREFIXES)
+
+
+def checkpoint_cve5_range(_product: str, rng: dict) -> dict:
+    """'R82.10 with Jumbo Hotfix Take 43 or below' -> R82.10 up to take 43 (written R82.10-43); 'R82.20 with no
+    Jumbo Hotfix' -> R82.20 without hotfix; 'R81.20' -> every take of R81.20."""
+    text = str(rng.get("exact") or "")
+    if (m := _CHECKPOINT_TAKE_RE.match(text)):
+        return {"start_incl": f"R{m.group(1)}", "end_incl": f"R{m.group(1)}-{m.group(2)}"}
+    if (m := _CHECKPOINT_NO_JHF_RE.match(text)):
+        return {"start_incl": f"R{m.group(1)}", "end_incl": f"R{m.group(1)}-0"}
+    if (m := _CHECKPOINT_RELEASE_RE.match(text)):
+        return {"prefix": m.group(1)}
+    return rng
+
+
+# ── Zyxel (CVE records of the Zyxel CNA) ──────────────────────────────────────
+ZYXEL_ADVISORY_URL = "https://www.zyxel.com/global/en/support/security-advisories/{}"
+ZYXEL_URL_RE = re.compile(r"https?://(?:www\.)?zyxel\.com/[a-z]{2,8}/[a-z]{2}(?:-[a-z]{2})?/support/"
+                          r"security-advisories/([a-z0-9-]{8,200})", re.IGNORECASE)
+
+
+def zyxel_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Zyxel one (records name each model: 'Zyxel GS1900-24E')."""
+    return name.startswith(("zyxel", "zywall", "nebula"))
+
+
+def zyxel_cve5_range(_product: str, rng: dict) -> dict:
+    """'<= 2.90(AAHK.2)C0' (Zyxel's firmware versions, one per model) -> every version up to it."""
+    text = str(rng.get("exact") or "")
+    m = re.match(r"^\s*(<=|<)\s*(\S+)", text)
+    if m:
+        return {"end_incl" if m.group(1) == "<=" else "end_excl": m.group(2)}
+    return rng
+
+
+# ── WatchGuard (CVE records of the WatchGuard CNA) ────────────────────────────
+WATCHGUARD_URL_RE = re.compile(r"https?://(?:psirt\.watchguard\.com/|www\.watchguard\.com/wgrd-psirt/advisory/)"
+                               r"((?:CVE-[0-9]{4}-[0-9]{4,7}|wgsa-[0-9]{4}-[0-9]{5}))", re.IGNORECASE)
+WATCHGUARD_PRODUCT_PREFIXES = ("watchguard", "fireware", "firebox", "authpoint", "epdr", "wgagent", "accessportal",
+                               "panda")
+WATCHGUARD_ALIASES = {"fireboxfirewareos": "firewareos", "watchguardfirewareos": "firewareos", "fireware": "firewareos"}
+
+
+def watchguard_product_hint(name: str) -> bool:
+    """True if a normalised product name is a WatchGuard one."""
+    return name.startswith(WATCHGUARD_PRODUCT_PREFIXES)
+
+
 def citrix_cve5_range(product: str, rng: dict) -> dict:
     """NetScaler records give a branch and a build: version '14.1', lessThan '43.56' is 14.1-43.56."""
     start = str(rng.get("start_incl") or "")
@@ -2892,6 +2989,8 @@ class Vendor:
     kev_aliases: tuple[str, ...] = ()  # other CISA KEV vendorProject names (a former company name)
     nvd_extra_keywords: tuple[str, ...] = ()  # other NVD keyword searches (a product sold under another name)
     cna_ids: tuple[str, ...] = ()  # NVD source identifiers of the vendor as CVE Numbering Authority (fetch_cna)
+    cna_keyword: str = ""  # with a CNA shared by many vendors (HackerOne): keep its CVEs that name this vendor
+    cna_require_advisory: bool = False  # keep only the CVEs that point to an advisory of the vendor
     cve5_product: Callable[[str, str], str] | None = None  # (vendor field, product field) of CVE.org -> product name
     cve5_range: Callable[[str, dict], dict] | None = None  # (product, range) read from CVE.org -> corrected range
 
@@ -3056,6 +3155,58 @@ VENDORS_REGISTRY: dict[str, Vendor] = {
         cna_ids=("secure@citrix.com",),
         cve5_product=citrix_cve5_product,
         cve5_range=citrix_cve5_range,
+    ),
+    "checkpoint": Vendor(
+        key="checkpoint",
+        name="Check Point",
+        advisory_source="checkpoint",
+        fetch_advisories=lambda cfg, **kw: fetch_cna(cfg, VENDORS_REGISTRY["checkpoint"], **kw),
+        source_name="Check Point Security Advisories",
+        advisory_label={"en": "Check Point advisory", "fr": "Avis Check Point"},
+        nvd_keyword="check point",
+        kev_vendor="Check Point",
+        product_hint=checkpoint_product_hint,
+        advisory_url_re=CHECKPOINT_URL_RE,
+        advisory_url=CHECKPOINT_SK_URL,
+        default_products=(),
+        upper_id=False,
+        cna_ids=("cve@checkpoint.com",),
+        cve5_product=branded("Check Point"),
+        cve5_range=checkpoint_cve5_range,
+    ),
+    "zyxel": Vendor(
+        key="zyxel",
+        name="Zyxel",
+        advisory_source="zyxel",
+        fetch_advisories=lambda cfg, **kw: fetch_cna(cfg, VENDORS_REGISTRY["zyxel"], **kw),
+        source_name="Zyxel Security Advisories",
+        advisory_label={"en": "Zyxel advisory", "fr": "Avis Zyxel"},
+        nvd_keyword="zyxel",
+        kev_vendor="Zyxel",
+        product_hint=zyxel_product_hint,
+        advisory_url_re=ZYXEL_URL_RE,
+        advisory_url=ZYXEL_ADVISORY_URL,
+        default_products=(),
+        upper_id=False,
+        cna_ids=("security@zyxel.com.tw",),
+        cve5_product=branded("Zyxel", short=True),
+        cve5_range=zyxel_cve5_range,
+    ),
+    "watchguard": Vendor(
+        key="watchguard",
+        name="WatchGuard",
+        advisory_source="watchguard",
+        fetch_advisories=lambda cfg, **kw: fetch_cna(cfg, VENDORS_REGISTRY["watchguard"], **kw),
+        source_name="WatchGuard PSIRT",
+        advisory_label={"en": "WatchGuard advisory", "fr": "Avis WatchGuard"},
+        nvd_keyword="watchguard",
+        kev_vendor="WatchGuard",
+        product_hint=watchguard_product_hint,
+        advisory_url_re=WATCHGUARD_URL_RE,
+        default_products=(),
+        aliases=WATCHGUARD_ALIASES,
+        cna_ids=("5d1c2695-1a31-4499-88ae-e847036fd7e3",),
+        cve5_product=branded("WatchGuard"),
     ),
 }
 

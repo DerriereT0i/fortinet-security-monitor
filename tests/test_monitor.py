@@ -3595,3 +3595,70 @@ def test_citrix_names_owner_and_kev():
     feed = kev_feed(("CVE-2099-1330", "Citrix", "2099-01-09"))
     kev = monitor.fetch_kev(session=FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)}), vendors=["citrix"])
     assert kev["CVE-2099-1330"]["vendor"] == "citrix"
+
+
+# ── Check Point, Zyxel, WatchGuard (CNA records) ─────────────────────────────────────────────────
+def cna_routes(vendor_items, records):
+    r = routes(rss_content=rss([]))
+    r.pop("https://cveawg.mitre.org/")
+    r[monitor.NVD_URL] = FakeResponse(payload={"totalResults": len(vendor_items), "vulnerabilities": vendor_items})
+    for cve_id, record in records.items():
+        r[monitor.CVE_ORG_URL.format(cve_id)] = FakeResponse(payload=record)
+    return r
+
+
+def cna_vulns(cfg, vendor, items, records):
+    cfg.vendors = [vendor]
+    session = FakeSession(cna_routes(items, records))
+    return {v.id: v for v in monitor.collect(cfg, now=NOW, session=session)}, session
+
+
+def test_checkpoint_jumbo_hotfix_takes(cfg):
+    ref = "https://support.checkpoint.com/results/sk/sk1009901"
+    affected = [{"vendor": "checkpoint", "product": "Quantum Security Gateway", "versions": [
+        {"status": "affected", "version": "R82.10 with Jumbo Hotfix Take 43 or below"},
+        {"status": "affected", "version": "R82.20 with no Jumbo Hotfix"},
+        {"status": "affected", "version": "R81.20 with Jumbo Hotfix Take 165 or below"}]}]
+    vulns, session = cna_vulns(cfg, "checkpoint", [cna_nvd_item("CVE-2099-1401", ref)],
+                               {"CVE-2099-1401": cve5_record("CVE-2099-1401", "Example VPN flaw", affected, ref=ref)})
+    v = vulns["sk1009901"]
+    assert v.products == ["Check Point Quantum Security Gateway"] and v.advisory == ("sk1009901", ref)
+    installed = monitor.parse_installed_versions("Check Point Quantum Security Gateway=R82.10-43")
+    assert installed == {"checkpointquantumsecuritygateway": "r82.10-43"}
+    for version, expected in [("R82.10-43", "affected"), ("R82.10-44", "not_affected"), ("R82.20", "affected"),
+                              ("R82.20-2", "not_affected"), ("R81.20-100", "affected"), ("R81.10-99", "not_affected")]:
+        assert monitor.version_status(v, {"checkpointquantumsecuritygateway": version}) == expected, version
+    assert [p for u, p in session.gets if u == monitor.NVD_URL][0]["sourceIdentifier"] == "cve@checkpoint.com"
+
+
+def test_zyxel_models_and_title_from_the_advisory_address(cfg):
+    ref = ("https://www.zyxel.com/global/en/support/security-advisories/zyxel-security-advisory-for-buffer-overflow-"
+           "vulnerability-in-gs1900-series-switches-01-09-2099")
+    affected = [{"vendor": "Zyxel", "product": "GS1900-24E firmware", "versions": [
+        {"status": "affected", "version": "<= 2.90(AAHK.2)C0"}]}]
+    record = cve5_record("CVE-2099-1501", "", affected, ref=ref)
+    vulns, _ = cna_vulns(cfg, "zyxel", [cna_nvd_item("CVE-2099-1501", ref)], {"CVE-2099-1501": record})
+    v = next(iter(vulns.values()))
+    assert v.title == "Buffer overflow vulnerability in gs1900 series switches"
+    assert v.products == ["Zyxel GS1900-24E"]
+    installed = monitor.parse_installed_versions("Zyxel GS1900-24E=2.90(AAHK.1)C0")
+    assert monitor.version_status(v, installed) == "affected"
+    assert monitor.version_status(v, {"zyxelgs190024e": "2.90(AAHK.3)C0"}) == "not_affected"
+    assert monitor.product_owner("Zyxel USG FLEX 100") == "zyxel"
+
+
+def test_watchguard_fireware_ranges(cfg):
+    ref = "https://psirt.watchguard.com/CVE-2099-1601"
+    affected = [{"vendor": "WatchGuard", "product": "Fireware OS", "versions": [
+        {"status": "affected", "version": "2025.0", "lessThan": "2026.2.1"},
+        {"status": "affected", "version": "12.0", "lessThan": "12.12.1"}]}]
+    vulns, _ = cna_vulns(cfg, "watchguard", [cna_nvd_item("CVE-2099-1601", ref)],
+                         {"CVE-2099-1601": cve5_record("CVE-2099-1601", "iked overflow", affected, ref=ref)})
+    v = vulns["CVE-2099-1601"]
+    assert v.products == ["WatchGuard Fireware OS"] and v.advisory == ("CVE-2099-1601", ref)
+    installed = monitor.parse_installed_versions("Fireware OS=12.11.5")
+    assert installed == {"firewareos": "12.11.5"} and monitor.version_status(v, installed) == "affected"
+    assert monitor.version_status(v, {"firewareos": "12.12.1"}) == "not_affected"
+    assert monitor.version_status(v, {"firewareos": "2026.2.0"}) == "affected"
+    assert monitor.product_owner("Fireware OS") == "watchguard"
+    assert monitor.product_owner("Firebox T45") == "watchguard"

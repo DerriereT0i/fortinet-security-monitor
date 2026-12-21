@@ -22,7 +22,7 @@ Twice a day (or at the interval you choose), the bot:
 1. reads **the security advisories of the vendors you chose**: Fortinet (FortiGuard PSIRT feed and its
    machine-readable CSAF files), Ubiquiti (security bulletins for UniFi), Synology (security advisories),
    Palo Alto Networks, Stormshield, Cisco, Cohesity, QNAP and Sophos (security advisories), and the CVE records
-   that Citrix publishes itself;
+   that Citrix, Check Point, Zyxel and WatchGuard publish themselves;
    if a feed is unreachable it falls back to the NVD database;
 2. keeps only the advisories about **your products**, **your versions** and the **severity** you chose;
 3. adds two signals: **known exploited** (CISA KEV catalog) and **EPSS**, the probability of exploitation in the next 30 days;
@@ -82,8 +82,8 @@ Set these as **Variables** on GitHub, or in your `.env` file.
 
 | Setting | Example | What it does |
 |---|---|---|
-| `VENDORS` | `fortinet,unifi` | Vendors you use, comma-separated: `fortinet` (default), `unifi`, `synology`, `paloalto`, `stormshield`, `cisco`, `cohesity`, `qnap`, `sophos`, `citrix`. |
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Products you care about. Default: the main Fortinet products, every UniFi, Synology, Stormshield, Cohesity, QNAP, Sophos and Citrix product, the Palo Alto Networks products except Idira, and the main Cisco network and security products. Each name counts for its own vendor. |
+| `VENDORS` | `fortinet,unifi` | Vendors you use, comma-separated: `fortinet` (default), `unifi`, `synology`, `paloalto`, `stormshield`, `cisco`, `cohesity`, `qnap`, `sophos`, `citrix`, `checkpoint`, `zyxel`, `watchguard`. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Products you care about. Default: the main Fortinet products, every UniFi, Synology, Stormshield, Cohesity, QNAP, Sophos, Citrix, Check Point, Zyxel and WatchGuard product, the Palo Alto Networks products except Idira, and the main Cisco network and security products. Each name counts for its own vendor. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Your versions. An advisory that does not affect them is skipped. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Exploited vulnerabilities (KEV) are always sent. |
 | `ALERT_LANGUAGE` | `fr` | Language of the alerts: `en` (default) or `fr`. |
@@ -143,6 +143,10 @@ the alert quotes them.
 
 **Citrix.** Add `citrix` to `VENDORS` (for example `VENDORS=fortinet,citrix`). For NetScaler, write the release and
 build shown by `show version` with a hyphen: `NetScaler ADC=14.1-47.40`, `NetScaler Gateway=13.1-59.18`.
+
+**Check Point, Zyxel, WatchGuard.** Add `checkpoint`, `zyxel` or `watchguard` to `VENDORS`. Check Point: release and
+Jumbo Hotfix take, `Check Point Quantum Security Gateway=R81.20-99`. Zyxel: the model with the brand and its firmware
+as Zyxel writes it, `Zyxel USG FLEX 100=5.38(ABUH.0)`. WatchGuard: `Fireware OS=12.11.5`.
 
 > If an advisory gives no version data, it is still sent (better a message too many than a missed vulnerability).
 

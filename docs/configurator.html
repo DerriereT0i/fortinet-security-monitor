@@ -565,6 +565,28 @@ const VENDORS = [
             fr: "Citrix : pour NetScaler, écrivez la version et le build affichés par « show version », séparés par un tiret (14.1-47.40)." },
     sample: { source: "Citrix Security Bulletins", id: "CTX699001", title: "Memory overflow in NetScaler",
               product: "NetScaler ADC", version: "14.1-47.40", label: { en: "Citrix bulletin", fr: "Bulletin Citrix" } } },
+  { key: "checkpoint", name: "Check Point", brand: "Check Point", everything: true,
+    sub: { en: "Quantum gateways, management…", fr: "Passerelles Quantum, management…" },
+    products: ["Check Point Quantum Security Gateway", "Check Point Quantum Security Management",
+               "Check Point Harmony Endpoint", "Check Point SmartConsole"],
+    help: { en: "Check Point: write the release and the Jumbo Hotfix take with a hyphen, for example R81.20-99.",
+            fr: "Check Point : écrivez la version et le numéro de Jumbo Hotfix (take) séparés par un tiret, par exemple R81.20-99." },
+    sample: { source: "Check Point Security Advisories", id: "sk1009901", title: "Example VPN flaw",
+              product: "Check Point Quantum Security Gateway", version: "R81.20-99", label: { en: "Check Point advisory", fr: "Avis Check Point" } } },
+  { key: "zyxel", name: "Zyxel", brand: "Zyxel", everything: true,
+    sub: { en: "USG FLEX, ATP, switches, APs…", fr: "USG FLEX, ATP, switchs, bornes…" },
+    products: ["Zyxel USG FLEX 100", "Zyxel USG FLEX 200", "Zyxel ATP100", "Zyxel GS1900-24E", "Zyxel NWA110AX"],
+    help: { en: "Zyxel: write the model with the brand and its firmware as Zyxel writes it, for example Zyxel USG FLEX 100 = 5.38(ABUH.0).",
+            fr: "Zyxel : écrivez le modèle avec la marque et son firmware tel que Zyxel l'écrit, par exemple Zyxel USG FLEX 100 = 5.38(ABUH.0)." },
+    sample: { source: "Zyxel Security Advisories", id: "zyxel-security-advisory-for-example", title: "Buffer overflow in example switches",
+              product: "Zyxel GS1900-24E", version: "2.90(AAHK.1)C0", label: { en: "Zyxel advisory", fr: "Avis Zyxel" } } },
+  { key: "watchguard", name: "WatchGuard", brand: "WatchGuard", everything: true,
+    sub: { en: "Firebox (Fireware OS), endpoint…", fr: "Firebox (Fireware OS), endpoint…" },
+    products: ["Fireware OS", "WatchGuard Endpoint Security", "WatchGuard Agent", "WatchGuard AuthPoint"],
+    help: { en: "WatchGuard: give the Fireware OS version of your Firebox, for example 12.11.5.",
+            fr: "WatchGuard : indiquez la version de Fireware OS de votre Firebox, par exemple 12.11.5." },
+    sample: { source: "WatchGuard PSIRT", id: "CVE-2099-1601", title: "Fireware OS iked overflow",
+              product: "Fireware OS", version: "12.11.5", label: { en: "WatchGuard advisory", fr: "Avis WatchGuard" } } },
 ];
 
 const I18N = {
@@ -680,7 +702,7 @@ const ERR_AT = {
 };
 const val = (id) => $(id).value.trim();
 // Same rule as monitor.py: 7.4.3, 7.2.2-72806-3, 11.1.4-h7, and Cisco releases (17.9.4a, 15.2(4)M3, 3.3 Patch 5).
-const VERSION_RE = /^(?:[0-9]+(\.[0-9]+)*[A-Za-z]?(_[Uu][0-9]+)?(-[A-Za-z]{0,7}[0-9]+(\.[0-9]+)?){0,2}|[A-Za-z]?[0-9]+(\.[0-9]+)*[A-Za-z]{0,3}(\([0-9]+[A-Za-z]?\)[A-Za-z0-9]*)?( ?([Pp]atch|p) ?[0-9]+)?)$/;
+const VERSION_RE = /^(?:[Rr]?[0-9]+(\.[0-9]+)*[A-Za-z]?(_[Uu][0-9]+)?(-[A-Za-z]{0,7}[0-9]+(\.[0-9]+)?){0,2}|[A-Za-z]?[0-9]+(\.[0-9]+)*[A-Za-z]{0,3}(\([0-9A-Za-z.]+\)[A-Za-z0-9]*)?( ?([Pp]atch|p) ?[0-9]+)?)$/;
 const MASK = "••••••••••••";
 let reveal = false;   // secrets are masked on screen until the user asks to see them
 let envReal = "";

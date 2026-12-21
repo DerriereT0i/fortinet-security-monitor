@@ -40,6 +40,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   identifier, then CVE.org), grouped into one alert per security bulletin (`CTX…`), with the affected versions and
   NetScaler builds (`14.1-47.46`) as Citrix wrote them and the CVSS 4.0 score. This source (`fetch_cna`) can serve
   any vendor that is a CVE Numbering Authority.
+- **Check Point, Zyxel and WatchGuard support** as optional vendors (`checkpoint`, `zyxel`, `watchguard`), read
+  from the CVE records each of them publishes as CVE Numbering Authority: Check Point Jumbo Hotfix takes
+  (`R81.20-99`) and `sk` articles, Zyxel firmware versions per model (`2.90(AAHK.2)C0`) grouped by advisory, with a
+  title taken from the advisory address when the records have none, WatchGuard Fireware OS ranges.
 - `INSTALLED_VERSIONS` accepts NetScaler releases (`NetScaler ADC=14.1-47.40`).
 - A vendor can have several CISA KEV names and several NVD keywords.
 - Versions with a final letter (`6.1.1c`) or a Cohesity update number (`6.8.1_u4`) are compared correctly.
