@@ -3,16 +3,22 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "fortinet-security-monitor"
+name = "security-monitor"
 dynamic = ["version"]
-description = "Watches Fortinet (FortiGuard PSIRT) and optionally Ubiquiti UniFi security advisories (with CISA KEV and EPSS) and sends alerts to Discord, WhatsApp, e-mail, Slack, Teams and more."
+description = "Watches the security advisories of Fortinet, Ubiquiti UniFi and Synology (with CISA KEV and EPSS) and sends alerts to Discord, WhatsApp, e-mail, Slack, Teams and more."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
 dependencies = ["requests>=2.33.0", "defusedxml>=0.7.1"]
-keywords = ["fortinet", "fortigate", "fortios", "cve", "nvd", "vulnerability", "security", "discord", "kev", "epss", "ubiquiti", "unifi"]
+keywords = ["fortinet", "fortigate", "fortios", "cve", "nvd", "vulnerability", "security", "discord", "kev", "epss", "ubiquiti", "unifi", "synology", "dsm"]
 classifiers = [
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Operating System :: OS Independent",
     "Topic :: Security",
     "Topic :: System :: Monitoring",
@@ -26,7 +32,7 @@ Homepage = "https://github.com/DerriereT0i/fortinet-security-monitor"
 Issues = "https://github.com/DerriereT0i/fortinet-security-monitor/issues"
 
 [project.scripts]
-fortinet-monitor = "monitor:main"
+security-monitor = "monitor:main"
 
 [tool.setuptools]
 py-modules = ["monitor"]
@@ -43,3 +49,20 @@ select = ["E", "F", "W", "I", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["monitor"]
+
+[tool.coverage.report]
+fail_under = 93
+show_missing = true
+
+[tool.mypy]
+python_version = "3.10"
+files = ["monitor.py"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+module = ["apprise"]  # optional dependency, not installed with the development tools
+ignore_missing_imports = true

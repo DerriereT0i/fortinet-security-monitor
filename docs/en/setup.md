@@ -2,7 +2,7 @@
 layout: default
 lang: en
 title: Setup guide
-description: Step-by-step setup of Fortinet Security Monitor on GitHub Actions, Docker or Python, with every notification app.
+description: Step-by-step setup of Security Monitor on GitHub Actions, Docker or Python, with every notification app.
 ---
 
 # Setup guide
@@ -19,9 +19,9 @@ Prefer filling in a form? The [configurator](../configurator.html) writes the se
 
 Twice a day (or at the interval you choose), the bot:
 
-1. reads **Fortinet's own security advisories** (FortiGuard PSIRT feed and its machine-readable CSAF files)
-   and, if you add it, **Ubiquiti's security bulletins** for UniFi; if a feed is unreachable it falls back to
-   the NVD database;
+1. reads **the security advisories of the vendors you chose**: Fortinet (FortiGuard PSIRT feed and its
+   machine-readable CSAF files), Ubiquiti (security bulletins for UniFi) and Synology (security advisories);
+   if a feed is unreachable it falls back to the NVD database;
 2. keeps only the advisories about **your products**, **your versions** and the **severity** you chose;
 3. adds two signals: **known exploited** (CISA KEV catalog) and **EPSS**, the probability of exploitation in the next 30 days;
 4. sends **one message per new advisory** to your apps, and remembers it so it is never sent twice;
@@ -47,7 +47,7 @@ By default it stays silent when there is nothing new.
 4. Go to **Settings → Secrets and variables → Actions**.
    - **Secrets** tab: the private values (webhook URLs, tokens, phone numbers). See [section 4](#4-connect-your-notification-app).
    - **Variables** tab: the settings (products, versions, severity). See [section 3](#3-choose-what-you-watch).
-5. Back in **Actions**, choose **Fortinet CVE monitor** → **Run workflow**. Open the run to read its log.
+5. Back in **Actions**, choose **Security advisory monitor** → **Run workflow**. Open the run to read its log.
 6. Done: the workflow now runs every day at 06:00 and 11:00 UTC (GitHub may start it a few minutes late).
 
 > Secrets are never shown again once saved, and GitHub hides them in logs.
@@ -67,9 +67,9 @@ Change the interval with `INTERVAL_MINUTES` in `docker-compose.yml`.
 ### C. Python
 
 ```bash
-pip install "fortinet-security-monitor[apprise] @ git+https://github.com/DerriereT0i/fortinet-security-monitor"
+pip install "security-monitor[apprise] @ git+https://github.com/DerriereT0i/fortinet-security-monitor"
 export DISCORD_WEBHOOK="https://discord.com/api/webhooks/..."   # or another channel, see section 4
-fortinet-monitor
+security-monitor
 ```
 
 On Windows PowerShell use `$env:DISCORD_WEBHOOK="..."` instead of `export`.
@@ -80,12 +80,13 @@ Set these as **Variables** on GitHub, or in your `.env` file.
 
 | Setting | Example | What it does |
 |---|---|---|
-| `VENDORS` | `fortinet,unifi` | Vendors you use: `fortinet` (default), `unifi`, or both. |
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Products you care about. Default: the main Fortinet products and every UniFi product. Each name counts for its own vendor. |
+| `VENDORS` | `fortinet,unifi` | Vendors you use, comma-separated: `fortinet` (default), `unifi`, `synology`. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Products you care about. Default: the main Fortinet products and every UniFi and Synology product. Each name counts for its own vendor. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Your versions. An advisory that does not affect them is skipped. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Exploited vulnerabilities (KEV) are always sent. |
 | `ALERT_LANGUAGE` | `fr` | Language of the alerts: `en` (default) or `fr`. |
 | `DIGEST_THRESHOLD` | `5` | Above this many new advisories at once, one summary message instead of one per advisory (`0` = never). |
+| `SEEN_RETENTION_DAYS` | `365` | Notified IDs older than this many days are forgotten, so the memory file stays small (`0` = keep everything; must be greater than `DAYS_BACK`). |
 | `SEND_OK_MESSAGE` | `false` | `true` adds a "scan OK" message when nothing is new (a heartbeat). |
 
 Each alert tells you **what to do**: with your version set, it gives the exact fixed version for your
@@ -100,6 +101,12 @@ Cloud Gateway, Cloud Key…), write its model and its **UniFi OS** version, show
 Updates*: for example `UDM-Pro=5.1.20` or `UCG-Max=5.1.20`. For an application, write its name as in the bulletins:
 `UniFi Network Application=9.0.114` (`UniFi Network=9.0.114` is also accepted), `UniFi Protect Application=7.1.87`…
 Bulletins that only name a family ("Dream Machines", "Cloud Gateways") also reach the models of that family.
+
+**Synology.** Add `synology` to `VENDORS` (for example `VENDORS=fortinet,synology`). For the system, write the full
+version shown in *Control Panel → Info Center*, with the update number after a hyphen: "DSM 7.2.2-72806 Update 3"
+becomes `DSM=7.2.2-72806-3` (same idea for `SRM` and `BeeStation OS`). For a package, write its name as in the
+advisories and the version shown in *Package Center*: `Hyper Backup=4.1.0-3718`, `Synology Photos=1.7.1-10015`…
+Advisories in which Synology states that none of its products is affected are not sent.
 
 > If an advisory gives no version data, it is still sent (better a message too many than a missed vulnerability).
 
@@ -182,9 +189,11 @@ Pushover, Gotify, Matrix, Mattermost, Rocket.Chat, SMS through Twilio and about 
 ## 5. Test your setup
 
 - **On GitHub**: add the variable `SEND_OK_MESSAGE` = `true`, run the workflow by hand (*Actions → Run workflow*).
-  You should receive "Fortinet scan OK" (or real alerts). Then set it back to `false` or delete it.
+  You should receive a "scan OK" message (or real alerts). Then set it back to `false` or delete it.
 - **Locally, without sending anything**:
-  `DRY_RUN=true DAYS_BACK=30 SEEN_FILE=/tmp/seen.json fortinet-monitor` prints the alerts it would send.
+  `DRY_RUN=true DAYS_BACK=30 SEEN_FILE=/tmp/seen.json security-monitor` prints the alerts it would send.
+- **Check your settings only**: `security-monitor --check` (with Docker: `docker compose run --rm security-monitor --check`)
+  prints the configuration the bot understood, without any secret, and says whether it is valid. Nothing is fetched or sent.
 
 ## 6. If something goes wrong
 

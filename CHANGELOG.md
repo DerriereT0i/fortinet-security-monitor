@@ -5,6 +5,66 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-21
+
+### Added
+- **Synology support** as an optional vendor: `VENDORS=fortinet,synology` (or any combination with `unifi`). Reads
+  Synology's Product Security Advisory feed and each advisory page: affected systems and packages, fixed version of
+  each branch, CVSS score and vector, CVEs. One alert per advisory (IDs such as `Synology-SA-26:24`); advisories in
+  which Synology states that none of its products is affected are skipped. CISA KEV entries of vendor Synology and
+  the NVD fallback are covered too.
+- `INSTALLED_VERSIONS` accepts versions with hyphens, as Synology writes them (`DSM=7.2.2-72806-3`,
+  `Hyper Backup=4.1.0-3718`).
+- Help site and configurator: Synology as a vendor, with its products and versions. Fuzzing extended to the
+  Synology parsers.
+- `security-monitor --check` validates the configuration and prints a summary without any secret (nothing is
+  fetched or sent; exit code `0` valid, `2` invalid). `--version` prints the version.
+- `SEEN_RETENTION_DAYS` (default `365`): notified IDs older than this are removed from `seen_cves.json`, so the
+  file no longer grows forever. `0` keeps everything; the value must be greater than `DAYS_BACK`. IDs stored
+  without a date (old file format) get the date of the first run and expire one retention period later.
+  The configurator has the matching field.
+- Tests run on Python 3.10 to 3.15, with a minimum test coverage and type checking (mypy).
+
+### Changed
+- **The project is now called "Security Monitor"**: Fortinet was the first vendor, it is now one of three.
+  **Breaking for Python and Docker Compose installs**: the command `fortinet-monitor` is now `security-monitor`,
+  the Python package `fortinet-security-monitor` is now `security-monitor`, and the service of `docker-compose.yml`
+  is `security-monitor` (so `docker compose run --rm security-monitor --check`). The scheduled GitHub workflow is
+  named "Security advisory monitor". Settings, the state file and the alerts themselves do not change, and a fork
+  that runs on GitHub Actions needs no change.
+- **Configurator redesigned**: the four steps on the left, a live preview of the alert and your settings on the
+  right (below on a phone); vendors and apps as tiles, product choices for every vendor (not only Fortinet), advanced settings folded, each problem shown under its field,
+  secrets masked until you ask to see them, and a light/dark theme button. No vendor comes first any more: the page
+  is titled "Security Monitor", none of the three vendors is ticked when it opens, and the help site and the
+  configurator share a colour that belongs to no vendor. It still is a single offline file and produces the same
+  settings as before for the same choices.
+- The signature at the bottom of Discord alerts names the vendor of the advisory ("Fortinet Security Monitor",
+  "Ubiquiti Security Monitor", "Synology Security Monitor") instead of always "Fortinet Security Monitor".
+
+### Fixed
+- **No more duplicate alerts when one channel fails**: if Discord delivers and Apprise or WhatsApp fails (or the
+  other way round), the advisory is remembered and only the failed channel is retried on the next run, while the
+  advisory is still in the look-back window. Before, every channel received the alert again.
+- `seen_cves.json` is written in one step (temporary file, then rename), so a crash can no longer leave it
+  half-written. An unreadable file is set aside as `seen_cves.json.corrupt` and the bot starts again from an empty
+  memory instead of failing on every run.
+- Loop mode (Docker): an unexpected error in one scan no longer stops the container; the next scan runs as planned.
+- A malformed CVSS score, CISA KEV catalog, CVE.org record or NVD item no longer stops the run: the bad entry is
+  skipped with a warning.
+- Two advisories of a vendor that share the same CVEs (for example one per product) are now both announced; before,
+  the second one was dropped silently. A CVE already announced from NVD still silences the vendor advisory for it.
+- A `WATCHED_PRODUCTS` list that names only another vendor's products plus a name matching no vendor no longer
+  replaces a vendor's default products with that name.
+- The "What to do" line picks the lowest fixed version above the installed one when a branch lists several.
+- Discord messages are retried on HTTP 5xx errors, and the EPSS lookup is retried like the other sources.
+- Cleaning the HTML of an advisory now takes linear time: a malformed page with a long run of `<` characters
+  could make one scan very slow.
+
+### Security
+- No known vulnerability is fixed in this release, so there is no CVE to report.
+  The new Synology source is read over HTTPS only, like every other source, and the address of each advisory page
+  is built from the advisory number, never taken from the feed.
+
 ## [1.3.0] - 2026-12-20
 
 ### Added

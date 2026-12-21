@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-Fortinet Security Monitor.
+Security Monitor.
 
-Watches Fortinet's own PSIRT feed (FortiGuard RSS + CSAF advisories) for new
-security advisories, with the NVD API as an optional or fallback source. Alerts
+Watches the official security advisories of network and storage vendors (Fortinet,
+Ubiquiti UniFi, Synology), with the NVD API as an optional or fallback source. Alerts
 are enriched with CISA KEV (known exploited), FIRST EPSS and the affected
 versions, filtered by product, severity and installed version, and sent to
 Discord and/or any service supported by Apprise.
 
-Several vendors can be watched through the VENDORS setting (Fortinet by default):
+The vendors to watch are chosen with the VENDORS setting (fortinet when it is not set):
 each vendor of the registry brings its official advisory source, its NVD keyword,
 its CISA KEV vendor name and its default products.
 
@@ -20,21 +20,25 @@ Configuration is read from environment variables (see .env.example).
 
 from __future__ import annotations
 
+import argparse
 import html
 import json
 import os
 import re
 import sys
+import tempfile
 import time
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from typing import Any
 
 import requests
 from defusedxml import ElementTree
 
-__version__ = "1.3.0"
+__version__ = "2.0.0"
 
 FORTIGUARD_RSS_URL = "https://filestore.fortinet.com/fortiguard/rss/ir.xml"
 CSAF_LINK_TAG = "{https://fortiguard.fortinet.com/rss/ns/csaf}link"
@@ -44,7 +48,7 @@ WHATSAPP_MAX_CHARS = 1500
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 EPSS_URL = "https://api.first.org/data/v1/epss"
-USER_AGENT = f"fortinet-security-monitor/{__version__} (+https://github.com/DerriereT0i/fortinet-security-monitor)"
+USER_AGENT = f"security-monitor/{__version__} (+https://github.com/DerriereT0i/fortinet-security-monitor)"
 
 SOURCES = ("vendor", "nvd")
 SOURCE_ALIASES = {"fortiguard": "vendor"}  # former name of the official vendor source
@@ -83,6 +87,7 @@ RETRY_STATUS = {403, 429, 500, 502, 503, 504}  # NVD answers 403 when rate-limit
 NVD_PAGE_SIZE = 200
 EPSS_BATCH = 100
 DISCORD_MAX_RETRIES = 3
+DISCORD_RETRY_STATUS = {500, 502, 503, 504}
 
 CVE_RE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
 FG_IR_RE = re.compile(r"FG-IR-[0-9]{2}-[0-9]+", re.IGNORECASE)
@@ -137,15 +142,17 @@ def norm_product(name: str) -> str:
 
 
 def parse_installed_versions(raw: str) -> dict[str, str]:
-    """Parse 'FortiOS=7.4.3, FortiProxy=7.2.1' into {'fortios': '7.4.3', 'fortiproxy': '7.2.1'}."""
+    """Parse 'FortiOS=7.4.3, FortiProxy=7.2.1' into {'fortios': '7.4.3', 'fortiproxy': '7.2.1'}.
+    A version is numbers separated by dots, then at most two '-number' parts (Synology: 7.2.2-72806-3)."""
     out = {}
     for part in raw.split(","):
         part = part.strip()
         if not part:
             continue
         name, sep, version = part.partition("=")
-        if not sep or not name.strip() or not re.fullmatch(r"[0-9]+(\.[0-9]+)*", version.strip()):
-            raise ConfigError(f"INSTALLED_VERSIONS entry must look like 'FortiOS=7.4.3', got '{part}'")
+        if not sep or not name.strip() or not re.fullmatch(r"[0-9]+(\.[0-9]+)*(-[0-9]+){0,2}", version.strip()):
+            raise ConfigError(f"INSTALLED_VERSIONS entry must look like 'FortiOS=7.4.3' or 'DSM=7.2.2-72806-3', "
+                              f"got '{part}'")
         out[norm_product(name)] = version.strip()
     return out
 
@@ -171,6 +178,7 @@ class Config:
     interval_minutes: int = 0
     language: str = "en"
     digest_threshold: int = 5
+    seen_retention_days: int = 365
 
     @classmethod
     def from_env(cls, env: dict | None = None) -> Config:
@@ -232,6 +240,10 @@ class Config:
             raise ConfigError(f"ALERT_LANGUAGE must be one of {', '.join(TEXTS)}, got '{lang}'")
         cfg.language = lang
         cfg.digest_threshold = _env_int(env, "DIGEST_THRESHOLD", 5, 0, 1000)
+        cfg.seen_retention_days = _env_int(env, "SEEN_RETENTION_DAYS", 365, 0, 36500)
+        if cfg.seen_retention_days and cfg.seen_retention_days <= cfg.days_back:
+            raise ConfigError("SEEN_RETENTION_DAYS must be 0 (keep everything) or greater than DAYS_BACK, "
+                              "otherwise advisories would be notified again")
         return cfg
 
 
@@ -243,17 +255,66 @@ def load_seen(path: str) -> dict[str, dict]:
     """
     if not os.path.exists(path):
         return {}
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
-    if isinstance(data, list):
-        return {cve_id: {"notified": None, "kev": False} for cve_id in data}
-    return {k: dict(v) for k, v in data.items()}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            return {str(cve_id): {"notified": None, "kev": False} for cve_id in data}
+        if not isinstance(data, dict):
+            raise ValueError("not a JSON object")
+    except (ValueError, UnicodeDecodeError) as exc:
+        # A damaged file must not stop every later run: keep a copy and start again from an empty memory.
+        backup = path + ".corrupt"
+        try:
+            os.replace(path, backup)
+            kept = f"kept as {backup}"
+        except OSError:
+            kept = "could not be moved aside"
+        print(f"[WARN] {path} is unreadable ({type(exc).__name__}), {kept}; starting with an empty memory. "
+              "Advisories of the look-back window may be notified again.")
+        return {}
+    return {k: dict(v) if isinstance(v, dict) else {"notified": None, "kev": False} for k, v in data.items()}
 
 
 def save_seen(path: str, seen: dict[str, dict]) -> None:
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(dict(sorted(seen.items())), f, indent=2)
-        f.write("\n")
+    """Write the file in one step (temporary file, then rename): a crash never leaves it half-written."""
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix=".seen-", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(dict(sorted(seen.items())), f, indent=2)
+            f.write("\n")
+        # mkstemp creates the file for its owner only: give it the usual rights of a new file again.
+        umask = os.umask(0)
+        os.umask(umask)
+        os.chmod(tmp, 0o666 & ~umask)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def prune_seen(seen: dict[str, dict], retention_days: int, now: datetime) -> int:
+    """Forget the IDs notified more than `retention_days` days ago (0 = keep everything). Returns the
+    number of IDs removed. Entries without a usable date (old file format) get today's date, so that
+    they expire one retention period from now."""
+    if not retention_days:
+        return 0
+    today = now.strftime("%Y-%m-%d")
+    limit = (now - timedelta(days=retention_days)).strftime("%Y-%m-%d")
+    expired = []
+    for key, entry in seen.items():
+        date = entry.get("notified")
+        if not isinstance(date, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", date):
+            entry["notified"] = today
+        elif date < limit:
+            expired.append(key)
+    for key in expired:
+        del seen[key]
+    return len(expired)
 
 
 # ── Normalised vulnerability ──────────────────────────────────────────────────
@@ -283,6 +344,15 @@ class Vuln:
         return list(dict.fromkeys([self.id, *self.cves]))
 
 
+def _score(value) -> float:
+    """A CVSS base score as a float between 0 and 10; 0.0 for anything else (malformed feed)."""
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return score if 0.0 <= score <= 10.0 else 0.0  # also rejects NaN
+
+
 def severity_from_score(score: float) -> str:
     if score >= 9.0:
         return "CRITICAL"
@@ -305,9 +375,15 @@ _VERSION_PART_CAP = 10**18
 
 
 def _vtuple(version: str) -> tuple[int, ...]:
-    """'7.4.3' -> (7, 4, 3). Absurdly long numbers (a malformed feed) are capped instead of
-    raising ValueError on Python's integer string conversion limit."""
-    parts = (x.lstrip("0") or "0" for x in re.findall(r"[0-9]+", version))
+    """'7.4.3' -> (7, 4, 3); '7.2-64570-4' -> (7, 2, 0, 64570, 4). Absurdly long numbers (a malformed
+    feed) are capped instead of raising ValueError on Python's integer string conversion limit."""
+    head, hyphen, tail = version.partition("-")
+    numbers = re.findall(r"[0-9]+", head)
+    if hyphen:
+        # Synology writes the first release of a branch without a third number ('7.2-64570' is 7.2.0, build
+        # 64570): pad it, so that it sorts before '7.2.1-69057' instead of after.
+        numbers += ["0"] * (3 - len(numbers)) + re.findall(r"[0-9]+", tail)
+    parts = (x.lstrip("0") or "0" for x in numbers)
     return tuple(int(x) if len(x) <= 18 else _VERSION_PART_CAP for x in parts)
 
 
@@ -410,7 +486,7 @@ def http_get(session, url: str, params: dict | None = None, headers: dict | None
 
 # ── FortiGuard (RSS + CSAF) ───────────────────────────────────────────────────
 def _html_to_text(raw: str) -> str:
-    text = html.unescape(re.sub(r"<[^>]+>", " ", raw or ""))
+    text = html.unescape(re.sub(r"<[^<>]+>", " ", raw or ""))  # [^<>]: linear time on a run of '<'
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -438,7 +514,7 @@ def vuln_from_csaf(doc: dict) -> Vuln:
             for key in ("cvss_v4", "cvss_v3"):
                 cvss = score.get(key)
                 if cvss:
-                    value = float(cvss.get("baseScore", 0.0))
+                    value = _score(cvss.get("baseScore"))
                     if value > v.score:
                         v.score, v.severity = value, _severity(value, cvss.get("baseSeverity"))
         for pid in (item.get("product_status") or {}).get("known_affected", []):
@@ -548,7 +624,7 @@ def fetch_fortiguard(cfg: Config, now: datetime | None = None, session=requests,
         if not vuln.score:
             m = re.search(r"CVSSv3 Score:\s*([0-9.]+)", text)
             if m:
-                vuln.score = float(m.group(1))
+                vuln.score = _score(m.group(1))
                 vuln.severity = severity_from_score(vuln.score)
         vulns.append(vuln)
     return vulns
@@ -635,7 +711,7 @@ def unifi_text(raw: str) -> str:
 def _unifi_models(label: str) -> list[str]:
     """'UDM, UDM-Pro and UCG-Max' -> ['UDM', 'UDM-Pro', 'UCG-Max']; 'UDB-Pro/UDB-Pro-Sector' -> both names.
     'Audio/Video Bridge' is kept whole: a '/' splits only single words or ' / '."""
-    models = []
+    models: list[str] = []
     for part in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+|\s+/\s+", label):
         part = part.strip(" .;:")
         if "/" in part and not re.search(r"\s", part):
@@ -718,7 +794,7 @@ def _unifi_block(lines: list[str]) -> dict:
 
     affected = [(line, parse_unifi_affected(line)) for line in parts["affected"]]
     mitigations = [(line, parse_unifi_mitigation(line)) for line in parts["mitigation"]]
-    known = [(line, mit) for line, mit in mitigations if mit]
+    known: list[tuple[str, tuple[str, list[str], str]]] = [(line, mit) for line, mit in mitigations if mit]
     positional = len(affected) == len(mitigations)
     fixes = []
     for i, (_line, aff) in enumerate(affected):
@@ -728,7 +804,8 @@ def _unifi_block(lines: list[str]) -> dict:
         for model in models:
             key = norm_product(model)
             if positional:
-                chosen = [mitigations[i]] if mitigations[i][1] else []
+                text_i, parsed_i = mitigations[i]
+                chosen = [(text_i, parsed_i)] if parsed_i else []
             else:
                 chosen = [x for x in known if key in {norm_product(n) for n in x[1][1]}][:1] or known
             for text, mit in chosen:
@@ -888,6 +965,280 @@ def enrich_unifi_nvd(v: Vuln) -> None:
             v.products.append(name)
 
 
+# ── Synology (Product Security Advisory RSS + advisory pages) ─────────────────
+SYNOLOGY_RSS_URL = "https://www.synology.com/api/rssfeed/security/en-global"
+SYNOLOGY_ADVISORY_URL = "https://www.synology.com/en-global/support/security/Synology_SA_{}_{}"
+SYNOLOGY_ID_RE = re.compile(r"Synology[-_ ]SA[-_ ]([0-9]{2})[:_]([0-9]{1,4})(?![0-9])", re.IGNORECASE)
+SYNOLOGY_URL_RE = re.compile(
+    r"https?://www\.synology\.com/(?:[a-z]{2}-[a-z]{2,6}/)?(?:support/)?security/(?:advisory/)?"
+    r"Synology_SA_([0-9]{2}_[0-9]{1,4})", re.IGNORECASE)
+SYNOLOGY_PAGE_MAX_CHARS = 400_000  # real pages are about 130 000 characters
+SYNOLOGY_MAX_ROWS = 200
+
+# Synology's own severity scale -> the scale of MIN_SEVERITY (used when the advisory gives no CVSS score).
+SYNOLOGY_SEVERITY = {"critical": "CRITICAL", "important": "HIGH", "moderate": "MEDIUM", "low": "LOW"}
+
+# Normalised names of Synology systems, devices and package families.
+SYNOLOGY_PRODUCT_PREFIXES = (
+    "synology", "dsm", "srm", "beestation", "beedrive", "beephotos", "diskstation", "rackstation", "activebackup",
+    "activeprotect", "activeinsight", "apm", "hyperbackup", "surveillancestation", "vsfirmware", "camerafirmware",
+    "mailplus", "skynas", "vs960hd", "vs600hd",
+)
+
+# Names people use -> product name used in the advisories (Synology).
+SYNOLOGY_ALIASES = {
+    "diskstationmanager": "dsm",
+    "synologydsm": "dsm",
+    "synologyroutermanager": "srm",
+    "synologysrm": "srm",
+    "diskstationmanagerdsm": "dsm",
+    "synologyroutermanagersrm": "srm",
+    "beestationosbsm": "beestationos",
+    "beestation": "beestationos",
+    "activeprotectmanager": "apm",
+}
+
+_SYNOLOGY_HOSTED_RE = re.compile(
+    r"^(.+)\s+for\s+(?:DSM(?:\s+Enterprise)?|DSMUC|SRM|APM|BeeStation(?:\s+OS)?)\s+[0-9][0-9.\[\]]*$", re.IGNORECASE)
+# 'DSM 7.2', 'PHP 8.2', 'Node.js v22'; not 'Active Backup for Microsoft 365' (a number that is part of the name).
+_SYNOLOGY_VERSIONED_RE = re.compile(r"^(.+?)\s+(?:v?([0-9]+(?:\.[0-9]+)+)|v([0-9]+))(?:\[[0-9]+\])?$")
+_SYNOLOGY_VERSION = r"v?([0-9]+(?:[.-][0-9]+)+)"
+_SYNOLOGY_FIX_RE = re.compile(
+    r"\bUpgrade\s+to\s+(?:[A-Za-z]+\s+)?" + _SYNOLOGY_VERSION + r"(?:\s+or\s+" + _SYNOLOGY_VERSION + r")?",
+    re.IGNORECASE)
+_SYNOLOGY_SCORE_RE = re.compile(r"CVSS[0-9.]*\s+Base\s+Score\s*:\s*([0-9]{1,2}(?:\.[0-9])?)(?![0-9.])", re.IGNORECASE)
+_SYNOLOGY_VECTOR_RE = re.compile(r"(CVSS:[0-9.]+/[A-Za-z0-9:/]+)")
+
+
+def synology_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Synology one."""
+    return name.startswith(SYNOLOGY_PRODUCT_PREFIXES)
+
+
+def parse_synology_product(name: str) -> tuple[str, str]:
+    """Row name of an advisory -> (product, branch).
+
+    'DSM 7.2.2' -> ('DSM', '7.2.2'); 'Synology Photos for DSM 7.2' -> ('Synology Photos', '') because the
+    version is the one of the system, not of the package; 'Hyper Backup' -> ('Hyper Backup', '').
+    """
+    name = re.sub(r"\s+", " ", name or "").strip()
+    m = _SYNOLOGY_HOSTED_RE.match(name)
+    if m:
+        return m.group(1).strip(), ""
+    m = _SYNOLOGY_VERSIONED_RE.match(name)
+    if m:
+        return m.group(1).strip(), m.group(2) or m.group(3)
+    return name, ""
+
+
+def synology_rows(page: str) -> list[dict]:
+    """Rows of the 'Affected Products' table of an advisory page.
+
+    Each row: name, product, branch, affected (False for 'Not affected'), severity (CRITICAL..LOW or
+    UNKNOWN), fixed (versions of 'Upgrade to X or above', possibly empty: ongoing, will not fix),
+    text (the fix cell).
+    """
+    page = (page or "")[:SYNOLOGY_PAGE_MAX_CHARS]
+    lower = page.lower()
+    # Plain string searches and splits: linear time, even on a malformed page.
+    start = lower.find("<table", max(lower.find("affected products"), 0)) if "affected products" in lower else -1
+    if start < 0:
+        return []
+    end = lower.find("</table", start)
+    table = page[start: end if end > 0 else len(page)]
+    rows = []
+    for chunk in re.split(r"(?i)</tr\s*>", table)[:SYNOLOGY_MAX_ROWS]:
+        cells = []
+        for part in re.split(r"(?i)</td\s*>", chunk)[:-1]:
+            at = part.lower().rfind("<td")
+            if at >= 0:
+                cells.append(_html_to_text(part[at:].partition(">")[2][:2000]))
+        if len(cells) < 3 or not cells[0]:
+            continue
+        label = cells[1].strip().lower()
+        product, branch = parse_synology_product(cells[0])
+        if not norm_product(product):
+            continue
+        fixed = [v for found in _SYNOLOGY_FIX_RE.findall(cells[-1]) for v in found if v]
+        rows.append({"name": cells[0], "product": product, "branch": branch,
+                     "affected": not label.startswith("not affected"),
+                     "severity": SYNOLOGY_SEVERITY.get(label, "UNKNOWN"),
+                     "fixed": list(dict.fromkeys(fixed)), "text": cells[-1]})
+    return rows
+
+
+def _synology_next_branch(version: str) -> str:
+    """'3.1.2-1025' -> '3.2': first version of the branch that follows."""
+    parts = list(_vtuple(version)[:2]) or [0]
+    parts[-1] += 1
+    return ".".join(str(x) for x in parts)
+
+
+def synology_affected(rows: list[dict]) -> tuple[list[str], list[tuple[str, dict]], list[dict]]:
+    """(product names, affected version ranges, fixes) from the rows of synology_rows().
+
+    A row with its own version ('DSM 7.2.2 -> 7.2.2-72806-3') affects that branch below the fix. A package
+    listed per system version ('X for DSM 7.2 -> 3.2.1-1259', 'X for DSM 7.1 -> 3.1.2-1025') does not say
+    which package versions run on which system: a package version is affected when it is below the fix of
+    its own major.minor branch, or below the next fix when its branch has none. Versions older than every
+    listed branch are treated as affected, unless the oldest listed branch is 'Not affected'.
+    No fixed version at all = every version.
+    """
+    products: dict[str, str] = {}
+    affected: list[tuple[str, dict]] = []
+    fixes: list[dict] = []
+
+    def add(key: str, rng: dict) -> None:
+        if (key, rng) not in affected:
+            affected.append((key, rng))
+
+    def add_fix(key: str, name: str, branch: str, fixed: str | None, text: str) -> None:
+        fix = {"product": key, "name": name, "branch": branch, "fixed": fixed, "upcoming": False, "text": text}
+        if fix not in fixes:
+            fixes.append(fix)
+
+    for row in rows:
+        if row["affected"]:
+            products.setdefault(norm_product(row["product"]), row["product"])
+    for key, name in products.items():
+        listed = [r for r in rows if norm_product(r["product"]) == key]
+        mine = [r for r in listed if r["affected"]]
+        versioned = [r for r in mine if r["branch"]]
+        if versioned:
+            # Versions that fall in no listed branch: older than the first one, or between two of them
+            # (DSM 7.0 when 6.2 and 7.1 are listed). Affected when the next listed branch is.
+            ordered = sorted((r for r in listed if r["branch"]), key=lambda r: _vtuple(r["branch"]))
+            previous_end: tuple[int, ...] = ()
+            for row in ordered:
+                branch = _vtuple(row["branch"])
+                if row["affected"] and (not previous_end or _cmp(previous_end, branch) < 0):
+                    gap = {"end_excl": row["branch"]}
+                    if previous_end:
+                        gap["start_incl"] = ".".join(str(x) for x in previous_end)
+                    add(key, gap)
+                following = branch[:-1] + (branch[-1] + 1,)  # first version after this branch: 7.2.1 -> 7.2.2
+                if not previous_end or _cmp(following, previous_end) > 0:
+                    previous_end = following
+        for row in versioned:
+            branch = _vtuple(row["branch"])
+            same = sorted((f for f in row["fixed"] if _vtuple(f)[: len(branch)] == branch), key=_vtuple)
+            chosen = same or sorted(row["fixed"], key=_vtuple)[-1:]
+            if not chosen:
+                add(key, {"prefix": row["branch"]})
+                add_fix(key, name, row["branch"], None, row["text"])
+            for i, fixed in enumerate(chosen):
+                parts = _vtuple(fixed)
+                if i == 0:
+                    add(key, {"start_incl": row["branch"], "end_excl": fixed})
+                elif parts[:3] != _vtuple(chosen[i - 1])[:3]:
+                    # A second fix for another release of the branch: '7.2.1-69057-13 or 7.2.2-72806-10'.
+                    add(key, {"start_incl": ".".join(str(x) for x in parts[:3]), "end_excl": fixed})
+                elif len(parts) > 4:
+                    # Same release, another build line: '1.0.1-101205-1 or 1.0.1-101795-1'. Only the builds
+                    # of that line are below this fix; without an update number the lines cannot be told apart.
+                    add(key, {"start_incl": ".".join(str(x) for x in parts[:-1]), "end_excl": fixed})
+                add_fix(key, name, row["branch"], fixed, row["text"])
+        hosted = [r for r in mine if not r["branch"]]
+        if not hosted:
+            continue
+        by_branch: dict[tuple[int, ...], str] = {}
+        for row in hosted:
+            for fixed in row["fixed"]:
+                branch = _vtuple(fixed)[:2]
+                if branch not in by_branch or _cmp(_vtuple(fixed), _vtuple(by_branch[branch])) > 0:
+                    by_branch[branch] = fixed
+        if not by_branch:
+            add(key, {"all": True})
+            add_fix(key, name, "", None, hosted[0]["text"])
+        previous = ""
+        for branch in sorted(by_branch):
+            fixed = by_branch[branch]
+            add(key, {"start_incl": _synology_next_branch(previous), "end_excl": fixed} if previous
+                else {"end_excl": fixed})
+            add_fix(key, name, ".".join(str(x) for x in branch), fixed,
+                    next(r["text"] for r in hosted if fixed in r["fixed"]))
+            previous = fixed
+    return list(products.values()), affected, fixes
+
+
+def vuln_from_synology(adv_id: str, name: str, link: str, description: str, published: str = "",
+                       page: str | None = None) -> Vuln:
+    """Build a Vuln from one RSS item and, when it could be read, the advisory page (affected products,
+    severity, fixed versions, CVSS). Without the page the Vuln has no severity: it is retried on later runs."""
+    text = re.sub(r"\s+", " ", description or "").strip()
+    v = Vuln(id=adv_id, description=text, published=published, advisory=(adv_id, link), references=[link],
+             source="synology", vendor="synology")
+    listed = synology_rows(page or "")
+    rows = [r for r in listed if r["affected"]]
+    v.products, v.affected, v.fixes = synology_affected(listed)
+    detail = (page or "")[:SYNOLOGY_PAGE_MAX_CHARS]
+    scores = [(_score(m.group(1)), m.end()) for m in _SYNOLOGY_SCORE_RE.finditer(detail)][:2000]
+    if scores:
+        v.score, end = max(scores)
+        vector = _SYNOLOGY_VECTOR_RE.search(detail[end: end + 600])
+        v.cvss_vector = vector.group(1) if vector else ""
+    worst = max((r["severity"] for r in rows), key=lambda x: SEVERITY_ORDER.get(x, 0), default="UNKNOWN")
+    v.severity = severity_from_score(v.score) if v.score else worst
+    v.cves = list(dict.fromkeys(CVE_RE.findall(text) + CVE_RE.findall(detail)))
+    named = [x.strip() for x in re.sub(r"\s*\([^)]*\)", "", name or "").split(",") if x.strip()]
+    if not v.products:
+        v.products = named
+    # The alert title already names the product: keep the advisory name only when it says something else.
+    known = {norm_product(x) for x in v.products}
+    v.title = "" if named and all(norm_product(x) in known for x in named) else (name or "").strip()
+    return v
+
+
+def fetch_synology(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories published in Synology's Product Security Advisory feed during the last `cfg.days_back` days."""
+    now = now or datetime.now(timezone.utc)
+    start = now - timedelta(days=cfg.days_back)
+    r = http_get(session, SYNOLOGY_RSS_URL, sleep=sleep, what="Synology RSS")
+    try:
+        root = ElementTree.fromstring(r.content)
+    except Exception as exc:  # defusedxml raises several exception types
+        raise SourceError(f"Synology RSS is not valid XML: {type(exc).__name__}") from exc
+
+    vulns = []
+    for item in root.findall("./channel/item"):
+        title = (item.findtext("title") or "").strip()
+        try:
+            published = parsedate_to_datetime(item.findtext("pubDate") or "")
+        except (TypeError, ValueError, IndexError, OverflowError):
+            continue
+        if published.tzinfo is None:
+            published = published.replace(tzinfo=timezone.utc)
+        if published < start:
+            continue
+        m = SYNOLOGY_ID_RE.search(title) or SYNOLOGY_ID_RE.search(item.findtext("link") or "")
+        if not m:
+            print(f"[WARN] Synology RSS: item '{_truncate(title, 60)}' has no advisory number, skipped")
+            continue
+        adv_id = f"Synology-SA-{m.group(1)}:{int(m.group(2)):02d}"
+        name = SYNOLOGY_ID_RE.sub("", title, count=1).strip(" -:")
+        # The page address is built from the advisory number, never taken from the feed.
+        link = SYNOLOGY_ADVISORY_URL.format(m.group(1), f"{int(m.group(2)):02d}")
+        page = None
+        try:
+            page = http_get(session, link, attempts=2, sleep=sleep, what=f"Synology {adv_id}").text
+        except SourceError as exc:
+            print(f"[WARN] {exc}, using the RSS text")
+        try:
+            listed = synology_rows(page or "")
+            if listed and not any(r["affected"] for r in listed):
+                print(f"[SKIP] {adv_id}: Synology states that none of its products is affected")
+                continue
+            vuln = vuln_from_synology(adv_id, name, link, item.findtext("description") or "",
+                                      published.strftime("%Y-%m-%d"), page)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] Synology RSS: item '{_truncate(title, 60)}' unusable ({type(exc).__name__}), skipped")
+            continue
+        if page is not None and not vuln.affected:
+            print(f"[WARN] {adv_id}: no affected product could be read from the advisory page")
+        vulns.append(vuln)
+    return vulns
+
+
 # ── Vendors ───────────────────────────────────────────────────────────────────
 @dataclass(frozen=True)
 class Vendor:
@@ -942,6 +1293,21 @@ VENDORS_REGISTRY: dict[str, Vendor] = {
         aliases=UNIFI_ALIASES,
         enrich_nvd=enrich_unifi_nvd,
     ),
+    "synology": Vendor(
+        key="synology",
+        name="Synology",
+        advisory_source="synology",
+        fetch_advisories=fetch_synology,
+        source_name="Synology Security Advisories",
+        advisory_label={"en": "Synology advisory", "fr": "Avis Synology"},
+        nvd_keyword="synology",
+        kev_vendor="Synology",
+        product_hint=synology_product_hint,
+        advisory_url_re=SYNOLOGY_URL_RE,
+        advisory_id="Synology-SA-{}",
+        default_products=(),
+        aliases=SYNOLOGY_ALIASES,
+    ),
 }
 
 
@@ -964,14 +1330,21 @@ def product_owner(name: str) -> str | None:
 
 def products_for(cfg: Config, vendor_key: str) -> list[str]:
     """Watched products of one vendor: its WATCHED_PRODUCTS entries plus the entries that match no
-    vendor; its default products when there are none. An empty list means every product."""
+    vendor; its default products when it has no entry of its own (and the list names another vendor's
+    products, or nothing matches no vendor). An empty list means every product."""
     if not cfg.products:
         return []
-    mine = [p for p in cfg.products if product_owner(p) in (vendor_key, None)]
-    if mine:
-        return mine
+    owners = [product_owner(p) for p in cfg.products]
+    shared = [p for p, owner in zip(cfg.products, owners, strict=True) if owner is None]
+    if vendor_key in owners:
+        return [p for p, owner in zip(cfg.products, owners, strict=True) if owner in (vendor_key, None)]
     vendor = VENDORS_REGISTRY.get(vendor_key)
-    return list(vendor.default_products) if vendor else []
+    defaults = list(vendor.default_products) if vendor else []
+    # The list names products of another vendor and none of this one: its entries that match no vendor
+    # ('Media Server', a Synology package) must not replace this vendor's default products.
+    if defaults and any(owner is not None for owner in owners):
+        return defaults + shared
+    return shared or defaults
 
 
 # ── CVE.org (CVE 5 records) ───────────────────────────────────────────────────
@@ -988,8 +1361,8 @@ def vuln_from_cve5(record: dict, vendor: Vendor | None = None) -> Vuln:
     for metric in cna.get("metrics", []) + [m for adp in containers.get("adp", []) for m in adp.get("metrics", [])]:
         for key in ("cvssV4_0", "cvssV3_1", "cvssV3_0"):
             cvss = metric.get(key)
-            if cvss and float(cvss.get("baseScore", 0.0)) > v.score:
-                v.score = float(cvss["baseScore"])
+            if cvss and _score(cvss.get("baseScore")) > v.score:
+                v.score = _score(cvss.get("baseScore"))
                 v.severity = _severity(v.score, cvss.get("baseSeverity"))
     for aff in cna.get("affected", []):
         product = aff.get("product", "")
@@ -1017,10 +1390,30 @@ def vuln_from_cve5(record: dict, vendor: Vendor | None = None) -> Vuln:
 
 def fetch_cve_record(cve_id: str, session=requests, sleep=None) -> dict | None:
     try:
-        return http_get(session, CVE_ORG_URL.format(cve_id), attempts=2, sleep=sleep, what=f"CVE.org {cve_id}").json()
+        record = http_get(session, CVE_ORG_URL.format(cve_id), attempts=2, sleep=sleep,
+                          what=f"CVE.org {cve_id}").json()
     except (SourceError, ValueError) as exc:
         print(f"[WARN] {exc}")
         return None
+    return record if isinstance(record, dict) else None
+
+
+def vuln_from_kev(cve_id: str, info: dict, session=requests, sleep=None) -> Vuln:
+    """Vuln for a CVE newly added to CISA KEV: details from CVE.org, or the KEV entry alone when the
+    CVE.org record is missing or malformed."""
+    vendor = get_vendor(info.get("vendor", ""))
+    record = fetch_cve_record(cve_id, session=session, sleep=sleep)
+    v = None
+    if record:
+        try:
+            v = vuln_from_cve5(record, vendor)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] CVE.org record of {cve_id} unusable ({type(exc).__name__}), using the KEV entry")
+    if v is None or v.id != cve_id:
+        v = Vuln(id=cve_id, cves=[cve_id], title=info.get("name") or "", description=info.get("description") or "",
+                 vendor=vendor.key)
+    v.kev, v.source = info, "cisa-kev"
+    return v
 
 
 # ── CISA KEV ──────────────────────────────────────────────────────────────────
@@ -1033,17 +1426,26 @@ def fetch_kev(session=requests, sleep=None, vendors: list[str] | None = None) ->
     except (SourceError, ValueError) as exc:
         print(f"[WARN] {exc}")
         return None
+    entries = data.get("vulnerabilities") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        print("[WARN] CISA KEV: unexpected format, catalog ignored for this run")
+        return None
+
+    def text(value) -> str:
+        return value if isinstance(value, str) else ""
+
     return {
         v["cveID"]: {
-            "added": v.get("dateAdded"),
-            "due": v.get("dueDate"),
-            "name": v.get("vulnerabilityName"),
-            "description": v.get("shortDescription", ""),
-            "ransomware": v.get("knownRansomwareCampaignUse"),
+            "added": text(v.get("dateAdded")),
+            "due": text(v.get("dueDate")),
+            "name": text(v.get("vulnerabilityName")),
+            "description": text(v.get("shortDescription")),
+            "ransomware": text(v.get("knownRansomwareCampaignUse")),
             "vendor": wanted[str(v.get("vendorProject", "")).lower()],
         }
-        for v in data.get("vulnerabilities", [])
-        if str(v.get("vendorProject", "")).lower() in wanted and v.get("cveID")
+        for v in entries
+        if isinstance(v, dict) and str(v.get("vendorProject", "")).lower() in wanted
+        and isinstance(v.get("cveID"), str) and v["cveID"]
     }
 
 
@@ -1070,9 +1472,14 @@ def fetch_nvd_cves(cfg: Config, vendor: Vendor, now: datetime | None = None, ses
             data = r.json()
         except ValueError as exc:
             raise SourceError("NVD returned invalid JSON") from exc
-        page = data.get("vulnerabilities", [])
+        page = data.get("vulnerabilities") if isinstance(data, dict) else None
+        if not isinstance(page, list):
+            raise SourceError("NVD returned an unexpected format")
         results.extend(page)
-        total = int(data.get("totalResults", len(results)))
+        try:
+            total = int(data.get("totalResults", len(results)))
+        except (TypeError, ValueError):
+            total = len(results)
         start_index += len(page)
         if not page or start_index >= total:
             return results
@@ -1093,14 +1500,14 @@ def parse_severity(cve_item: dict) -> tuple[str, float]:
             continue
         entry = next((m for m in entries if m.get("type") == "Primary"), entries[0])
         cvss = entry.get("cvssData", {})
-        score = float(cvss.get("baseScore", 0.0))
+        score = _score(cvss.get("baseScore"))
         return _severity(score, cvss.get("baseSeverity") or entry.get("baseSeverity")), score
     return "UNKNOWN", 0.0
 
 
 def cpe_matches(cve_item: dict) -> list[dict]:
     """Every cpeMatch entry of an NVD 2.0 item (configurations[].nodes[].cpeMatch[])."""
-    out = []
+    out: list[dict] = []
     for config in cve_item.get("cve", {}).get("configurations", []):
         for node in config.get("nodes", []):
             out.extend(m for m in node.get("cpeMatch", []) if m.get("criteria"))
@@ -1160,8 +1567,13 @@ def collect(cfg: Config, now: datetime | None = None, session=requests, sleep=No
     attempts = 0
     errors = []
 
-    def add(v: Vuln) -> None:
-        if v.cves and all(c in covered for c in v.cves):
+    def add(v: Vuln, official: bool = False) -> None:
+        # A vendor may publish several advisories for the same CVEs (one per product): keep each of them.
+        # An NVD item is dropped when its CVE is already covered.
+        if official:
+            if any(x.id == v.id for x in vulns):
+                return
+        elif v.cves and all(c in covered for c in v.cves):
             return
         covered.update(v.cves)
         vulns.append(v)
@@ -1181,7 +1593,7 @@ def collect(cfg: Config, now: datetime | None = None, session=requests, sleep=No
                       f"in the last {cfg.days_back} day(s).")
                 for v in found:
                     v.vendor, v.source = vendor.key, v.source or vendor.advisory_source
-                    add(v)
+                    add(v, official=True)
             except SourceError as exc:
                 failed(vendor, exc)
                 if "nvd" not in sources:
@@ -1193,7 +1605,10 @@ def collect(cfg: Config, now: datetime | None = None, session=requests, sleep=No
                 items = fetch_nvd_cves(cfg, vendor, now=now, session=session, sleep=sleep)
                 print(f"[{vendor.name}] NVD: {len(items)} CVE(s) updated in the last {cfg.days_back} day(s).")
                 for item in items:
-                    add(vuln_from_nvd(item, vendor))
+                    try:
+                        add(vuln_from_nvd(item, vendor))
+                    except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+                        print(f"[WARN] [{vendor.name}] NVD item unusable ({type(exc).__name__}), skipped")
             except SourceError as exc:
                 failed(vendor, exc)
     if errors and len(errors) >= attempts:
@@ -1216,24 +1631,24 @@ def should_notify(severity: str, cfg: Config) -> bool:
     return SEVERITY_ORDER[severity] >= SEVERITY_ORDER[cfg.min_severity]
 
 
-def fetch_epss(cve_ids: list[str], session=requests) -> dict[str, tuple[float, float]]:
+def fetch_epss(cve_ids: list[str], session=requests, sleep=None) -> dict[str, tuple[float, float]]:
     """{cve_id: (EPSS probability, percentile)} from FIRST. Never raises: EPSS is optional."""
     out: dict[str, tuple[float, float]] = {}
     for i in range(0, len(cve_ids), EPSS_BATCH):
         batch = cve_ids[i:i + EPSS_BATCH]
         try:
-            r = session.get(EPSS_URL, params={"cve": ",".join(batch)},
-                            headers={"User-Agent": USER_AGENT}, timeout=20)
-            r.raise_for_status()
+            r = http_get(session, EPSS_URL, params={"cve": ",".join(batch)}, attempts=2, sleep=sleep, what="EPSS")
             for row in r.json().get("data", []):
                 out[row["cve"]] = (float(row["epss"]), float(row["percentile"]))
-        except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+        except SourceError as exc:
+            print(f"[WARN] {exc}")
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
             print(f"[WARN] EPSS lookup failed: {type(exc).__name__}")
     return out
 
 
 # ── Alerts ────────────────────────────────────────────────────────────────────
-TEXTS = {
+TEXTS: dict[str, dict[str, Any]] = {
     "en": {
         "sev": {"CRITICAL": "CRITICAL", "HIGH": "HIGH", "MEDIUM": "MEDIUM", "LOW": "LOW", "UNKNOWN": "NOT SCORED"},
         "exploited": "ACTIVELY EXPLOITED (CISA KEV)",
@@ -1285,6 +1700,7 @@ TEXTS = {
     },
 }
 
+FOOTER = "{} Security Monitor"  # alert signature, with the vendor(s) of the advisory: 'Synology Security Monitor'
 SOURCE_NAMES = {"nvd": "NVD", "cisa-kev": "CISA KEV", "cve.org": "CVE.org"}  # + each vendor's source_name
 
 
@@ -1320,7 +1736,8 @@ def advice(vuln: Vuln, installed: dict[str, str] | None = None, lang: str = "en"
         name = _display_name(vuln, product)
         same_branch = [f for f in mine if _vtuple(version)[: len(_vtuple(f["branch"]))] == _vtuple(f["branch"])]
         if same_branch:
-            f = same_branch[0]
+            above = [x for x in same_branch if x["fixed"] and _cmp(_vtuple(x["fixed"]), _vtuple(version)) > 0]
+            f = min(above, key=lambda x: _vtuple(x["fixed"])) if above else same_branch[0]
             if f["fixed"] and not f["upcoming"]:
                 return t["upgrade"].format(name=name, installed=version, fixed=f["fixed"])
             if f["fixed"]:
@@ -1399,7 +1816,7 @@ def build_alert(vuln: Vuln, epss: tuple[float, float] | None = None, version: st
         "description": _truncate("\n\n".join(x for x in (banner, desc, what) if x), 4096),
         "color": 0x8B0000 if vuln.kev else SEVERITY_COLOR.get(vuln.severity, 0x808080),
         "fields": fields,
-        "footer": {"text": "Fortinet Security Monitor"},
+        "footer": {"text": FOOTER.format(vendor.name)},
         "timestamp": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
 
@@ -1447,15 +1864,17 @@ def build_digest(items: list[tuple[Vuln, str]], lang: str = "en", now: datetime 
         "title": title,
         "description": _truncate("\n".join(lines), 4096),
         "color": SEVERITY_COLOR.get(worst, 0x808080),
-        "footer": {"text": "Fortinet Security Monitor"},
+        "footer": {"text": FOOTER.format(vendor_names(vendors) if vendors else get_vendor("").name)},
         "timestamp": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     return Alert(title=title, body="\n".join(lines), embed=embed)
 
 
-def post_discord(cfg: Config, payload: dict, session=requests, sleep=time.sleep) -> None:
-    """Post to the webhook, retrying on rate limits (HTTP 429). Errors never include the webhook URL."""
-    for _attempt in range(DISCORD_MAX_RETRIES + 1):
+def post_discord(cfg: Config, payload: dict, session=requests, sleep=None) -> None:
+    """Post to the webhook, retrying on rate limits (HTTP 429) and server errors (HTTP 5xx).
+    Errors never include the webhook URL."""
+    sleep = sleep or time.sleep
+    for attempt in range(DISCORD_MAX_RETRIES + 1):
         try:
             r = session.post(cfg.webhook_url, json=payload, timeout=10)
         except requests.RequestException as exc:
@@ -1463,9 +1882,12 @@ def post_discord(cfg: Config, payload: dict, session=requests, sleep=time.sleep)
         if r.status_code == 429:
             try:
                 wait = float(r.json().get("retry_after", 1.0))
-            except ValueError:
+            except (ValueError, TypeError, AttributeError):
                 wait = 1.0
-            sleep(min(wait, 30.0))
+            sleep(min(max(wait, 0.0), 30.0))
+            continue
+        if r.status_code in DISCORD_RETRY_STATUS and attempt < DISCORD_MAX_RETRIES:
+            sleep(2.0 * (attempt + 1))
             continue
         if r.status_code >= 400:
             raise requests.HTTPError(f"Discord returned HTTP {r.status_code}")
@@ -1505,18 +1927,55 @@ def post_callmebot(cfg: Config, alert: Alert, session=requests) -> None:
         raise requests.HTTPError("CallMeBot refused the message (check the phone number and API key)")
 
 
-def send_alert(cfg: Config, alert: Alert, session=requests) -> None:
-    """Send an alert to every configured channel. Raises requests.RequestException on failure."""
+CHANNELS = ("discord", "apprise", "whatsapp")
+
+
+class DeliveryError(requests.RequestException):
+    """Raised by send_alert when at least one channel failed.
+
+    `delivered` and `failed` list the channel names, so that the caller can retry the failed ones
+    only and never send the same alert twice to a channel that already received it.
+    """
+
+    def __init__(self, message: str, delivered: list[str], failed: list[str]):
+        super().__init__(message)
+        self.delivered = delivered
+        self.failed = failed
+
+
+def configured_channels(cfg: Config) -> list[str]:
+    """Names of the channels the configuration enables, in sending order."""
+    enabled = {"discord": cfg.webhook_url, "apprise": cfg.notify_urls, "whatsapp": cfg.callmebot_phone}
+    return [name for name in CHANNELS if enabled[name]]
+
+
+def send_alert(cfg: Config, alert: Alert, session=requests, only: list[str] | None = None) -> None:
+    """Send an alert to every configured channel, or to the channels of `only` that are configured.
+
+    Every channel is tried even when another one fails. Raises DeliveryError (a
+    requests.RequestException) when at least one channel failed.
+    """
     if cfg.dry_run:
         print("[DRY RUN] " + json.dumps({"title": alert.title, "body": alert.body})[:600])
         return
-    if cfg.webhook_url:
-        payload = {"embeds": [alert.embed]} if alert.embed else {"content": alert.title}
-        post_discord(cfg, payload, session=session)
-    if cfg.notify_urls:
-        post_apprise(cfg, alert)
-    if cfg.callmebot_phone:
-        post_callmebot(cfg, alert, session=session)
+    delivered, failed, messages = [], [], []
+    for channel in configured_channels(cfg):
+        if only is not None and channel not in only:
+            continue
+        try:
+            if channel == "discord":
+                payload = {"embeds": [alert.embed]} if alert.embed else {"content": alert.title}
+                post_discord(cfg, payload, session=session)
+            elif channel == "apprise":
+                post_apprise(cfg, alert)
+            else:
+                post_callmebot(cfg, alert, session=session)
+            delivered.append(channel)
+        except requests.RequestException as exc:
+            failed.append(channel)
+            messages.append(str(exc))
+    if failed:
+        raise DeliveryError("; ".join(messages), delivered, failed)
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -1540,24 +1999,32 @@ def run(cfg: Config, session=requests, now: datetime | None = None) -> int:
         covered = {c for v in vulns for c in v.cves}
         for cve_id, info in sorted(kev.items()):
             if (info.get("added") or "") >= window_start and cve_id not in covered:
-                record = fetch_cve_record(cve_id, session=session)
-                v = vuln_from_cve5(record, get_vendor(info["vendor"])) if record else Vuln(
-                    id=cve_id, cves=[cve_id], title=info.get("name") or "", description=info.get("description", ""),
-                    vendor=info["vendor"])
-                v.kev, v.source = info, "cisa-kev"
-                vulns.append(v)
+                vulns.append(vuln_from_kev(cve_id, info, session=session))
 
-    to_send: list[tuple[Vuln, str, bool]] = []  # (vuln, version status, kev update)
+    # (vuln, version status, kev update, channels to send to: None = every configured channel)
+    to_send: list[tuple[Vuln, str, bool, list[str] | None]] = []
     skipped = 0
+    channels = configured_channels(cfg)
     for v in vulns:
         known = [k for k in v.keys if k in seen]
+        if known and v.id not in seen and v.source == get_vendor(v.vendor).advisory_source and all(
+                seen[k].get("via") not in (None, v.id) and not CVE_RE.fullmatch(seen[k]["via"]) for k in known):
+            known = []  # its CVEs were announced by another advisory of the vendor: this one is new
         if known:
             if v.kev and not any(seen[k].get("kev") for k in known):
                 if (v.kev.get("added") or "") >= window_start:
-                    to_send.append((v, version_status(v, cfg.installed_versions), True))
+                    to_send.append((v, version_status(v, cfg.installed_versions), True, None))
                     continue
                 for k in known:  # added to KEV long ago: just remember it
                     seen[k]["kev"] = True
+            # Channels that failed on an earlier run while another one delivered: retry those only.
+            # Read from the advisory's own entry: a CVE it shares with another advisory may carry that
+            # other advisory's failed channels, which already received this one.
+            own = [v.id] if v.id in seen else known
+            pending = [c for c in channels if any(c in (seen[k].get("pending") or []) for k in own)]
+            if pending and not cfg.dry_run:
+                to_send.append((v, version_status(v, cfg.installed_versions), False, pending))
+                continue
             skipped += 1
             continue
         if not is_watched(v, products_for(cfg, v.vendor)):
@@ -1573,49 +2040,81 @@ def run(cfg: Config, session=requests, now: datetime | None = None) -> int:
             print(f"[SKIP] {v.id}: installed version not affected")
             skipped += 1
             continue
-        to_send.append((v, version, False))
+        to_send.append((v, version, False, None))
 
-    all_cves = list(dict.fromkeys(c for v, _, _ in to_send for c in v.cves))
+    all_cves = list(dict.fromkeys(c for v, *_ in to_send for c in v.cves))
     epss = fetch_epss(all_cves, session=session) if cfg.epss and all_cves else {}
 
     new_count = errors = 0
     today = now.strftime("%Y-%m-%d")
 
-    def remember(v: Vuln) -> None:
+    def remember(v: Vuln, failed: list[str]) -> None:
         for k in v.keys:
-            seen.setdefault(k, {"notified": today})["kev"] = bool(v.kev)
+            entry = seen.setdefault(k, {"notified": today})
+            entry.setdefault("via", v.id)  # the advisory (or CVE) that announced this ID first
+            entry["kev"] = bool(v.kev)
+            if failed:
+                entry["pending"] = list(failed)
+            else:
+                entry.pop("pending", None)
+
+    def deliver(alert: Alert, covered: list[Vuln], only: list[str] | None, label: str) -> bool:
+        """Send one message and record its advisories. True if at least one channel received it.
+
+        When some channels fail and others deliver, the advisories are remembered with the failed
+        channels as 'pending': the next run retries those only, so no channel gets a duplicate.
+        """
+        nonlocal errors
+        failed: list[str] = []
+        try:
+            send_alert(cfg, alert, session=session, only=only)
+        except DeliveryError as exc:
+            print(f"[ERROR] {label}: {exc}")
+            errors += 1
+            if not exc.delivered:
+                return False
+            failed = exc.failed
+            print(f"[WARN] {label}: delivered to {', '.join(exc.delivered)}; "
+                  f"{', '.join(failed)} will be retried on the next run")
+        except requests.RequestException as exc:
+            print(f"[ERROR] {label}: {exc}")
+            errors += 1
+            return False
+        for v in covered:
+            remember(v, failed)
+        return True
 
     # Many advisories at once (Fortinet's monthly release): one summary message,
     # but exploited (KEV) ones always get their own alert.
-    batch = [(v, version) for v, version, kev_update in to_send if not v.kev and not kev_update]
-    if cfg.digest_threshold and len(batch) > cfg.digest_threshold:
-        to_send = [x for x in to_send if x[0].kev or x[2]]
+    batches: dict[tuple[str, ...] | None, list[tuple[Vuln, str]]] = {}
+    for v, version, kev_update, only in to_send:
+        if not v.kev and not kev_update:
+            batches.setdefault(tuple(only) if only else None, []).append((v, version))
+    for key, batch in batches.items():
+        if not cfg.digest_threshold or len(batch) <= cfg.digest_threshold:
+            continue
+        in_digest = {id(v) for v, _ in batch}
+        to_send = [x for x in to_send if id(x[0]) not in in_digest]
         digest = build_digest(batch, lang=cfg.language, now=now, installed=cfg.installed_versions)
-        try:
-            send_alert(cfg, digest, session=session)
-            for v, _ in batch:
-                remember(v)
+        if deliver(digest, [v for v, _ in batch], list(key) if key else None, "summary message"):
             new_count += len(batch)
             print(f"[OK] Summary message for {len(batch)} advisories")
-        except requests.RequestException as exc:
-            print(f"[ERROR] summary message: {exc}")
-            errors += 1
 
-    for v, version, kev_update in to_send:
+    for v, version, kev_update, only in to_send:
         scores = [epss[c] for c in v.cves if c in epss]
         alert = build_alert(v, max(scores) if scores else None, version, kev_update, now=now,
                             lang=cfg.language, installed=cfg.installed_versions)
-        try:
-            send_alert(cfg, alert, session=session)
-        except requests.RequestException as exc:
-            print(f"[ERROR] notification for {v.id}: {exc}")
-            errors += 1
+        if not deliver(alert, [v], only, f"notification for {v.id}"):
             continue
-        remember(v)
         new_count += 1
-        print(f"[OK] Notified {v.id}{' (now in KEV)' if kev_update else ''}")
+        print(f"[OK] Notified {v.id}{' (now in KEV)' if kev_update else ''}"
+              f"{' (retry: ' + ', '.join(only) + ')' if only else ''}")
         time.sleep(0 if cfg.dry_run else 1)
 
+    removed = prune_seen(seen, cfg.seen_retention_days, now)
+    if removed:
+        print(f"[INFO] {removed} ID(s) notified more than {cfg.seen_retention_days} days ago removed "
+              f"from {cfg.seen_file}")
     save_seen(cfg.seen_file, seen)
     print(f"\nSummary: {new_count} notified, {skipped} skipped, {errors} error(s).")
 
@@ -1630,14 +2129,61 @@ def run(cfg: Config, session=requests, now: datetime | None = None) -> int:
     return 1 if errors else 0
 
 
-def main() -> int:
+def describe_config(cfg: Config) -> str:
+    """Summary of the effective configuration for --check. Never includes a secret (webhook, URLs,
+    phone number, keys)."""
+    channels = {"discord": "Discord", "apprise": f"Apprise ({len(cfg.notify_urls)} URL(s))",
+                "whatsapp": "WhatsApp (CallMeBot)"}
+    names = [channels[c] for c in configured_channels(cfg)]
+    lines = [
+        f"Vendors: {vendor_names(cfg.vendors)}",
+        f"Sources: {', '.join(dict.fromkeys(SOURCE_ALIASES.get(s, s) for s in cfg.sources))}",
+    ]
+    for key in cfg.vendors:
+        products = products_for(cfg, key)
+        lines.append(f"Watched products ({VENDORS_REGISTRY[key].name}): {', '.join(products) or 'all'}")
+    installed = ", ".join(f"{name} {version}" for name, version in cfg.installed_versions.items())
+    lines += [
+        f"Installed versions: {installed or 'none (no version filter)'}",
+        f"Minimum severity: {cfg.min_severity} (known exploited vulnerabilities are always notified)",
+        f"Look-back window: {cfg.days_back} day(s)",
+        f"Channels: {', '.join(names) or 'none'}" + (" [DRY_RUN: nothing is sent]" if cfg.dry_run else ""),
+        f"Alert language: {cfg.language}",
+        f"Summary message above: {cfg.digest_threshold or 'never'}",
+        f"NVD API key: {'set' if cfg.nvd_api_key else 'not set'}",
+        f"State file: {cfg.seen_file} (IDs kept "
+        f"{str(cfg.seen_retention_days) + ' days' if cfg.seen_retention_days else 'forever'})",
+        f"Mode: {'one scan' if not cfg.interval_minutes else f'one scan every {cfg.interval_minutes} minute(s)'}",
+    ]
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="security-monitor",
+        description="Watches the security advisories of Fortinet, Ubiquiti UniFi and Synology and sends "
+                    "alerts. Settings are environment variables, see .env.example.")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("--check", action="store_true",
+                        help="validate the configuration, print a summary without secrets and exit "
+                             "(0 = valid, 2 = invalid); nothing is fetched or sent")
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     try:
         cfg = Config.from_env()
+        if args.check:
+            print(describe_config(cfg))
+            print("[OK] Configuration is valid.")
+            return 0
         if not cfg.interval_minutes:
             return run(cfg)
         print(f"[LOOP] Scanning every {cfg.interval_minutes} minute(s). Stop with Ctrl+C.")
         while True:
-            run(cfg)
+            try:
+                run(cfg)
+            except Exception as exc:  # one bad scan must not stop the loop (Docker); the message may hold a URL
+                print(f"[ERROR] scan stopped by an unexpected error ({type(exc).__name__}); "
+                      f"next scan in {cfg.interval_minutes} minute(s)")
+                traceback.print_tb(exc.__traceback__, file=sys.stdout)
             time.sleep(cfg.interval_minutes * 60)
     except ConfigError as exc:
         print(f"[CONFIG] {exc}")

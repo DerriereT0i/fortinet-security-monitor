@@ -8,12 +8,15 @@ instead. You should get a first answer within 7 days.
 
 Only the latest version on the `main` branch is supported.
 
-## Vulnerabilities in Fortinet products
+## Vulnerabilities in the products it watches
 
-This project is not affiliated with Fortinet. It only relays public information: Fortinet's own
-FortiGuard PSIRT advisories (RSS feed and CSAF files) as its main source, the NVD as a fallback, the CISA KEV
-catalog, CVE.org records and FIRST EPSS scores.
-Report vulnerabilities in Fortinet products to Fortinet's PSIRT: <https://www.fortiguard.com/psirt>.
+This project is not affiliated with Fortinet, Ubiquiti or Synology. It only relays public information: each
+vendor's own security advisories as its main source, the NVD as a fallback, the CISA KEV catalog, CVE.org records
+and FIRST EPSS scores.
+Report a vulnerability in a product to its vendor. Their security pages:
+[Fortinet PSIRT](https://www.fortiguard.com/psirt),
+[Ubiquiti security bulletins](https://community.ui.com/releases?tags=security),
+[Synology security advisories](https://www.synology.com/security/advisory).
 
 ## Keeping your secrets safe
 

@@ -1,5 +1,5 @@
-title: Fortinet Security Monitor
-description: Alerts for new Fortinet vulnerabilities, on Discord, WhatsApp, Telegram, ntfy, e-mail and more.
+title: Security Monitor
+description: Alerts for new Fortinet, Ubiquiti UniFi and Synology vulnerabilities, on Discord, WhatsApp, Telegram, ntfy, e-mail and more.
 markdown: kramdown
 kramdown:
   input: GFM

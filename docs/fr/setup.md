@@ -2,7 +2,7 @@
 layout: default
 lang: fr
 title: Guide d'installation
-description: Installer Fortinet Security Monitor pas à pas (GitHub Actions, Docker ou Python) et le brancher sur chaque messagerie.
+description: Installer Security Monitor pas à pas (GitHub Actions, Docker ou Python) et le brancher sur chaque messagerie.
 ---
 
 # Guide d'installation
@@ -19,9 +19,9 @@ Vous préférez remplir un formulaire ? Le [configurateur](../configurator.html)
 
 Deux fois par jour (ou à l'intervalle choisi), le bot :
 
-1. lit **les avis de sécurité de Fortinet** (flux PSIRT de FortiGuard et ses fichiers CSAF lisibles par machine)
-   et, si vous l'ajoutez, **les bulletins de sécurité d'Ubiquiti** pour UniFi ; si un flux ne répond pas, il passe
-   par la base NVD ;
+1. lit **les avis de sécurité des éditeurs que vous avez choisis** : Fortinet (flux PSIRT de FortiGuard et ses
+   fichiers CSAF lisibles par machine), Ubiquiti (bulletins de sécurité pour UniFi) et Synology (avis de sécurité) ;
+   si un flux ne répond pas, il passe par la base NVD ;
 2. ne garde que les avis qui concernent **vos produits**, **vos versions** et la **sévérité** choisie ;
 3. ajoute deux indicateurs : **vulnérabilité exploitée** (catalogue KEV de la CISA) et **EPSS**, la probabilité d'exploitation dans les 30 jours ;
 4. envoie **un message par nouvel avis** sur vos applications, et s'en souvient pour ne jamais l'envoyer deux fois ;
@@ -47,7 +47,7 @@ Par défaut, il ne dit rien quand il n'y a rien de nouveau.
 4. Allez dans **Settings → Secrets and variables → Actions**.
    - Onglet **Secrets** : les valeurs privées (adresses de webhook, jetons, numéros de téléphone). Voir la [section 4](#4-brancher-votre-messagerie).
    - Onglet **Variables** : les réglages (produits, versions, sévérité). Voir la [section 3](#3-choisir-ce-que-vous-surveillez).
-5. Revenez dans **Actions**, choisissez **Fortinet CVE monitor** → **Run workflow**. Ouvrez l'exécution pour lire son journal.
+5. Revenez dans **Actions**, choisissez **Security advisory monitor** → **Run workflow**. Ouvrez l'exécution pour lire son journal.
 6. C'est prêt : le workflow tourne chaque jour à 06:00 et 11:00 UTC (GitHub peut le lancer avec quelques minutes de retard).
 
 > Un secret n'est plus jamais affiché une fois enregistré, et GitHub le masque dans les journaux.
@@ -67,9 +67,9 @@ Changez l'intervalle avec `INTERVAL_MINUTES` dans `docker-compose.yml`.
 ### C. Python
 
 ```bash
-pip install "fortinet-security-monitor[apprise] @ git+https://github.com/DerriereT0i/fortinet-security-monitor"
+pip install "security-monitor[apprise] @ git+https://github.com/DerriereT0i/fortinet-security-monitor"
 export DISCORD_WEBHOOK="https://discord.com/api/webhooks/..."   # ou une autre messagerie, voir section 4
-fortinet-monitor
+security-monitor
 ```
 
 Sous Windows PowerShell, écrivez `$env:DISCORD_WEBHOOK="..."` au lieu de `export`.
@@ -80,12 +80,13 @@ Créez ces réglages comme **Variables** sur GitHub, ou dans votre fichier `.env
 
 | Réglage | Exemple | Effet |
 |---|---|---|
-| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez : `fortinet` (par défaut), `unifi`, ou les deux. |
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet et tous les produits UniFi. Chaque nom compte pour son propre éditeur. |
+| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez, séparés par des virgules : `fortinet` (par défaut), `unifi`, `synology`. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet et tous les produits UniFi et Synology. Chaque nom compte pour son propre éditeur. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Vos versions. Un avis qui ne les touche pas est ignoré. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` ou `CRITICAL`. Les vulnérabilités exploitées (KEV) sont toujours envoyées. |
 | `ALERT_LANGUAGE` | `fr` | Langue des alertes : `en` (par défaut) ou `fr`. |
 | `DIGEST_THRESHOLD` | `5` | Au-delà de ce nombre de nouveaux avis d'un coup, un seul message récapitulatif (`0` = jamais). |
+| `SEEN_RETENTION_DAYS` | `365` | Les identifiants notifiés depuis plus de ce nombre de jours sont oubliés, pour que le fichier mémoire reste petit (`0` = tout garder ; doit être supérieur à `DAYS_BACK`). |
 | `SEND_OK_MESSAGE` | `false` | `true` ajoute un message « scan OK » quand il n'y a rien de nouveau (signe de vie). |
 
 Chaque alerte indique **que faire** : si votre version est renseignée, elle donne la version corrigée exacte
@@ -100,6 +101,13 @@ Cloud Gateway, Cloud Key…), écrivez son modèle et sa version d'**UniFi OS**,
 Updates* : par exemple `UDM-Pro=5.1.20` ou `UCG-Max=5.1.20`. Pour une application, écrivez son nom comme dans les bulletins :
 `UniFi Network Application=9.0.114` (`UniFi Network=9.0.114` est aussi accepté), `UniFi Protect Application=7.1.87`…
 Les bulletins qui ne citent qu'une famille (« Dream Machines », « Cloud Gateways ») concernent aussi les modèles de cette famille.
+
+**Synology.** Ajoutez `synology` à `VENDORS` (par exemple `VENDORS=fortinet,synology`). Pour le système, écrivez la
+version complète affichée dans *Panneau de configuration → Centre d'infos*, avec le numéro de mise à jour après un
+tiret : « DSM 7.2.2-72806 Update 3 » s'écrit `DSM=7.2.2-72806-3` (même principe pour `SRM` et `BeeStation OS`). Pour
+un paquet, écrivez son nom comme dans les avis et la version affichée dans le *Centre de paquets* :
+`Hyper Backup=4.1.0-3718`, `Synology Photos=1.7.1-10015`…
+Les avis où Synology indique qu'aucun de ses produits n'est touché ne sont pas envoyés.
 
 > Si un avis ne donne aucune information de version, il est quand même envoyé (mieux vaut un message de trop qu'une faille manquée).
 
@@ -182,9 +190,11 @@ Pushover, Gotify, Matrix, Mattermost, Rocket.Chat, SMS par Twilio et une centain
 ## 5. Tester votre installation
 
 - **Sur GitHub** : ajoutez la variable `SEND_OK_MESSAGE` = `true`, lancez le workflow à la main (*Actions → Run workflow*).
-  Vous devez recevoir « Fortinet scan OK » (ou de vraies alertes). Remettez ensuite `false` ou supprimez la variable.
+  Vous devez recevoir un message « scan OK » (ou de vraies alertes). Remettez ensuite `false` ou supprimez la variable.
 - **En local, sans rien envoyer** :
-  `DRY_RUN=true DAYS_BACK=30 SEEN_FILE=/tmp/seen.json fortinet-monitor` affiche les alertes qui seraient envoyées.
+  `DRY_RUN=true DAYS_BACK=30 SEEN_FILE=/tmp/seen.json security-monitor` affiche les alertes qui seraient envoyées.
+- **Vérifier seulement vos réglages** : `security-monitor --check` (avec Docker : `docker compose run --rm security-monitor --check`)
+  affiche la configuration comprise par le bot, sans aucun secret, et dit si elle est valide. Rien n'est lu ni envoyé.
 
 ## 6. En cas de problème
 

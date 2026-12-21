@@ -1,4 +1,4 @@
-name: Fortinet CVE monitor
+name: Security advisory monitor
 
 on:
   schedule:
@@ -61,6 +61,7 @@ jobs:
           SEND_OK_MESSAGE: ${{ vars.SEND_OK_MESSAGE }}
           ALERT_LANGUAGE: ${{ vars.ALERT_LANGUAGE }}
           DIGEST_THRESHOLD: ${{ vars.DIGEST_THRESHOLD }}
+          SEEN_RETENTION_DAYS: ${{ vars.SEEN_RETENTION_DAYS }}
         run: python monitor.py
 
       - name: Save bot state

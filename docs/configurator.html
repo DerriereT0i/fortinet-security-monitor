@@ -3,287 +3,538 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Configurator · Fortinet Security Monitor</title>
-<meta name="description" content="Build the settings of Fortinet Security Monitor in your browser. Works offline; nothing you type is stored or sent.">
+<title>Configurator · Security Monitor</title>
+<meta name="description" content="Build the settings of Security Monitor in your browser. Works offline; nothing you type is stored or sent.">
+<script>
+// Theme before the first paint: the choice made with the button, otherwise the system setting.
+(function () {
+  var stored = null;
+  try { stored = localStorage.getItem("fsm-theme"); } catch (e) { /* storage unavailable */ }
+  var dark = stored ? stored === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+})();
+</script>
 <style>
 :root {
-  --bg: #ffffff; --fg: #1d232a; --muted: #5a6470; --accent: #c8102e; --line: #d9dde2;
-  --panel: #f6f7f9; --ok: #1f7a3a; --err: #b3261e; --code-bg: #f1f3f5;
+  --bg: #f5f6f8; --surface: #ffffff; --surface-2: #f1f3f5; --fg: #1d232a; --muted: #5a6470;
+  --accent: #4338ca; --accent-soft: #eef0ff; --on-accent: #ffffff;
+  --line: #dfe3e8; --line-strong: #b4bcc5;
+  --ok: #1f7a3a; --ok-soft: #e4f3e8; --warn: #855600; --warn-soft: #fff3d6; --err: #b3261e;
+  --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 6px 16px rgba(16, 24, 40, .05);
+  --radius: 12px;
+  color-scheme: light;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #14181d; --fg: #e6e9ed; --muted: #9aa4af; --accent: #ff5a6e; --line: #313942;
-          --panel: #1b2027; --ok: #5cc27b; --err: #ff7b72; --code-bg: #1d232a; }
+:root[data-theme="dark"] {
+  --bg: #0f1317; --surface: #171c22; --surface-2: #1f262e; --fg: #e6e9ed; --muted: #9aa4af;
+  --accent: #a5b4fc; --accent-soft: #23264a; --on-accent: #14162e;
+  --line: #2b323a; --line-strong: #4a5560;
+  --ok: #5cc27b; --ok-soft: #16301f; --warn: #e0a63a; --warn-soft: #33270f; --err: #ff7b72;
+  --shadow: 0 0 0 1px var(--line);
+  color-scheme: dark;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--fg); line-height: 1.5; font-size: 16px; }
-header { display: flex; flex-wrap: wrap; gap: .5rem 1rem; justify-content: space-between; align-items: center;
-         padding: .9rem 1rem; border-bottom: 1px solid var(--line); }
-header a { color: var(--accent); }
-main { max-width: 60rem; margin: 0 auto; padding: 1rem 1rem 4rem; }
-h1 { font-size: 1.8rem; margin: .5rem 0; }
-h2 { font-size: 1.25rem; margin: 0 0 .6rem; }
-fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 1rem; margin: 1.2rem 0; background: var(--panel); }
-legend { font-weight: 700; padding: 0 .4rem; }
-label { display: block; margin: .5rem 0 .2rem; font-weight: 600; }
-.inline { display: inline-flex; align-items: center; gap: .4rem; font-weight: 400; margin: .25rem 1rem .25rem 0; }
+a { color: var(--accent); }
+h1 { font-size: 1.75rem; line-height: 1.2; margin: 0 0 .4rem; }
+h2 { font-size: 1.1rem; line-height: 1.3; margin: 0; }
+h3 { font-size: .95rem; margin: 1.1rem 0 .2rem; }
+code, textarea { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .85rem; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+[tabindex="-1"]:focus { outline: none; }
+
+/* Top bar */
+.top { display: flex; flex-wrap: wrap; gap: .5rem 1rem; justify-content: space-between; align-items: center;
+       padding: .7rem 1.25rem; background: var(--surface); border-bottom: 1px solid var(--line); }
+.brand { display: inline-flex; align-items: center; gap: .5rem; font-weight: 700; color: var(--fg); text-decoration: none; }
+.brand svg { color: var(--accent); }
+.top nav { display: flex; align-items: center; gap: .75rem; }
+.top select { width: auto; padding: .35rem .5rem; }
+.icon-btn { display: inline-grid; place-items: center; width: 2.4rem; height: 2.4rem; padding: 0; border-radius: 8px;
+            border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); cursor: pointer; }
+.icon-btn:hover { background: var(--surface-2); }
+:root[data-theme="dark"] .sun, :root[data-theme="light"] .moon { display: none; }
+
+/* Layout: the four steps on the left, the alert preview and the settings on the right */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 25rem; gap: 2rem; align-items: start;
+          max-width: 76rem; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }
+.intro { margin-bottom: 1.25rem; }
+.lead { margin: 0; max-width: 38rem; }
+.panel { position: sticky; top: 1rem; display: grid; gap: 1rem; max-height: calc(100vh - 2rem); overflow: auto;
+         scroll-margin-top: 1rem; padding: 1px; }
+.card, .step { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); }
+.card { padding: 1rem 1.1rem 1.1rem; }
+.step { padding: 1.2rem 1.25rem 1.3rem; margin-bottom: 1rem; scroll-margin-top: 1rem; }
+#settings { scroll-margin-top: .75rem; }
+.step-head { display: flex; align-items: center; gap: .65rem; margin-bottom: .9rem; }
+.num { display: inline-grid; place-items: center; flex: none; width: 1.7rem; height: 1.7rem; border-radius: 50%;
+       background: var(--fg); color: var(--surface); font-size: .85rem; font-weight: 700; }
+
+/* Fields */
+label, .label { display: block; font-size: .9rem; font-weight: 600; margin: .9rem 0 .3rem; }
+.sub { font-size: .95rem; font-weight: 700; margin: 1.3rem 0 .2rem; }
+.hint { color: var(--muted); font-size: .86rem; margin: .25rem 0; }
 input[type=text], input[type=password], input[type=number], input[type=url], input[type=tel], select {
-  width: 100%; max-width: 32rem; padding: .5rem .6rem; font: inherit; color: var(--fg);
-  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
-input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.hint { color: var(--muted); font-size: .9rem; margin: .2rem 0; }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0 1rem; }
-button { font: inherit; padding: .45rem .9rem; border-radius: 6px; border: 1px solid var(--accent);
-         background: var(--accent); color: #fff; cursor: pointer; }
-button.secondary { background: transparent; color: var(--accent); }
-details.channel { border: 1px solid var(--line); border-radius: 6px; padding: .4rem .8rem; margin: .5rem 0; background: var(--bg); }
-details.channel[open] { padding-bottom: .8rem; }
-summary { cursor: pointer; font-weight: 600; }
-.row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin: .4rem 0; }
-.row select, .row input { width: auto; flex: 1 1 10rem; }
-.errors { color: var(--err); font-weight: 600; }
-.ok { color: var(--ok); }
-table { border-collapse: collapse; width: 100%; margin: .5rem 0 1rem; }
-th, td { border: 1px solid var(--line); padding: .4rem .5rem; text-align: left; vertical-align: top; }
-td code { word-break: break-all; }
-code, textarea { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .9rem; }
-textarea { width: 100%; min-height: 14rem; padding: .6rem; background: var(--code-bg); color: var(--fg);
-           border: 1px solid var(--line); border-radius: 6px; }
-.privacy { border-left: 4px solid var(--ok); padding: .5rem .8rem; background: var(--panel); border-radius: 0 6px 6px 0; }
+  width: 100%; max-width: 30rem; min-height: 2.5rem; padding: .45rem .65rem; font: inherit; color: var(--fg);
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; }
+input::placeholder { color: var(--muted); opacity: .8; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0 1rem; }
+.check { display: flex; align-items: center; gap: .5rem; font-weight: 400; margin: .55rem 0; }
+.check input { width: 1.1rem; height: 1.1rem; margin: 0; accent-color: var(--accent); }
+.field-error { margin: .4rem 0 0; color: var(--err); font-size: .88rem; font-weight: 600; }
+.field-error::before { content: "⚠ "; }
+
+/* Buttons */
+button { font: inherit; }
+.btn { min-height: 2.5rem; padding: .45rem .95rem; border-radius: 8px; border: 1px solid var(--accent);
+       background: var(--accent); color: var(--on-accent); font-weight: 600; cursor: pointer; }
+.btn:hover { filter: brightness(1.08); }
+.btn.ghost { background: transparent; color: var(--fg); border-color: var(--line-strong); }
+.btn.ghost:hover { background: var(--surface-2); filter: none; }
+.btn.small { min-height: 2rem; padding: .2rem .6rem; font-size: .82rem; }
+
+/* Choice tiles (where it runs, vendors) */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr)); gap: .6rem; }
+.tile { position: relative; display: block; margin: 0; font-weight: 400; }
+.tile input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.tile-body { display: flex; flex-direction: column; gap: .1rem; height: 100%; padding: .7rem 2rem .75rem .85rem;
+             border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); }
+.tile-title { font-weight: 700; }
+.tile-sub { color: var(--muted); font-size: .84rem; }
+.tile:hover .tile-body { border-color: var(--fg); }
+.tile input:checked + .tile-body { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.tile input:checked + .tile-body::after { content: "✓"; position: absolute; top: .55rem; right: .75rem; color: var(--accent); font-weight: 700; }
+.tile input:focus-visible + .tile-body { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* Product chips */
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chip { position: relative; margin: 0; font-weight: 400; }
+.chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.chip span { display: inline-block; padding: .3rem .75rem; border: 1px dashed var(--line-strong); border-radius: 999px;
+             font-size: .88rem; color: var(--muted); background: var(--surface); }
+.chip input:checked + span { border-style: solid; background: var(--surface-2); color: var(--fg); }
+.chip input:checked + span::before { content: "✓ "; color: var(--accent); font-weight: 700; }
+.chip input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* Installed versions */
+.row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .45rem 0; }
+.row select, .row input { width: auto; flex: 1 1 10rem; max-width: none; }
+.vendor-block { margin-top: 1.1rem; padding-top: .2rem; border-top: 1px solid var(--line); }
+.vendor-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem .75rem; margin: .7rem 0 .45rem; }
+.vendor-head .label { margin: 0; }
+.help { margin: .3rem 0 .6rem; font-size: .86rem; color: var(--muted); }
+.help summary, .advanced summary { cursor: pointer; font-weight: 600; color: var(--fg); }
+
+/* Minimum severity */
+.segmented { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 30rem;
+             border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; }
+.seg { position: relative; margin: 0; font-weight: 600; }
+.seg + .seg { border-left: 1px solid var(--line-strong); }
+.seg input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.seg > span { display: flex; align-items: center; justify-content: center; gap: .4rem; min-height: 2.6rem; padding: .3rem .25rem;
+              font-size: .86rem; color: var(--muted); background: var(--surface); }
+.seg .dot { opacity: .35; }
+/* The level chosen and every level above it are filled: the minimum includes them. */
+.seg.in > span { background: var(--fg); color: var(--surface); }
+.seg.in .dot { opacity: 1; }
+.seg.in + .seg.in { border-left-color: var(--muted); }
+.seg input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: -3px; }
+.dot { flex: none; width: .65rem; height: .65rem; border-radius: 50%; background: var(--c); }
+.advanced { margin-top: 1.2rem; padding-top: .9rem; border-top: 1px solid var(--line); }
+
+/* Notification apps */
+.ch-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.6rem, 1fr)); gap: .5rem; margin-top: .6rem; }
+.ch-tile { display: flex; flex-direction: column; align-items: flex-start; gap: .15rem; min-height: 3.4rem; padding: .5rem .7rem;
+           border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--fg);
+           text-align: left; cursor: pointer; }
+.ch-tile:hover { border-color: var(--fg); }
+.ch-tile[aria-expanded="true"] { border-color: var(--fg); box-shadow: inset 0 0 0 1px var(--fg); }
+.ch-name { font-weight: 700; font-size: .92rem; }
+.ch-state { font-size: .76rem; font-weight: 700; }
+.ch-tile.ready { border-color: var(--ok); background: var(--ok-soft); }
+.ch-tile.ready .ch-state { color: var(--ok); }
+.ch-tile.todo { border-color: var(--warn); background: var(--warn-soft); }
+.ch-tile.todo .ch-state { color: var(--warn); }
+.channel { margin-top: .8rem; padding: .2rem 1rem 1rem; border: 1px solid var(--line); border-radius: 10px;
+           background: var(--surface-2); scroll-margin-top: 1rem; }
+.channel h3 { margin-top: .8rem; }
+
+/* Right column: preview of the alert */
+.eyebrow { margin: 0 0 .6rem; font-size: .78rem; font-weight: 700; letter-spacing: .04em; color: var(--muted); }
+.embed { padding: .75rem .9rem .8rem; border-radius: 6px; background: var(--surface-2); border-left: 4px solid var(--sev, #808080);
+         font-size: .88rem; overflow-wrap: anywhere; }
+.embed-author { font-size: .78rem; font-weight: 600; color: var(--muted); }
+.embed-title { margin: .25rem 0 .4rem; font-weight: 700; font-size: .95rem; color: var(--fg); }
+.embed p { margin: .4rem 0; }
+.embed-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem .75rem; margin: .7rem 0 .2rem; }
+.embed-fields div { min-width: 0; }
+.embed-fields .wide { grid-column: 1 / -1; }
+.embed-fields dt { font-size: .76rem; font-weight: 700; color: var(--muted); }
+.embed-fields dd { margin: 0; }
+.fake-link { color: var(--accent); }
+.embed-empty { color: var(--muted); }
+.embed-footer { margin-top: .6rem; font-size: .76rem; color: var(--muted); }
+
+/* Right column: the settings */
+.card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .75rem; margin-bottom: .3rem; }
+.pill { display: inline-block; padding: .15rem .6rem; border-radius: 999px; font-size: .8rem; font-weight: 700; }
+.pill.ready { background: var(--ok-soft); color: var(--ok); }
+.pill.todo { background: var(--warn-soft); color: var(--warn); }
+.issues { list-style: none; margin: .6rem 0 0; padding: 0; display: grid; gap: .35rem; }
+.issue { width: 100%; padding: .45rem .6rem; border: 1px solid var(--warn); border-radius: 8px; background: var(--warn-soft);
+         color: var(--fg); font-size: .86rem; text-align: left; cursor: pointer; }
+.issue::before { content: "→ "; color: var(--warn); font-weight: 700; }
+.kv { list-style: none; margin: .4rem 0 0; padding: 0; display: grid; gap: .4rem; }
+.kv li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .1rem .5rem; align-items: center; padding: .5rem .6rem;
+         border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); }
+.kv .k { font-weight: 700; overflow-wrap: anywhere; }
+.kv .v { grid-column: 1 / -1; color: var(--muted); overflow-wrap: anywhere; }
+.kv .empty { display: block; color: var(--muted); font-size: .86rem; }
+textarea { width: 100%; min-height: 13rem; padding: .6rem; background: var(--surface-2); color: var(--fg);
+           border: 1px solid var(--line-strong); border-radius: 8px; resize: vertical; }
+.status { min-height: 1.3rem; margin: .5rem 0 0; color: var(--ok); font-size: .86rem; font-weight: 600; }
+
+/* Phone and tablet: one column, with a bar that leads to the settings */
+.dock { display: none; }
+@media (max-width: 62rem) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 1rem; padding: 1rem .75rem 6rem; }
+  .panel { position: static; max-height: none; overflow: visible; }
+  .dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between;
+          gap: .75rem; padding: .6rem .9rem; background: var(--surface); border-top: 1px solid var(--line-strong); }
+  .dock.off { display: none; }
+  .step { padding: 1rem .9rem 1.1rem; }
+}
+@media (max-width: 26rem) {
+  .segmented { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .seg:nth-child(3) { border-left: 0; }
+  .seg:nth-child(n+3) { border-top: 1px solid var(--line-strong); }
+  .embed-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tile-body, .chip span, .ch-tile, .seg > span, .btn, .icon-btn { transition: background-color .12s, border-color .12s, color .12s; }
+}
 footer { color: var(--muted); font-size: .85rem; text-align: center; padding: 1rem; border-top: 1px solid var(--line); }
-@media print { header, button, .privacy { display: none; } }
+@media print { .top, .dock, button, .preview { display: none !important; } .layout { display: block; } }
 </style>
 </head>
 <body>
-<header>
-  <strong>🛡️ Fortinet Security Monitor</strong>
-  <nav>
-    <a href="./" data-i18n="home">Home</a> ·
-    <a id="guide-link" href="en/setup.html" data-i18n="guide">Setup guide</a> ·
-    <label class="inline" for="lang"><span data-i18n="language">Language</span>
-      <select id="lang"><option value="en">English</option><option value="fr">Français</option></select>
-    </label>
+<header class="top">
+  <a class="brand" href="./">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.6-3.2 8-8 9-4.8-1-8-4.4-8-9V6l8-3z"/><path d="M8.5 12.2l2.4 2.4 4.6-4.9" stroke-linecap="round"/></svg>
+    <span>Security Monitor</span>
+  </a>
+  <nav aria-label="Main">
+    <a id="guide-link" href="en/setup.html" data-i18n="guide">Setup guide</a>
+    <select id="lang" aria-label="Language / Langue"><option value="en">English</option><option value="fr">Français</option></select>
+    <button type="button" class="icon-btn" id="theme" aria-pressed="false">
+      <svg class="moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+      <svg class="sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
   </nav>
 </header>
 
-<main>
-  <h1 data-i18n="title">Configurator</h1>
-  <p data-i18n="intro">Fill in the form: the settings to paste into GitHub, or into your .env file, appear at the bottom.</p>
-  <p class="privacy" data-i18n="privacy">This page works offline. Nothing you type is saved or sent anywhere: it stays in this browser tab and disappears when you close it.</p>
-
-  <form id="form" novalidate>
-    <fieldset>
-      <legend data-i18n="runTitle">1. Where does it run?</legend>
-      <label class="inline"><input type="radio" name="mode" value="github" checked> <span data-i18n="runGithub">GitHub Actions (free, recommended)</span></label>
-      <label class="inline"><input type="radio" name="mode" value="env"> <span data-i18n="runEnv">Docker or Python (.env file)</span></label>
-      <div id="interval-box" hidden>
-        <label for="interval" data-i18n="interval">Scan interval (minutes, Docker)</label>
-        <input id="interval" type="number" min="0" max="10080" value="360">
-      </div>
-    </fieldset>
-
-    <fieldset>
-      <legend data-i18n="productsTitle">2. Products and versions</legend>
-      <p class="hint" data-i18n="vendorsHint">Which vendors do you use?</p>
-      <div class="grid">
-        <label class="inline"><input type="checkbox" name="vendor" value="fortinet" checked> Fortinet</label>
-        <label class="inline"><input type="checkbox" name="vendor" value="unifi"> Ubiquiti UniFi</label>
-      </div>
-      <div id="fortinet-box">
-        <p class="hint" data-i18n="productsHint">Tick the Fortinet products you use.</p>
-        <div id="products" class="grid"></div>
-      </div>
-      <p class="hint" id="unifi-box" hidden data-i18n="unifiHint">UniFi: every Ubiquiti product is watched. To narrow it, list names such as "UniFi Network Application" or "UDM-Pro" under Other products.</p>
-      <label for="extra-products" data-i18n="extraProducts">Other products (comma-separated)</label>
-      <input id="extra-products" type="text" placeholder="FortiNAC, FortiEDR, UniFi Protect Application">
-
-      <h2 style="margin-top:1rem" data-i18n="versionsTitle">Your installed versions (optional)</h2>
-      <p class="hint" data-i18n="versionsHint">Only advisories that affect these versions will be sent. On a FortiGate, the version is under System Information → Firmware, or with "get system status". A FortiGate runs FortiOS. For a UniFi console or gateway (UDM, UCG…), give its UniFi OS version (UniFi OS Settings → Control Plane → Updates).</p>
-      <div id="versions"></div>
-      <button type="button" class="secondary" id="add-version" data-i18n="addVersion">+ Add a version</button>
-    </fieldset>
-
-    <fieldset>
-      <legend data-i18n="filtersTitle">3. What to receive</legend>
-      <div class="grid">
-        <div>
-          <label for="severity" data-i18n="severity">Minimum severity</label>
-          <select id="severity">
-            <option value="LOW">LOW</option><option value="MEDIUM">MEDIUM</option>
-            <option value="HIGH" selected>HIGH</option><option value="CRITICAL">CRITICAL</option>
-          </select>
-          <p class="hint" data-i18n="severityHint">Exploited vulnerabilities (CISA KEV) are always sent.</p>
-        </div>
-        <div>
-          <label for="sources" data-i18n="sources">Sources</label>
-          <select id="sources">
-            <option value="vendor" data-i18n="srcFg">Vendor feeds (recommended, NVD as fallback)</option>
-            <option value="vendor,nvd" data-i18n="srcBoth">Vendor feeds + NVD</option>
-            <option value="nvd" data-i18n="srcNvd">NVD only</option>
-          </select>
-        </div>
-      </div>
-      <div class="grid">
-        <div>
-          <label for="alert-lang" data-i18n="alertLang">Language of the alerts</label>
-          <select id="alert-lang"><option value="en">English</option><option value="fr">Français</option></select>
-        </div>
-        <div>
-          <label for="digest" data-i18n="digest">Summary message above (advisories at once, 0 = never)</label>
-          <input id="digest" type="number" min="0" max="1000" value="5">
-        </div>
-      </div>
-      <label class="inline"><input type="checkbox" id="heartbeat"> <span data-i18n="heartbeat">Also send "scan OK" when nothing is new</span></label>
-      <label class="inline"><input type="checkbox" id="unscored"> <span data-i18n="unscored">Also send vulnerabilities not scored yet</span></label>
-      <label class="inline"><input type="checkbox" id="epss" checked> <span data-i18n="epss">Show the EPSS exploitation probability</span></label>
-    </fieldset>
-
-    <fieldset>
-      <legend data-i18n="channelsTitle">4. Where to receive alerts</legend>
-      <p class="hint" data-i18n="channelsHint">Open one or more apps and fill in their fields. The setup guide explains how to get each value.</p>
-
-      <details class="channel" id="ch-whatsapp"><summary>WhatsApp (CallMeBot)</summary>
-        <label for="cmb-phone" data-i18n="phone">Your phone number (international format)</label>
-        <input id="cmb-phone" type="tel" placeholder="+33639980000" autocomplete="off">
-        <label for="cmb-key" data-i18n="apikey">API key sent by CallMeBot</label>
-        <input id="cmb-key" type="password" autocomplete="off">
-        <p class="hint" data-i18n="cmbHint">CallMeBot is a free third-party gateway, not WhatsApp itself.</p>
-      </details>
-
-      <details class="channel" id="ch-telegram"><summary>Telegram</summary>
-        <label for="tg-token" data-i18n="tgToken">Bot token (from @BotFather)</label>
-        <input id="tg-token" type="password" placeholder="123456789:AA..." autocomplete="off">
-        <label for="tg-chat" data-i18n="tgChat">Chat id</label>
-        <input id="tg-chat" type="text" placeholder="123456789" autocomplete="off">
-      </details>
-
-      <details class="channel" id="ch-ntfy"><summary>ntfy</summary>
-        <label for="ntfy-server" data-i18n="ntfyServer">Server</label>
-        <input id="ntfy-server" type="text" value="ntfy.sh">
-        <label for="ntfy-topic" data-i18n="ntfyTopic">Topic (long and hard to guess)</label>
-        <div class="row"><input id="ntfy-topic" type="text" autocomplete="off">
-          <button type="button" class="secondary" id="ntfy-random" data-i18n="random">Generate</button></div>
-      </details>
-
-      <details class="channel" id="ch-email"><summary>E-mail</summary>
-        <label class="inline"><input type="radio" name="mail-kind" value="gmail" checked> Gmail</label>
-        <label class="inline"><input type="radio" name="mail-kind" value="smtp" data-i18n-label="otherSmtp"> <span data-i18n="otherSmtp">Other provider (SMTP)</span></label>
-        <label for="mail-user" data-i18n="mailUser">Login (for Gmail: the part before @gmail.com)</label>
-        <input id="mail-user" type="text" autocomplete="off">
-        <label for="mail-pass" data-i18n="mailPass">Password (for Gmail: an app password)</label>
-        <input id="mail-pass" type="password" autocomplete="off">
-        <div id="smtp-box" hidden>
-          <label for="mail-domain" data-i18n="mailDomain">Mail domain</label>
-          <input id="mail-domain" type="text" placeholder="example.com">
-          <label for="mail-smtp" data-i18n="mailSmtp">SMTP server</label>
-          <input id="mail-smtp" type="text" placeholder="smtp.example.com">
-          <label for="mail-from" data-i18n="mailFrom">Sender address</label>
-          <input id="mail-from" type="text" placeholder="alerts@example.com">
-        </div>
-        <label for="mail-to" data-i18n="mailTo">Recipient address (optional for Gmail: yourself)</label>
-        <input id="mail-to" type="text" placeholder="you@example.com">
-      </details>
-
-      <details class="channel" id="ch-discord"><summary>Discord</summary>
-        <label for="discord" data-i18n="webhook">Webhook URL</label>
-        <input id="discord" type="url" placeholder="https://discord.com/api/webhooks/..." autocomplete="off">
-      </details>
-
-      <details class="channel" id="ch-slack"><summary>Slack</summary>
-        <label for="slack" data-i18n="webhook">Webhook URL</label>
-        <input id="slack" type="url" placeholder="https://hooks.slack.com/services/..." autocomplete="off">
-      </details>
-
-      <details class="channel" id="ch-teams"><summary>Microsoft Teams</summary>
-        <label for="teams" data-i18n="teamsUrl">Workflow URL ("Post to a channel when a webhook request is received")</label>
-        <input id="teams" type="url" autocomplete="off">
-      </details>
-
-      <details class="channel" id="ch-hass"><summary>Home Assistant</summary>
-        <p class="hint" data-i18n="localOnly">Docker or Python only: GitHub cannot reach your home network.</p>
-        <label for="hass-host" data-i18n="hassHost">Address and port</label>
-        <input id="hass-host" type="text" placeholder="homeassistant.local:8123">
-        <label for="hass-token" data-i18n="hassToken">Long-lived access token</label>
-        <input id="hass-token" type="password" autocomplete="off">
-        <label class="inline"><input type="checkbox" id="hass-https"> HTTPS</label>
-      </details>
-
-      <details class="channel" id="ch-signal"><summary>Signal</summary>
-        <p class="hint" data-i18n="localOnly">Docker or Python only: GitHub cannot reach your home network.</p>
-        <label for="sig-host" data-i18n="sigHost">signal-cli-rest-api address and port</label>
-        <input id="sig-host" type="text" value="localhost:8080">
-        <label for="sig-from" data-i18n="sigFrom">Sender number</label>
-        <input id="sig-from" type="tel" placeholder="+33639980000">
-        <label for="sig-to" data-i18n="sigTo">Recipient number</label>
-        <input id="sig-to" type="tel" placeholder="+33639980001">
-      </details>
-
-      <details class="channel" id="ch-custom"><summary data-i18n="custom">Other app (Apprise address)</summary>
-        <label for="custom" data-i18n="customUrl">Apprise address(es), separated by a space</label>
-        <input id="custom" type="text" placeholder="pover://user@token" autocomplete="off">
-      </details>
-    </fieldset>
-  </form>
-
-  <section aria-live="polite">
-    <h2 data-i18n="resultTitle">Your settings</h2>
-    <p id="errors" class="errors"></p>
-    <div id="out-github">
-      <h3 data-i18n="secretsTitle">Secrets</h3>
-      <p class="hint" data-i18n="secretsHint">GitHub → your fork → Settings → Secrets and variables → Actions → Secrets → New repository secret.</p>
-      <table><thead><tr><th data-i18n="name">Name</th><th data-i18n="value">Value</th><th></th></tr></thead><tbody id="secrets"></tbody></table>
-      <h3 data-i18n="varsTitle">Variables</h3>
-      <p class="hint" data-i18n="varsHint">Same page, Variables tab → New repository variable.</p>
-      <table><thead><tr><th data-i18n="name">Name</th><th data-i18n="value">Value</th><th></th></tr></thead><tbody id="vars"></tbody></table>
+<main class="layout">
+  <div>
+    <div class="intro">
+      <h1 data-i18n="title">Configurator</h1>
+      <p class="lead" data-i18n="intro">Go through the four steps. Your settings build up as you go, ready to paste into GitHub or to save as a .env file.</p>
     </div>
-    <div id="out-env" hidden>
-      <p class="hint" data-i18n="envHint">Save this as a file named .env next to docker-compose.yml (never commit it).</p>
-      <textarea id="env" readonly aria-label=".env"></textarea>
-      <div class="row">
-        <button type="button" id="copy-env" data-i18n="copy">Copy</button>
-        <button type="button" class="secondary" id="download-env" data-i18n="download">Download .env</button>
+
+    <form id="form" novalidate>
+      <section class="step" id="step-run" aria-labelledby="run-title">
+        <div class="step-head"><span class="num" aria-hidden="true">1</span><h2 id="run-title" data-i18n="runTitle">Where does it run?</h2></div>
+        <div class="tiles" role="radiogroup" aria-labelledby="run-title">
+          <label class="tile"><input type="radio" name="mode" value="github" checked>
+            <span class="tile-body"><span class="tile-title">GitHub Actions</span><span class="tile-sub" data-i18n="runGithubSub">Free, no server needed. Recommended.</span></span></label>
+          <label class="tile"><input type="radio" name="mode" value="env">
+            <span class="tile-body"><span class="tile-title" data-i18n="runEnv">Docker or Python</span><span class="tile-sub" data-i18n="runEnvSub">On your own machine, with a .env file.</span></span></label>
+        </div>
+        <p class="field-error" data-err="errLocal" hidden></p>
+        <div id="interval-box" hidden>
+          <label for="interval" data-i18n="interval">Scan interval (minutes, Docker)</label>
+          <input id="interval" type="number" min="0" max="10080" value="360">
+        </div>
+      </section>
+
+      <section class="step" id="step-products" aria-labelledby="products-title">
+        <div class="step-head"><span class="num" aria-hidden="true">2</span><h2 id="products-title" data-i18n="productsTitle">Your equipment</h2></div>
+        <p class="label" id="vendors-label" data-i18n="vendorsHint">Which vendors do you use?</p>
+        <div class="tiles" id="vendors" role="group" aria-labelledby="vendors-label"></div>
+        <p class="field-error" data-err="errVendor errVersionVendor" hidden></p>
+        <div id="vendor-blocks"></div>
+
+        <div id="versions-block">
+          <p class="sub" data-i18n="versionsTitle">Your installed versions (optional)</p>
+          <p class="hint" data-i18n="versionsHint">Only advisories that affect these versions will be sent, and each alert names the fixed version to install.</p>
+          <details class="help"><summary data-i18n="versionsWhere">Where do I find my version?</summary>
+            <p id="versions-help"></p>
+          </details>
+          <div id="versions"></div>
+          <p class="field-error" data-err="errVersion errUnifiVersion errSynologyVersion" hidden></p>
+          <button type="button" class="btn ghost" id="add-version" data-i18n="addVersion">+ Add a version</button>
+        </div>
+      </section>
+
+      <section class="step" id="step-filters" aria-labelledby="filters-title">
+        <div class="step-head"><span class="num" aria-hidden="true">3</span><h2 id="filters-title" data-i18n="filtersTitle">What to receive</h2></div>
+        <p class="label" id="severity-label" data-i18n="severity">Minimum severity</p>
+        <div class="segmented" role="radiogroup" aria-labelledby="severity-label">
+          <label class="seg"><input type="radio" name="sev-choice" value="LOW"><span><i class="dot" style="--c:#0099ff"></i><span data-i18n="sevLow">Low</span></span></label>
+          <label class="seg"><input type="radio" name="sev-choice" value="MEDIUM"><span><i class="dot" style="--c:#ffcc00"></i><span data-i18n="sevMedium">Medium</span></span></label>
+          <label class="seg"><input type="radio" name="sev-choice" value="HIGH" checked><span><i class="dot" style="--c:#ff6600"></i><span data-i18n="sevHigh">High</span></span></label>
+          <label class="seg"><input type="radio" name="sev-choice" value="CRITICAL"><span><i class="dot" style="--c:#ff0000"></i><span data-i18n="sevCritical">Critical</span></span></label>
+        </div>
+        <input type="hidden" id="severity" value="HIGH">
+        <p class="hint" id="severity-range"></p>
+        <p class="hint" data-i18n="severityHint">Exploited vulnerabilities (CISA KEV) are always sent.</p>
+        <label for="alert-lang" data-i18n="alertLang">Language of the alerts</label>
+        <select id="alert-lang"><option value="en">English</option><option value="fr">Français</option></select>
+
+        <details class="advanced" id="advanced"><summary data-i18n="advanced">Advanced settings</summary>
+          <div class="grid2">
+            <div>
+              <label for="sources" data-i18n="sources">Sources</label>
+              <select id="sources">
+                <option value="vendor" data-i18n="srcFg">Vendor feeds (recommended, NVD as fallback)</option>
+                <option value="vendor,nvd" data-i18n="srcBoth">Vendor feeds + NVD</option>
+                <option value="nvd" data-i18n="srcNvd">NVD only</option>
+              </select>
+            </div>
+            <div>
+              <label for="digest" data-i18n="digest">Summary message above (advisories at once, 0 = never)</label>
+              <input id="digest" type="number" min="0" max="1000" value="5">
+            </div>
+            <div>
+              <label for="retention" data-i18n="retention">Forget notified advisories after (days, 0 = never)</label>
+              <input id="retention" type="number" min="0" max="36500" value="365">
+              <p class="field-error" data-err="errRetention" hidden></p>
+            </div>
+          </div>
+          <label class="check"><input type="checkbox" id="heartbeat"> <span data-i18n="heartbeat">Also send "scan OK" when nothing is new</span></label>
+          <label class="check"><input type="checkbox" id="unscored"> <span data-i18n="unscored">Also send vulnerabilities not scored yet</span></label>
+          <label class="check"><input type="checkbox" id="epss" checked> <span data-i18n="epss">Show the EPSS exploitation probability</span></label>
+        </details>
+      </section>
+
+      <section class="step" id="step-channels" aria-labelledby="channels-title">
+        <div class="step-head"><span class="num" aria-hidden="true">4</span><h2 id="channels-title" data-i18n="channelsTitle">Where to receive alerts</h2></div>
+        <p class="hint" data-i18n="channelsHint">Pick one or more apps and fill in their fields. The setup guide explains how to get each value.</p>
+        <div class="ch-tiles">
+          <button type="button" class="ch-tile" data-ch="discord" aria-expanded="false" aria-controls="ch-discord"><span class="ch-name">Discord</span><span class="ch-state"></span></button>
+          <button type="button" class="ch-tile" data-ch="whatsapp" aria-expanded="false" aria-controls="ch-whatsapp"><span class="ch-name">WhatsApp</span><span class="ch-state"></span></button>
+          <button type="button" class="ch-tile" data-ch="telegram" aria-expanded="false" aria-controls="ch-telegram"><span class="ch-name">Telegram</span><span class="ch-state"></span></button>
+          <button type="button" class="ch-tile" data-ch="ntfy" aria-expanded="false" aria-controls="ch-ntfy"><span class="ch-name">ntfy</span><span class="ch-state"></span></button>
+          <button type="button" class="ch-tile" data-ch="email" aria-expanded="false" aria-controls="ch-email"><span class="ch-name">E-mail</span><span class="ch-state"></span></button>
+          <button type="button" class="ch-tile" data-ch="slack" aria-expanded="false" aria-controls="ch-slack"><span class="ch-name">Slack</span><span class="ch-state"></span></button>
+          <button type="button" class="ch-tile" data-ch="teams" aria-expanded="false" aria-controls="ch-teams"><span class="ch-name">Microsoft Teams</span><span class="ch-state"></span></button>
+          <button type="button" class="ch-tile" data-ch="hass" aria-expanded="false" aria-controls="ch-hass"><span class="ch-name">Home Assistant</span><span class="ch-state"></span></button>
+          <button type="button" class="ch-tile" data-ch="signal" aria-expanded="false" aria-controls="ch-signal"><span class="ch-name">Signal</span><span class="ch-state"></span></button>
+          <button type="button" class="ch-tile" data-ch="custom" aria-expanded="false" aria-controls="ch-custom"><span class="ch-name" data-i18n="custom">Other app</span><span class="ch-state"></span></button>
+        </div>
+
+        <div class="channel" id="ch-whatsapp" hidden><h3>WhatsApp (CallMeBot)</h3>
+          <label for="cmb-phone" data-i18n="phone">Your phone number (international format)</label>
+          <input id="cmb-phone" type="tel" placeholder="+33639980000" autocomplete="off">
+          <label for="cmb-key" data-i18n="apikey">API key sent by CallMeBot</label>
+          <input id="cmb-key" type="password" autocomplete="off">
+          <p class="field-error" data-err="errCmb errPhone" hidden></p>
+          <p class="hint" data-i18n="cmbHint">CallMeBot is a free third-party gateway, not WhatsApp itself.</p>
+        </div>
+
+        <div class="channel" id="ch-telegram" hidden><h3>Telegram</h3>
+          <label for="tg-token" data-i18n="tgToken">Bot token (from @BotFather)</label>
+          <input id="tg-token" type="password" placeholder="123456789:AA..." autocomplete="off">
+          <label for="tg-chat" data-i18n="tgChat">Chat id</label>
+          <input id="tg-chat" type="text" placeholder="123456789" autocomplete="off">
+          <p class="field-error" data-err="errTelegram" hidden></p>
+        </div>
+
+        <div class="channel" id="ch-ntfy" hidden><h3>ntfy</h3>
+          <label for="ntfy-server" data-i18n="ntfyServer">Server</label>
+          <input id="ntfy-server" type="text" value="ntfy.sh">
+          <label for="ntfy-topic" data-i18n="ntfyTopic">Topic (long and hard to guess)</label>
+          <div class="row"><input id="ntfy-topic" type="text" autocomplete="off">
+            <button type="button" class="btn ghost" id="ntfy-random" data-i18n="random">Generate</button></div>
+        </div>
+
+        <div class="channel" id="ch-email" hidden><h3>E-mail</h3>
+          <label class="check"><input type="radio" name="mail-kind" value="gmail" checked> Gmail</label>
+          <label class="check"><input type="radio" name="mail-kind" value="smtp"> <span data-i18n="otherSmtp">Other provider (SMTP)</span></label>
+          <label for="mail-user" data-i18n="mailUser">Login (for Gmail: the part before @gmail.com)</label>
+          <input id="mail-user" type="text" autocomplete="off">
+          <label for="mail-pass" data-i18n="mailPass">Password (for Gmail: an app password)</label>
+          <input id="mail-pass" type="password" autocomplete="off">
+          <p class="field-error" data-err="errMail" hidden></p>
+          <div id="smtp-box" hidden>
+            <label for="mail-domain" data-i18n="mailDomain">Mail domain</label>
+            <input id="mail-domain" type="text" placeholder="example.com">
+            <label for="mail-smtp" data-i18n="mailSmtp">SMTP server</label>
+            <input id="mail-smtp" type="text" placeholder="smtp.example.com">
+            <label for="mail-from" data-i18n="mailFrom">Sender address</label>
+            <input id="mail-from" type="text" placeholder="alerts@example.com">
+          </div>
+          <label for="mail-to" data-i18n="mailTo">Recipient address (optional for Gmail: yourself)</label>
+          <input id="mail-to" type="text" placeholder="you@example.com">
+        </div>
+
+        <div class="channel" id="ch-discord" hidden><h3>Discord</h3>
+          <label for="discord" data-i18n="webhook">Webhook URL</label>
+          <input id="discord" type="url" placeholder="https://discord.com/api/webhooks/..." autocomplete="off">
+        </div>
+
+        <div class="channel" id="ch-slack" hidden><h3>Slack</h3>
+          <label for="slack" data-i18n="webhook">Webhook URL</label>
+          <input id="slack" type="url" placeholder="https://hooks.slack.com/services/..." autocomplete="off">
+        </div>
+
+        <div class="channel" id="ch-teams" hidden><h3>Microsoft Teams</h3>
+          <label for="teams" data-i18n="teamsUrl">Workflow URL ("Post to a channel when a webhook request is received")</label>
+          <input id="teams" type="url" autocomplete="off">
+        </div>
+
+        <div class="channel" id="ch-hass" hidden><h3>Home Assistant</h3>
+          <p class="hint" data-i18n="localOnly">Docker or Python only: GitHub cannot reach your home network.</p>
+          <label for="hass-host" data-i18n="hassHost">Address and port</label>
+          <input id="hass-host" type="text" placeholder="homeassistant.local:8123">
+          <label for="hass-token" data-i18n="hassToken">Long-lived access token</label>
+          <input id="hass-token" type="password" autocomplete="off">
+          <label class="check"><input type="checkbox" id="hass-https"> HTTPS</label>
+        </div>
+
+        <div class="channel" id="ch-signal" hidden><h3>Signal</h3>
+          <p class="hint" data-i18n="localOnly">Docker or Python only: GitHub cannot reach your home network.</p>
+          <label for="sig-host" data-i18n="sigHost">signal-cli-rest-api address and port</label>
+          <input id="sig-host" type="text" value="localhost:8080">
+          <label for="sig-from" data-i18n="sigFrom">Sender number</label>
+          <input id="sig-from" type="tel" placeholder="+33639980000">
+          <label for="sig-to" data-i18n="sigTo">Recipient number</label>
+          <input id="sig-to" type="tel" placeholder="+33639980001">
+        </div>
+
+        <div class="channel" id="ch-custom" hidden><h3 data-i18n="customTitle">Other app (Apprise address)</h3>
+          <label for="custom" data-i18n="customUrl">Apprise address(es), separated by a space</label>
+          <input id="custom" type="text" placeholder="pover://user@token" autocomplete="off">
+        </div>
+      </section>
+    </form>
+  </div>
+
+  <aside class="panel" id="panel" aria-labelledby="result-title">
+    <section class="card preview" aria-labelledby="preview-title">
+      <h2 class="eyebrow" id="preview-title" data-i18n="previewTitle">PREVIEW OF YOUR ALERT</h2>
+      <div class="embed" id="embed"></div>
+      <p class="hint" data-i18n="previewNote">Made-up example at the minimum severity you chose, as Discord shows it. Other apps receive the same text.</p>
+    </section>
+
+    <section class="card" id="settings" tabindex="-1">
+      <div class="card-head">
+        <h2 id="result-title" data-i18n="resultTitle">Your settings</h2>
+        <span class="pill" id="state" role="status"></span>
       </div>
-    </div>
-    <p id="status" class="ok"></p>
-  </section>
+      <ul class="issues" id="issues" hidden></ul>
+      <div id="out-github">
+        <div class="card-head" style="margin-top:1rem">
+          <h3 style="margin:0" data-i18n="secretsTitle">Secrets</h3>
+          <button type="button" class="btn ghost small" id="reveal" aria-pressed="false" hidden></button>
+        </div>
+        <p class="hint" data-i18n="secretsHint">GitHub → your fork → Settings → Secrets and variables → Actions → Secrets → New repository secret.</p>
+        <ul class="kv" id="secrets"></ul>
+        <h3 data-i18n="varsTitle">Variables</h3>
+        <p class="hint" data-i18n="varsHint">Same page, Variables tab → New repository variable.</p>
+        <ul class="kv" id="vars"></ul>
+      </div>
+      <div id="out-env" hidden>
+        <p class="hint" data-i18n="envHint">Save this as a file named .env next to docker-compose.yml (never commit it).</p>
+        <textarea id="env" readonly aria-label=".env"></textarea>
+        <div class="row">
+          <button type="button" class="btn" id="copy-env" data-i18n="copy">Copy</button>
+          <button type="button" class="btn ghost" id="download-env" data-i18n="download">Download .env</button>
+          <button type="button" class="btn ghost small" id="reveal-env" aria-pressed="false"></button>
+        </div>
+      </div>
+      <p id="status" class="status" role="status"></p>
+    </section>
+  </aside>
 </main>
 
-<footer>Configurator v1.1 — 2026-12-01 · MIT License · Not affiliated with Fortinet, Inc.</footer>
+<div class="dock" id="dock">
+  <span class="pill" id="dock-state"></span>
+  <button type="button" class="btn" id="dock-go" data-i18n="dockGo">View settings</button>
+</div>
+
+<footer><span data-i18n="footer">Configurator v2.0 · MIT License · Not affiliated with Fortinet, Ubiquiti or Synology.</span></footer>
 
 <script>
 "use strict";
-const PRODUCTS = ["FortiOS", "FortiGate", "FortiManager", "FortiAnalyzer", "FortiSwitch", "FortiProxy",
-                  "FortiAP", "FortiClient", "FortiWeb", "FortiMail", "FortiSIEM"];
-const DEFAULT_PRODUCTS = PRODUCTS.join(",");
-// Names used in Ubiquiti's bulletins (applications, then consoles and gateways running UniFi OS).
-const UNIFI_PRODUCTS = ["UniFi Network Application", "UniFi Protect Application", "UniFi Access Application",
-                        "UniFi Talk Application", "UniFi Connect Application", "UniFi OS Server", "UDM", "UDM-Pro",
-                        "UDM-SE", "UDM-Pro-Max", "UDR", "UDR7", "UCG-Ultra", "UCG-Max", "UCG-Fiber", "UCK-G2-Plus",
-                        "UNVR", "UX"];
+// One entry per vendor: the tiles, the product choices, the list of installed versions and the alert preview
+// are all built from this list. To add a vendor, add an entry here; nothing else changes in this page.
+//   key         value written in VENDORS (the key of the vendor in monitor.py)
+//   brand       name used in the alert signature ("<brand> Security Monitor")
+//   products    names used in the vendor's advisories, offered as choices
+//   everything  true: the bot watches every product of the vendor by default; false: it watches `products`
+//   noVersion   products that take no version of their own (a FortiGate runs FortiOS)
+//   sample      made-up advisory for the preview
+const VENDORS = [
+  { key: "fortinet", name: "Fortinet", brand: "Fortinet", everything: false,
+    sub: { en: "FortiGate, FortiOS, FortiProxy…", fr: "FortiGate, FortiOS, FortiProxy…" },
+    products: ["FortiOS", "FortiGate", "FortiManager", "FortiAnalyzer", "FortiSwitch", "FortiProxy",
+               "FortiAP", "FortiClient", "FortiWeb", "FortiMail", "FortiSIEM"],
+    noVersion: ["FortiGate"],
+    help: { en: 'Fortinet: on a FortiGate, see System Information → Firmware, or run "get system status". A FortiGate runs FortiOS.',
+            fr: "Fortinet : sur un FortiGate, voyez System Information → Firmware, ou lancez « get system status ». Un FortiGate fonctionne sous FortiOS." },
+    sample: { source: "FortiGuard PSIRT", id: "FG-IR-99-001", title: "Out-of-bounds write in the web interface",
+              product: "FortiOS", version: "7.4.3", label: { en: "FortiGuard advisory", fr: "Avis FortiGuard" } } },
+  { key: "unifi", name: "Ubiquiti UniFi", brand: "Ubiquiti", everything: true,
+    sub: { en: "UniFi Network, UDM, UCG…", fr: "UniFi Network, UDM, UCG…" },
+    products: ["UniFi Network Application", "UniFi Protect Application", "UniFi Access Application",
+               "UniFi Talk Application", "UniFi Connect Application", "UniFi OS Server", "UDM", "UDM-Pro",
+               "UDM-SE", "UDM-Pro-Max", "UDR", "UDR7", "UCG-Ultra", "UCG-Max", "UCG-Fiber", "UCK-G2-Plus",
+               "UNVR", "UX"],
+    help: { en: "UniFi: for a console or gateway (UDM, UCG…), give its UniFi OS version (UniFi OS Settings → Control Plane → Updates).",
+            fr: "UniFi : pour une console ou une passerelle (UDM, UCG…), indiquez sa version d'UniFi OS (UniFi OS Settings → Control Plane → Updates)." },
+    sample: { source: "Ubiquiti Security Advisories", id: "UI-SAB-099", title: "Command Injection (Bulletin 099)",
+              product: "UniFi Network Application", version: "9.0.114", label: { en: "Ubiquiti bulletin", fr: "Bulletin Ubiquiti" } } },
+  { key: "synology", name: "Synology", brand: "Synology", everything: true,
+    sub: { en: "DSM, SRM, packages…", fr: "DSM, SRM, paquets…" },
+    products: ["DSM", "SRM", "BeeStation OS", "Synology Photos", "Synology Drive Server", "Hyper Backup",
+               "Active Backup for Business", "Surveillance Station", "Synology MailPlus Server"],
+    help: { en: 'Synology: see Control Panel → Info Center, and write the update number after a hyphen: "7.2.2-72806 Update 3" becomes 7.2.2-72806-3.',
+            fr: "Synology : voyez Panneau de configuration → Centre d'infos, et écrivez le numéro de mise à jour après un tiret : « 7.2.2-72806 Update 3 » devient 7.2.2-72806-3." },
+    sample: { source: "Synology Security Advisories", id: "Synology-SA-99:01", title: "Synology-SA-99:01",
+              product: "DSM", version: "7.2.2-72806-3", label: { en: "Synology advisory", fr: "Avis Synology" } } },
+];
 
 const I18N = {
   fr: {
-    home: "Accueil", guide: "Guide d'installation", language: "Langue", title: "Configurateur",
-    intro: "Remplissez le formulaire : les réglages à coller dans GitHub, ou dans votre fichier .env, apparaissent en bas.",
-    privacy: "Cette page fonctionne hors ligne. Rien de ce que vous tapez n'est enregistré ni envoyé : tout reste dans cet onglet et disparaît à sa fermeture.",
-    runTitle: "1. Où tourne-t-il ?", runGithub: "GitHub Actions (gratuit, conseillé)", runEnv: "Docker ou Python (fichier .env)",
+    guide: "Guide d'installation", title: "Configurateur",
+    intro: "Suivez les quatre étapes. Vos réglages se construisent au fur et à mesure, prêts à coller dans GitHub ou à enregistrer dans un fichier .env.",
+    runTitle: "Où tourne-t-il ?", runGithubSub: "Gratuit, sans serveur. Conseillé.",
+    runEnv: "Docker ou Python", runEnvSub: "Sur votre machine, avec un fichier .env.",
     interval: "Intervalle d'analyse (minutes, Docker)",
-    productsTitle: "2. Produits et versions", vendorsHint: "Quels éditeurs utilisez-vous ?",
-    productsHint: "Cochez les produits Fortinet que vous utilisez.",
-    unifiHint: "UniFi : tous les produits Ubiquiti sont surveillés. Pour restreindre, indiquez des noms comme « UniFi Network Application » ou « UDM-Pro » dans Autres produits.",
-    extraProducts: "Autres produits (séparés par des virgules)",
+    productsTitle: "Vos équipements", vendorsHint: "Quels éditeurs utilisez-vous ?",
+    productsOf: "Produits {vendor} à surveiller", extraOf: "Autres produits {vendor} (séparés par des virgules)",
+    tickAll: "Tout cocher", untickAll: "Tout décocher",
+    watchAll: "Tous les produits {vendor} sont surveillés, même ceux absents de cette liste. Décochez pour restreindre.",
+    watchMain: "Ces {n} produits sont surveillés. Décochez pour restreindre, ou ajoutez-en un ci-dessous.",
+    watchSome: "Seuls les produits cochés ou ajoutés sont surveillés : {n}.",
     versionsTitle: "Vos versions installées (facultatif)",
-    versionsHint: "Seuls les avis qui touchent ces versions seront envoyés. Sur un FortiGate, la version est dans System Information → Firmware, ou avec « get system status ». Un FortiGate fonctionne sous FortiOS. Pour une console ou passerelle UniFi (UDM, UCG…), indiquez sa version d'UniFi OS (UniFi OS Settings → Control Plane → Updates).",
-    addVersion: "+ Ajouter une version", remove: "Retirer", version: "Version",
-    filtersTitle: "3. Ce que vous voulez recevoir", severity: "Sévérité minimale",
+    versionsHint: "Seuls les avis qui touchent ces versions seront envoyés, et chaque alerte indique la version corrigée à installer.",
+    versionsWhere: "Où trouver ma version ?",
+    addVersion: "+ Ajouter une version", remove: "Retirer", version: "Version", product: "Produit",
+    filtersTitle: "Ce que vous voulez recevoir", severity: "Sévérité minimale",
+    sevLow: "Faible", sevMedium: "Moyenne", sevHigh: "Élevée", sevCritical: "Critique",
+    sevRange: "Vous recevrez les alertes : {list}.",
     severityHint: "Les vulnérabilités exploitées (KEV de la CISA) sont toujours envoyées.",
+    advanced: "Réglages avancés",
     sources: "Sources", srcFg: "Flux des éditeurs (conseillé, NVD en secours)", srcBoth: "Flux des éditeurs + NVD", srcNvd: "NVD seulement",
     alertLang: "Langue des alertes", digest: "Message récapitulatif au-delà de (avis d'un coup, 0 = jamais)",
+    retention: "Oublier les avis notifiés après (jours, 0 = jamais)",
     heartbeat: "Envoyer aussi « scan OK » quand il n'y a rien de nouveau",
     unscored: "Envoyer aussi les vulnérabilités pas encore notées",
     epss: "Afficher la probabilité d'exploitation EPSS",
-    channelsTitle: "4. Où recevoir les alertes",
-    channelsHint: "Ouvrez une ou plusieurs applications et remplissez leurs champs. Le guide d'installation explique comment obtenir chaque valeur.",
+    channelsTitle: "Où recevoir les alertes",
+    channelsHint: "Choisissez une ou plusieurs applications et remplissez leurs champs. Le guide d'installation explique comment obtenir chaque valeur.",
     phone: "Votre numéro (format international)", apikey: "Clé d'API envoyée par CallMeBot",
     cmbHint: "CallMeBot est une passerelle tierce gratuite, pas WhatsApp lui-même.",
     tgToken: "Jeton du bot (donné par @BotFather)", tgChat: "Chat id",
@@ -295,23 +546,35 @@ const I18N = {
     localOnly: "Docker ou Python seulement : GitHub n'atteint pas votre réseau local.",
     hassHost: "Adresse et port", hassToken: "Jeton d'accès longue durée",
     sigHost: "Adresse et port de signal-cli-rest-api", sigFrom: "Numéro expéditeur", sigTo: "Numéro destinataire",
-    custom: "Autre application (adresse Apprise)", customUrl: "Adresse(s) Apprise, séparées par un espace",
+    custom: "Autre application", customTitle: "Autre application (adresse Apprise)",
+    customUrl: "Adresse(s) Apprise, séparées par un espace",
+    previewTitle: "APERÇU DE VOTRE ALERTE",
+    previewNote: "Exemple fictif, au niveau de sévérité minimal choisi, tel que Discord l'affiche. Les autres applications reçoivent le même texte.",
     resultTitle: "Vos réglages", secretsTitle: "Secrets",
     secretsHint: "GitHub → votre fork → Settings → Secrets and variables → Actions → Secrets → New repository secret.",
     varsTitle: "Variables", varsHint: "Même page, onglet Variables → New repository variable.",
-    name: "Nom", value: "Valeur", copy: "Copier", download: "Télécharger .env",
+    copy: "Copier", download: "Télécharger .env", dockGo: "Voir les réglages",
     envHint: "Enregistrez ceci dans un fichier nommé .env à côté de docker-compose.yml (ne le commitez jamais).",
-    copied: "Copié dans le presse-papiers.", copyFailed: "Copie impossible : sélectionnez le texte et copiez-le à la main.",
-    none: "(rien)",
+    footer: "Configurateur v2.0 · Licence MIT · Sans lien avec Fortinet, Ubiquiti ou Synology.",
+    copied: "Copié dans le presse-papiers.", copiedShort: "Copié ✓",
+    copyFailed: "Copie impossible : sélectionnez le texte et copiez-le à la main.",
+    none: "(rien)", noSecrets: "Aucun pour l'instant : choisissez une application à l'étape 4.",
+    showSecrets: "Afficher les secrets", hideSecrets: "Masquer les secrets",
+    chReady: "Prêt", chTodo: "À compléter",
+    previewEmpty: "Choisissez un éditeur à l'étape 2 pour voir l'alerte que vous recevrez.",
+    readyOne: "Prêt · 1 réglage", readyMany: "Prêt · {n} réglages",
+    todoOne: "1 point à régler", todoMany: "{n} points à régler",
+    toDark: "Passer au thème sombre", toLight: "Passer au thème clair",
     errNoChannel: "Choisissez au moins une application à l'étape 4.",
-    errVersion: "Version invalide : utilisez des chiffres et des points, par exemple 7.4.3.",
+    errVersion: "Version invalide : utilisez des chiffres séparés par des points ou des tirets, par exemple 7.4.3 ou 7.2.2-72806-3.",
+    errRetention: "Durée de conservation invalide : 0 (tout garder) ou un nombre de jours entre 4 et 36500.",
     errPhone: "Numéro invalide : format international, par exemple +33639980000.",
     errCmb: "WhatsApp : il faut le numéro ET la clé.",
     errTelegram: "Telegram : il faut le jeton ET le chat id.",
     errLocal: "Home Assistant et Signal ne fonctionnent qu'avec Docker ou Python.",
     errMail: "E-mail : identifiant et mot de passe requis.",
     errVendor: "Cochez au moins un éditeur à l'étape 2.",
-    errUnifiVersion: "Vous avez indiqué une version UniFi : cochez aussi Ubiquiti UniFi à l'étape 2.",
+    errVersionVendor: "Vous avez indiqué une version {vendor} : cochez aussi {vendor} à l'étape 2.",
   },
 };
 
@@ -321,66 +584,185 @@ const t = (key) => (I18N[lang.value] && I18N[lang.value][key]) || EN[key] || key
 const EN = {};
 document.querySelectorAll("[data-i18n]").forEach((el) => { EN[el.dataset.i18n] = el.textContent.trim(); });
 Object.assign(EN, {
-  remove: "Remove", version: "Version", copied: "Copied to the clipboard.",
+  remove: "Remove", version: "Version", product: "Product", copied: "Copied to the clipboard.", copiedShort: "Copied ✓",
   copyFailed: "Copy failed: select the text and copy it by hand.", none: "(none)",
+  noSecrets: "None yet: pick an app in step 4.",
+  showSecrets: "Show secrets", hideSecrets: "Hide secrets",
+  chReady: "Ready", chTodo: "To complete",
+  sevRange: "You will receive these alerts: {list}.",
+  previewEmpty: "Pick a vendor in step 2 to see the alert you will receive.",
+  readyOne: "Ready · 1 setting", readyMany: "Ready · {n} settings",
+  todoOne: "1 point to fix", todoMany: "{n} points to fix",
+  toDark: "Switch to the dark theme", toLight: "Switch to the light theme",
   errNoChannel: "Choose at least one app in step 4.",
-  errVersion: "Invalid version: use digits and dots, e.g. 7.4.3.",
+  errVersion: "Invalid version: use digits separated by dots or hyphens, e.g. 7.4.3 or 7.2.2-72806-3.",
+  errRetention: "Invalid retention: 0 (keep everything) or a number of days from 4 to 36500.",
   errPhone: "Invalid number: international format, e.g. +33639980000.",
   errCmb: "WhatsApp: both the number AND the key are needed.",
   errTelegram: "Telegram: both the token AND the chat id are needed.",
   errLocal: "Home Assistant and Signal only work with Docker or Python.",
   errMail: "E-mail: login and password are required.",
   errVendor: "Tick at least one vendor in step 2.",
-  errUnifiVersion: "You gave a UniFi version: also tick Ubiquiti UniFi in step 2.",
+  errVersionVendor: "You gave a {vendor} version: also tick {vendor} in step 2.",
+  productsOf: "{vendor} products to watch", extraOf: "Other {vendor} products (comma-separated)",
+  tickAll: "Tick all", untickAll: "Untick all",
+  watchAll: "Every {vendor} product is watched, including those not listed here. Untick to narrow.",
+  watchMain: "These {n} products are watched. Untick to narrow, or add another one below.",
+  watchSome: "Only the products ticked or added are watched: {n}.",
+});
+// Where each problem is fixed: the element the "points to fix" list leads to.
+const ERR_AT = {
+  errNoChannel: "step-channels", errVersion: "versions-block", errVersionVendor: "vendors",
+  errRetention: "retention", errPhone: "ch-whatsapp", errCmb: "ch-whatsapp", errTelegram: "ch-telegram",
+  errLocal: "step-run", errMail: "ch-email", errVendor: "vendors",
+};
+const val = (id) => $(id).value.trim();
+const VERSION_RE = /^[0-9]+(\.[0-9]+)*(-[0-9]+){0,2}$/;
+const MASK = "••••••••••••";
+let reveal = false;   // secrets are masked on screen until the user asks to see them
+let envReal = "";
+let touched = false;  // problems appear under the fields only once the user has started to fill the form in
+
+function el(tag, cls, ...kids) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  e.append(...kids);
+  return e;
+}
+
+// ── Theme ────────────────────────────────────────────────────────────────────
+const themeBtn = $("theme");
+function setTheme(dark, store) {
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  themeBtn.setAttribute("aria-pressed", String(dark));
+  themeBtn.setAttribute("aria-label", t(dark ? "toLight" : "toDark"));
+  themeBtn.title = t(dark ? "toLight" : "toDark");
+  if (store) {
+    try { localStorage.setItem("fsm-theme", dark ? "dark" : "light"); } catch (e) { /* storage unavailable */ }
+  }
+}
+const isDark = () => document.documentElement.dataset.theme === "dark";
+themeBtn.addEventListener("click", () => setTheme(!isDark(), true));
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
+  let stored = null;
+  try { stored = localStorage.getItem("fsm-theme"); } catch (err) { /* storage unavailable */ }
+  if (!stored) setTheme(e.matches, false);
 });
 
 function applyLanguage() {
   document.documentElement.lang = lang.value;
   document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
   $("guide-link").href = lang.value === "fr" ? "fr/setup.html" : "en/setup.html";
-  document.querySelectorAll(".version-row button").forEach((b) => { b.textContent = t("remove"); });
+  document.querySelectorAll(".version-row").forEach((row) => {
+    row.querySelector("button").textContent = t("remove");
+    row.querySelector("select").setAttribute("aria-label", t("product"));
+    row.querySelector("input").setAttribute("aria-label", t("version"));
+  });
+  VENDORS.forEach((v) => {
+    const fill = (text) => t(text).replace(/\{vendor\}/g, v.name);
+    $("sub-" + v.key).textContent = v.sub[lang.value] || v.sub.en;
+    $("products-label-" + v.key).textContent = fill("productsOf");
+    $("extra-label-" + v.key).textContent = fill("extraOf");
+  });
+  setTheme(isDark(), false);
   render();
 }
 
-// Products
-PRODUCTS.forEach((p) => {
-  const l = document.createElement("label");
-  l.className = "inline";
-  l.innerHTML = `<input type="checkbox" name="product" value="${p}" checked> ${p}`;
-  $("products").appendChild(l);
+// Vendors: one tile each, and its product choices, shown when the vendor is ticked
+const chipsOf = (v) => Array.from(document.querySelectorAll(`input[name=product][data-vendor=${v.key}]`));
+VENDORS.forEach((v) => {
+  const tick = document.createElement("input");
+  tick.type = "checkbox"; tick.name = "vendor"; tick.value = v.key; tick.id = "vendor-" + v.key;
+  const sub = el("span", "tile-sub");
+  sub.id = "sub-" + v.key;
+  $("vendors").appendChild(el("label", "tile", tick, el("span", "tile-body", el("span", "tile-title", v.name), sub)));
+
+  const label = el("p", "label");
+  label.id = "products-label-" + v.key;
+  const all = el("button", "btn ghost small");
+  all.type = "button"; all.id = "all-" + v.key;
+  const chips = el("div", "chips");
+  chips.setAttribute("role", "group"); chips.setAttribute("aria-labelledby", label.id);
+  v.products.forEach((p) => {
+    const input = document.createElement("input");
+    input.type = "checkbox"; input.name = "product"; input.value = p; input.dataset.vendor = v.key; input.checked = true;
+    chips.appendChild(el("label", "chip", input, el("span", "", p)));
+  });
+  const watch = el("p", "hint");
+  watch.id = "watch-" + v.key;
+  const extraLabel = el("label", "");
+  extraLabel.id = "extra-label-" + v.key; extraLabel.htmlFor = "extra-" + v.key;
+  const extra = document.createElement("input");
+  extra.type = "text"; extra.id = "extra-" + v.key; extra.autocomplete = "off";
+  const block = el("div", "vendor-block", el("div", "vendor-head", label, all), chips, watch, extraLabel, extra);
+  block.id = "block-" + v.key; block.hidden = true;
+  $("vendor-blocks").appendChild(block);
+  all.addEventListener("click", () => {
+    const boxes = chipsOf(v);
+    const on = !boxes.every((c) => c.checked);
+    boxes.forEach((c) => { c.checked = on; });
+    edited();
+  });
 });
 
+// What is watched for one vendor: the names to write in WATCHED_PRODUCTS, empty when the vendor keeps
+// the bot's default (every choice ticked, or none, and nothing added).
+function watched(v) {
+  const ticked = chipsOf(v).filter((c) => c.checked).map((c) => c.value);
+  const extra = val("extra-" + v.key).split(",").map((x) => x.trim()).filter(Boolean);
+  const narrowed = extra.length || (ticked.length && ticked.length < v.products.length);
+  return narrowed ? [...new Set([...ticked, ...extra])] : [];
+}
+
+function vendorBlocks() {
+  const ticked = VENDORS.filter((v) => $("vendor-" + v.key).checked);
+  VENDORS.forEach((v) => {
+    $("block-" + v.key).hidden = !ticked.includes(v);
+    const names = watched(v);
+    const text = names.length ? t("watchSome") : t(v.everything ? "watchAll" : "watchMain");
+    $("watch-" + v.key).textContent = text.replace(/\{vendor\}/g, v.name).replace("{n}", names.length || v.products.length);
+    $("all-" + v.key).textContent = t(chipsOf(v).every((c) => c.checked) ? "untickAll" : "tickAll");
+  });
+  $("versions-help").textContent = (ticked.length ? ticked : VENDORS).map((v) => v.help[lang.value] || v.help.en).join(" ");
+}
+
 // Installed versions
-function addVersionRow(product = "FortiOS", version = "") {
+function addVersionRow(product, version = "") {
+  // By default, a product of the first vendor ticked.
+  const first = VENDORS.find((v) => $("vendor-" + v.key).checked);
+  product = product || (first ? first.sample.product : "");
   const row = document.createElement("div");
   row.className = "row version-row";
   const sel = document.createElement("select");
-  sel.setAttribute("aria-label", "Product");
-  [["Fortinet", PRODUCTS.filter((p) => p !== "FortiGate")], ["Ubiquiti UniFi", UNIFI_PRODUCTS]].forEach(([label, list]) => {
+  sel.setAttribute("aria-label", t("product"));
+  VENDORS.forEach((v) => {
     const group = document.createElement("optgroup");
-    group.label = label;
-    list.forEach((p) => group.appendChild(new Option(p, p, false, p === product)));
+    group.label = v.name;
+    v.products.filter((p) => !(v.noVersion || []).includes(p))
+      .forEach((p) => group.appendChild(new Option(p, p, false, p === product)));
     sel.appendChild(group);
   });
   const inp = document.createElement("input");
   inp.type = "text"; inp.placeholder = "7.4.3"; inp.value = version; inp.setAttribute("aria-label", t("version"));
   const btn = document.createElement("button");
-  btn.type = "button"; btn.className = "secondary"; btn.textContent = t("remove");
-  btn.addEventListener("click", () => { row.remove(); render(); });
+  btn.type = "button"; btn.className = "btn ghost"; btn.textContent = t("remove");
+  btn.addEventListener("click", () => { row.remove(); edited(); });
   row.append(sel, inp, btn);
   $("versions").appendChild(row);
+  return inp;
 }
-$("add-version").addEventListener("click", () => { addVersionRow(); render(); });
+$("add-version").addEventListener("click", () => { addVersionRow().focus(); render(); });
 
 $("ntfy-random").addEventListener("click", () => {
   const bytes = new Uint8Array(8);
   crypto.getRandomValues(bytes);
-  $("ntfy-topic").value = "forti-alerts-" + Array.from(bytes, (b) => (b % 36).toString(36)).join("");
+  $("ntfy-topic").value = "security-alerts-" + Array.from(bytes, (b) => (b % 36).toString(36)).join("");
   render();
 });
 
-const val = (id) => $(id).value.trim();
 const enc = encodeURIComponent;
+// A problem to fix: its key says where it is shown, its text is what the user reads.
+const problem = (key, vendor = "") => ({ key, text: t(key).replace(/\{vendor\}/g, vendor) });
 
 function build() {
   const mode = document.querySelector("input[name=mode]:checked").value;
@@ -390,25 +772,21 @@ function build() {
   const urls = [];
 
   // Vendors, products and versions
-  const vendors = Array.from(document.querySelectorAll("input[name=vendor]:checked")).map((c) => c.value);
-  const fortinet = vendors.includes("fortinet");
-  $("fortinet-box").hidden = !fortinet;
-  $("unifi-box").hidden = !vendors.includes("unifi");
-  if (!vendors.length) errors.push(t("errVendor"));
-  else if (vendors.join(",") !== "fortinet") vars.push(["VENDORS", vendors.join(",")]);
-  const checked = fortinet
-    ? Array.from(document.querySelectorAll("input[name=product]:checked")).map((c) => c.value) : [];
-  const extra = val("extra-products").split(",").map((s) => s.trim()).filter(Boolean);
-  const products = checked.concat(extra).join(",");
-  // All Fortinet products ticked and nothing else = the default list: no need to set it.
-  if (products && products !== DEFAULT_PRODUCTS) vars.push(["WATCHED_PRODUCTS", products]);
+  const vendors = VENDORS.filter((v) => $("vendor-" + v.key).checked);
+  const keys = vendors.map((v) => v.key);
+  if (!vendors.length) errors.push(problem("errVendor"));
+  else if (keys.join(",") !== "fortinet") vars.push(["VENDORS", keys.join(",")]);  // fortinet alone is the bot's default
+  // A vendor left on its default writes no name: the bot then keeps that vendor's own default.
+  const products = vendors.flatMap(watched);
+  if (products.length) vars.push(["WATCHED_PRODUCTS", products.join(",")]);
   const versions = [];
   document.querySelectorAll(".version-row").forEach((row) => {
     const v = row.querySelector("input").value.trim();
     if (!v) return;
-    if (!/^[0-9]+(\.[0-9]+)*$/.test(v)) errors.push(t("errVersion"));
+    if (!VERSION_RE.test(v)) errors.push(problem("errVersion"));
     const product = row.querySelector("select").value;
-    if (UNIFI_PRODUCTS.includes(product) && !vendors.includes("unifi")) errors.push(t("errUnifiVersion"));
+    const owner = VENDORS.find((x) => x.products.includes(product));
+    if (owner && !vendors.includes(owner)) errors.push(problem("errVersionVendor", owner.name));
     versions.push(`${product}=${v}`);
   });
   if (versions.length) vars.push(["INSTALLED_VERSIONS", versions.join(",")]);
@@ -417,6 +795,12 @@ function build() {
   if ($("sources").value !== "vendor") vars.push(["SOURCES", $("sources").value]);
   if ($("alert-lang").value !== "en") vars.push(["ALERT_LANGUAGE", $("alert-lang").value]);
   if (val("digest") !== "" && val("digest") !== "5") vars.push(["DIGEST_THRESHOLD", val("digest")]);
+  // Must be 0 or greater than DAYS_BACK (3 by default, not set by this form).
+  if (val("retention") !== "" && val("retention") !== "365") {
+    const days = Number(val("retention"));
+    if (!/^[0-9]+$/.test(val("retention")) || days > 36500 || (days > 0 && days <= 3)) errors.push(problem("errRetention"));
+    else vars.push(["SEEN_RETENTION_DAYS", String(days)]);
+  }
   if ($("heartbeat").checked) vars.push(["SEND_OK_MESSAGE", "true"]);
   if ($("unscored").checked) vars.push(["NOTIFY_UNSCORED", "true"]);
   if (!$("epss").checked) vars.push(["EPSS", "false"]);
@@ -424,12 +808,12 @@ function build() {
   // Channels
   const phoneOk = (p) => /^\+?[0-9]{6,15}$/.test(p.replace(/\s/g, ""));
   if (val("cmb-phone") || val("cmb-key")) {
-    if (!val("cmb-phone") || !val("cmb-key")) errors.push(t("errCmb"));
-    else if (!phoneOk(val("cmb-phone"))) errors.push(t("errPhone"));
+    if (!val("cmb-phone") || !val("cmb-key")) errors.push(problem("errCmb"));
+    else if (!phoneOk(val("cmb-phone"))) errors.push(problem("errPhone"));
     else secrets.push(["CALLMEBOT_PHONE", val("cmb-phone").replace(/\s/g, "")], ["CALLMEBOT_APIKEY", val("cmb-key")]);
   }
   if (val("tg-token") || val("tg-chat")) {
-    if (!val("tg-token") || !val("tg-chat")) errors.push(t("errTelegram"));
+    if (!val("tg-token") || !val("tg-chat")) errors.push(problem("errTelegram"));
     else urls.push(`tgram://${val("tg-token")}/${val("tg-chat")}`);
   }
   if (val("ntfy-topic")) {
@@ -437,7 +821,7 @@ function build() {
     urls.push(`ntfys://${server}/${enc(val("ntfy-topic"))}`);
   }
   if (val("mail-user") || val("mail-pass")) {
-    if (!val("mail-user") || !val("mail-pass")) errors.push(t("errMail"));
+    if (!val("mail-user") || !val("mail-pass")) errors.push(problem("errMail"));
     else if (document.querySelector("input[name=mail-kind]:checked").value === "gmail") {
       const to = val("mail-to") ? `?to=${enc(val("mail-to"))}` : "";
       urls.push(`mailtos://${enc(val("mail-user"))}:${enc(val("mail-pass"))}@gmail.com${to}`);
@@ -457,73 +841,263 @@ function build() {
   if (val("sig-from") && val("sig-to")) {
     local.push(`signal://${val("sig-host") || "localhost:8080"}/${val("sig-from")}/${val("sig-to")}`);
   }
-  if (local.length && mode === "github") errors.push(t("errLocal"));
+  if (local.length && mode === "github") errors.push(problem("errLocal"));
   urls.push(...local);
   if (val("custom")) urls.push(...val("custom").split(/\s+/));
   if (urls.length) secrets.push(["NOTIFY_URLS", urls.join(" ")]);
-  if (!secrets.length) errors.push(t("errNoChannel"));
+  if (!secrets.length) errors.push(problem("errNoChannel"));
   if (mode === "env" && val("interval") !== "") vars.push(["INTERVAL_MINUTES", val("interval")]);
-  return { mode, errors: [...new Set(errors)], secrets, vars };
+  return { mode, errors: [...new Map(errors.map((e) => [e.text, e])).values()], secrets, vars };
 }
 
-function rows(tbody, list) {
-  tbody.replaceChildren();
-  if (!list.length) {
-    const tr = tbody.insertRow();
-    const td = tr.insertCell(); td.colSpan = 3; td.textContent = t("none");
+// ── Notification apps: one tile per app, its fields below ────────────────────
+const tiles = Array.from(document.querySelectorAll(".ch-tile"));
+// any: the user started to fill it in; ok: it yields a setting; errs: the problems that belong to it.
+const CHANNELS = {
+  discord: { any: () => val("discord") },
+  whatsapp: { any: () => val("cmb-phone") || val("cmb-key"), errs: ["errCmb", "errPhone"] },
+  telegram: { any: () => val("tg-token") || val("tg-chat"), errs: ["errTelegram"] },
+  ntfy: { any: () => val("ntfy-topic") },
+  email: { any: () => val("mail-user") || val("mail-pass"), errs: ["errMail"] },
+  slack: { any: () => val("slack") },
+  teams: { any: () => val("teams") },
+  hass: { any: () => val("hass-host") || val("hass-token"), ok: () => val("hass-host") && val("hass-token"), errs: ["errLocal"] },
+  signal: { any: () => val("sig-from") || val("sig-to"), ok: () => val("sig-from") && val("sig-to"), errs: ["errLocal"] },
+  custom: { any: () => val("custom") },
+};
+
+function showChannel(name) {
+  tiles.forEach((b) => {
+    const on = b.dataset.ch === name;
+    b.setAttribute("aria-expanded", String(on));
+    $("ch-" + b.dataset.ch).hidden = !on;
+  });
+}
+tiles.forEach((b) => b.addEventListener("click", () => {
+  const open = b.getAttribute("aria-expanded") !== "true";
+  showChannel(open ? b.dataset.ch : null);
+  if (open) $("ch-" + b.dataset.ch).querySelector("input").focus();
+}));
+
+function channelStates(keys) {
+  tiles.forEach((b) => {
+    const c = CHANNELS[b.dataset.ch];
+    const started = Boolean(c.any());
+    const complete = c.ok ? Boolean(c.ok()) : started;
+    const state = !started ? "" : (complete && !(c.errs || []).some((k) => keys.includes(k))) ? "ready" : "todo";
+    b.classList.toggle("ready", state === "ready");
+    b.classList.toggle("todo", state === "todo");
+    b.querySelector(".ch-state").textContent = state ? t(state === "ready" ? "chReady" : "chTodo") : "";
+  });
+}
+
+// ── Preview of the alert (made-up advisory, real layout and wording) ─────────
+const SEVERITY = {
+  CRITICAL: { emoji: "\u{1F534}", color: "#ff0000", score: "9.8" },
+  HIGH: { emoji: "\u{1F7E0}", color: "#ff6600", score: "8.1" },
+  MEDIUM: { emoji: "\u{1F7E1}", color: "#ffcc00", score: "5.3" },
+  LOW: { emoji: "\u{1F535}", color: "#0099ff", score: "3.1" },
+};
+const ALERT_TEXT = {
+  en: { sev: { CRITICAL: "CRITICAL", HIGH: "HIGH", MEDIUM: "MEDIUM", LOW: "LOW" }, what: "What to do", colon: ":",
+        upgrade: ["Upgrade ", " or later"], affected: " affected", published: "Published", products: "Products",
+        yourVersion: "Your version", links: "Links" },
+  fr: { sev: { CRITICAL: "CRITIQUE", HIGH: "ÉLEVÉE", MEDIUM: "MOYENNE", LOW: "FAIBLE" }, what: "Que faire", colon: " :",
+        upgrade: ["Mettre à jour ", " ou plus récent"], affected: " touchée", published: "Publié le", products: "Produits",
+        yourVersion: "Votre version", links: "Liens" },
+};
+function previewPick() {
+  const ticked = VENDORS.filter((v) => $("vendor-" + v.key).checked);
+  for (const row of document.querySelectorAll(".version-row")) {
+    const version = row.querySelector("input").value.trim();
+    const product = row.querySelector("select").value;
+    const vendor = ticked.find((v) => v.products.includes(product));
+    if (vendor && VERSION_RE.test(version)) return { vendor, product, version };
+  }
+  const vendor = ticked[0];
+  if (!vendor) return null;
+  const chip = chipsOf(vendor).find((c) => c.checked);
+  return { vendor, product: chip ? chip.value : vendor.sample.product, version: "" };
+}
+
+function renderPreview() {
+  const language = ALERT_TEXT[$("alert-lang").value] ? $("alert-lang").value : "en";
+  const L = ALERT_TEXT[language];
+  const level = $("severity").value;
+  const sev = SEVERITY[level];
+  const box = $("embed");
+  const pick = previewPick();
+  if (!pick) {  // no vendor ticked yet
+    box.style.setProperty("--sev", "#808080");
+    box.replaceChildren(el("p", "embed-empty", t("previewEmpty")));
     return;
   }
-  for (const [name, value] of list) {
-    const tr = tbody.insertRow();
-    const n = document.createElement("code"); n.textContent = name; tr.insertCell().appendChild(n);
-    const v = document.createElement("code"); v.textContent = value; tr.insertCell().appendChild(v);
-    const b = document.createElement("button"); b.type = "button"; b.className = "secondary"; b.textContent = t("copy");
-    b.addEventListener("click", () => copy(value));
-    tr.insertCell().appendChild(b);
+  const { vendor, product, version } = pick;
+  const s = vendor.sample;
+  const base = version || s.version;
+  const fixed = base.replace(/([0-9]+)(?![\s\S]*[0-9])/, (n) => String(Number(n) + 2));  // a later release, made up
+  const branch = base.split(/[.-]/).slice(0, 2).join(".");
+  const what = el("p", "", el("strong", "", L.what), L.colon + " ");
+  if (version) what.append(L.upgrade[0] + `${product} ${version} → `, el("strong", "", fixed), L.upgrade[1]);
+  else what.append(`${product} ${branch} → ${fixed}`);
+  const field = (name, wide, ...value) => el("div", wide ? "wide" : "", el("dt", "", name), el("dd", "", ...value));
+  const fields = el("dl", "embed-fields",
+    field("CVSS", false, el("strong", "", sev.score), " / 10"),
+    field("EPSS", false, $("epss").checked ? el("strong", "", "2.4%") : "—"),
+    field(L.published, false, new Date().toISOString().slice(0, 10)));
+  if (version) fields.append(field(L.yourVersion, true, `⚠️ ${product} ${version}${L.affected}`));
+  fields.append(
+    field(L.products, true, product),
+    field("CVE", true, "CVE-2099-0001"),
+    field(L.links, true, el("span", "fake-link", s.label[language]), " · ", el("span", "fake-link", "NVD")));
+  box.style.setProperty("--sev", sev.color);
+  box.replaceChildren(
+    el("div", "embed-author", `${s.source} · ${s.id}`),
+    el("div", "embed-title", `${sev.emoji} ${L.sev[level]} · ${product} — ${s.title}`),
+    el("p", "", `A vulnerability in ${product} may allow a remote unauthenticated attacker to execute arbitrary code via specially crafted requests.`),
+    what, fields,
+    el("div", "embed-footer", `${vendor.brand} Security Monitor`));
+}
+
+// ── Settings panel ───────────────────────────────────────────────────────────
+function kv(list, items, secret) {
+  list.replaceChildren();
+  if (!items.length) {
+    list.appendChild(el("li", "empty", t(secret ? "noSecrets" : "none")));
+    return;
+  }
+  for (const [name, value] of items) {
+    const b = el("button", "btn ghost small", t("copy"));
+    b.type = "button";
+    b.setAttribute("aria-label", `${t("copy")} ${name}`);
+    b.addEventListener("click", () => copy(value, b));
+    list.appendChild(el("li", "", el("code", "k", name), b, el("code", "v", secret && !reveal ? MASK : value)));
   }
 }
 
-function envText(r) {
+function envText(r, masked) {
   const quote = (v) => (/[\s#"'$]/.test(v) ? `"${v.replace(/(["\\$])/g, "\\$1")}"` : v);
-  return ["# Fortinet Security Monitor — generated by the configurator. Never commit this file.",
-          ...r.secrets.map(([k, v]) => `${k}=${quote(v)}`),
+  return ["# Security Monitor — generated by the configurator. Never commit this file.",
+          ...r.secrets.map(([k, v]) => `${k}=${masked ? MASK : quote(v)}`),
           ...r.vars.map(([k, v]) => `${k}=${quote(v)}`)].join("\n") + "\n";
+}
+
+// Minimum severity: the level chosen and the levels above it are shown as included.
+function severityRange() {
+  const segs = Array.from(document.querySelectorAll(".seg"));
+  const from = segs.findIndex((seg) => seg.querySelector("input").checked);
+  segs.forEach((seg, i) => seg.classList.toggle("in", i >= from));
+  const names = segs.slice(from).map((seg) => seg.querySelector("[data-i18n]").textContent);
+  $("severity-range").textContent = t("sevRange").replace("{list}", names.join(", "));
+}
+
+function goTo(id) {
+  const target = $(id);
+  if (!target) return;
+  if (id.startsWith("ch-")) showChannel(id.slice(3));
+  if (id === "retention") $("advanced").open = true;
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  target.scrollIntoView({ block: id === "settings" ? "start" : "center", behavior: calm ? "auto" : "smooth" });
+  const focusable = target.matches("input, select, button") || target.hasAttribute("tabindex") ? target
+    : target.querySelector("input:not([type=hidden]), select, button");
+  if (focusable) focusable.focus({ preventScroll: true });
 }
 
 function render() {
   const r = build();
-  $("errors").textContent = r.errors.join(" ");
+  const keys = r.errors.map((e) => e.key);
+  vendorBlocks();
+  severityRange();
   $("interval-box").hidden = r.mode !== "env";
   $("out-github").hidden = r.mode !== "github";
   $("out-env").hidden = r.mode !== "env";
-  rows($("secrets"), r.secrets);
-  rows($("vars"), r.vars);
-  $("env").value = envText(r);
+
+  // Each problem under the field it is about, and in the list of the settings panel.
+  document.querySelectorAll(".field-error").forEach((slot) => {
+    const mine = slot.dataset.err.split(" ");
+    const messages = r.errors.filter((e) => mine.includes(e.key)).map((e) => e.text);
+    slot.hidden = !messages.length || !touched;
+    slot.textContent = messages.join(" ");
+  });
+  if (keys.includes("errRetention")) $("advanced").open = true;
+  const issues = $("issues");
+  issues.replaceChildren(...r.errors.map((e) => {
+    const b = el("button", "issue", e.text);
+    b.type = "button";
+    b.addEventListener("click", () => goTo(ERR_AT[e.key] || "form"));
+    return el("li", "", b);
+  }));
+  issues.hidden = !r.errors.length;
+
+  const count = r.errors.length || r.secrets.length + r.vars.length;
+  const kind = r.errors.length ? "todo" : "ready";
+  const label = t(kind + (count === 1 ? "One" : "Many")).replace("{n}", count);
+  for (const pill of [$("state"), $("dock-state")]) {
+    pill.className = "pill " + kind;
+    if (pill.textContent !== label) pill.textContent = label;
+  }
+
+  kv($("secrets"), r.secrets, true);
+  kv($("vars"), r.vars, false);
+  $("reveal").hidden = !r.secrets.length;
+  $("reveal-env").hidden = !r.secrets.length;
+  for (const b of [$("reveal"), $("reveal-env")]) {
+    b.textContent = t(reveal ? "hideSecrets" : "showSecrets");
+    b.setAttribute("aria-pressed", String(reveal));
+  }
+  envReal = envText(r, false);
+  $("env").value = reveal ? envReal : envText(r, true);
   $("status").textContent = "";
+  channelStates(keys);
+  renderPreview();
 }
 
-async function copy(text) {
+async function copy(text, button) {
+  let done = false;
   try {
     await navigator.clipboard.writeText(text);
-    $("status").textContent = t("copied");
+    done = true;
   } catch (e) {
-    $("status").textContent = t("copyFailed");
+    // No clipboard access (some browsers on a local file): fall back to a temporary text field.
+    const area = el("textarea", "");
+    area.value = text;
+    area.style.position = "fixed"; area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    try { done = document.execCommand("copy"); } catch (err) { done = false; }
+    area.remove();
+  }
+  $("status").textContent = t(done ? "copied" : "copyFailed");
+  if (done && button) {
+    const before = button.textContent;
+    button.textContent = t("copiedShort");
+    setTimeout(() => { if (button.isConnected) button.textContent = before; }, 1500);
   }
 }
 
-$("copy-env").addEventListener("click", () => copy($("env").value));
+for (const b of [$("reveal"), $("reveal-env")]) b.addEventListener("click", () => { reveal = !reveal; render(); });
+$("copy-env").addEventListener("click", () => copy(envReal, $("copy-env")));
 $("download-env").addEventListener("click", () => {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([$("env").value], { type: "text/plain" }));
+  a.href = URL.createObjectURL(new Blob([envReal], { type: "text/plain" }));
   a.download = ".env";
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
 
+// Phone and tablet: the bar at the bottom leads to the settings, and hides once they are on screen.
+$("dock-go").addEventListener("click", () => goTo("settings"));
+if ("IntersectionObserver" in window) {
+  new IntersectionObserver(([entry]) => $("dock").classList.toggle("off", entry.isIntersecting)).observe($("settings"));
+}
+
+document.querySelectorAll("input[name=sev-choice]").forEach((r) =>
+  r.addEventListener("change", () => { if (r.checked) $("severity").value = r.value; }));
 document.querySelectorAll("input[name=mail-kind]").forEach((r) =>
   r.addEventListener("change", () => { $("smtp-box").hidden = r.value !== "smtp" || !r.checked; render(); }));
-$("form").addEventListener("input", render);
-$("form").addEventListener("change", render);
+const edited = () => { touched = true; render(); };
+$("form").addEventListener("input", edited);
+$("form").addEventListener("change", edited);
 lang.addEventListener("change", applyLanguage);
 lang.value = (navigator.language || "en").toLowerCase().startsWith("fr") ? "fr" : "en";
 $("alert-lang").value = lang.value;
