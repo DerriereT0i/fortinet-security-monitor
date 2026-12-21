@@ -134,7 +134,11 @@ button { font: inherit; }
 .seg input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .seg > span { display: flex; align-items: center; justify-content: center; gap: .4rem; min-height: 2.6rem; padding: .3rem .25rem;
               font-size: .86rem; color: var(--muted); background: var(--surface); }
-.seg input:checked + span { background: var(--fg); color: var(--surface); }
+.seg .dot { opacity: .35; }
+/* The level chosen and every level above it are filled: the minimum includes them. */
+.seg.in > span { background: var(--fg); color: var(--surface); }
+.seg.in .dot { opacity: 1; }
+.seg.in + .seg.in { border-left-color: var(--muted); }
 .seg input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: -3px; }
 .dot { flex: none; width: .65rem; height: .65rem; border-radius: 50%; background: var(--c); }
 .advanced { margin-top: 1.2rem; padding-top: .9rem; border-top: 1px solid var(--line); }
@@ -282,6 +286,7 @@ footer { color: var(--muted); font-size: .85rem; text-align: center; padding: 1r
           <label class="seg"><input type="radio" name="sev-choice" value="CRITICAL"><span><i class="dot" style="--c:#ff0000"></i><span data-i18n="sevCritical">Critical</span></span></label>
         </div>
         <input type="hidden" id="severity" value="HIGH">
+        <p class="hint" id="severity-range"></p>
         <p class="hint" data-i18n="severityHint">Exploited vulnerabilities (CISA KEV) are always sent.</p>
         <label for="alert-lang" data-i18n="alertLang">Language of the alerts</label>
         <select id="alert-lang"><option value="en">English</option><option value="fr">Français</option></select>
@@ -519,6 +524,7 @@ const I18N = {
     addVersion: "+ Ajouter une version", remove: "Retirer", version: "Version", product: "Produit",
     filtersTitle: "Ce que vous voulez recevoir", severity: "Sévérité minimale",
     sevLow: "Faible", sevMedium: "Moyenne", sevHigh: "Élevée", sevCritical: "Critique",
+    sevRange: "Vous recevrez les alertes : {list}.",
     severityHint: "Les vulnérabilités exploitées (KEV de la CISA) sont toujours envoyées.",
     advanced: "Réglages avancés",
     sources: "Sources", srcFg: "Flux des éditeurs (conseillé, NVD en secours)", srcBoth: "Flux des éditeurs + NVD", srcNvd: "NVD seulement",
@@ -583,6 +589,7 @@ Object.assign(EN, {
   noSecrets: "None yet: pick an app in step 4.",
   showSecrets: "Show secrets", hideSecrets: "Hide secrets",
   chReady: "Ready", chTodo: "To complete",
+  sevRange: "You will receive these alerts: {list}.",
   previewEmpty: "Pick a vendor in step 2 to see the alert you will receive.",
   readyOne: "Ready · 1 setting", readyMany: "Ready · {n} settings",
   todoOne: "1 point to fix", todoMany: "{n} points to fix",
@@ -975,6 +982,15 @@ function envText(r, masked) {
           ...r.vars.map(([k, v]) => `${k}=${quote(v)}`)].join("\n") + "\n";
 }
 
+// Minimum severity: the level chosen and the levels above it are shown as included.
+function severityRange() {
+  const segs = Array.from(document.querySelectorAll(".seg"));
+  const from = segs.findIndex((seg) => seg.querySelector("input").checked);
+  segs.forEach((seg, i) => seg.classList.toggle("in", i >= from));
+  const names = segs.slice(from).map((seg) => seg.querySelector("[data-i18n]").textContent);
+  $("severity-range").textContent = t("sevRange").replace("{list}", names.join(", "));
+}
+
 function goTo(id) {
   const target = $(id);
   if (!target) return;
@@ -991,6 +1007,7 @@ function render() {
   const r = build();
   const keys = r.errors.map((e) => e.key);
   vendorBlocks();
+  severityRange();
   $("interval-box").hidden = r.mode !== "env";
   $("out-github").hidden = r.mode !== "github";
   $("out-env").hidden = r.mode !== "env";
