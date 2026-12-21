@@ -425,7 +425,7 @@ function build() {
   document.querySelectorAll(".version-row").forEach((row) => {
     const v = row.querySelector("input").value.trim();
     if (!v) return;
-    if (!/^[0-9]+([.-][0-9]+)*$/.test(v)) errors.push(t("errVersion"));
+    if (!/^[0-9]+(\.[0-9]+)*(-[0-9]+){0,2}$/.test(v)) errors.push(t("errVersion"));
     const product = row.querySelector("select").value;
     if (UNIFI_PRODUCTS.includes(product) && !vendors.includes("unifi")) errors.push(t("errUnifiVersion"));
     if (SYNOLOGY_PRODUCTS.includes(product) && !vendors.includes("synology")) errors.push(t("errSynologyVersion"));

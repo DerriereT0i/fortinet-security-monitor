@@ -6,6 +6,7 @@ All data below is fictitious (CVE-2099-*, FG-IR-99-*, example.invalid).
 import dataclasses
 import json
 import re
+import time
 from datetime import datetime, timezone
 
 import pytest
@@ -1963,3 +1964,188 @@ def test_synology_parsers_mini_fuzz():
         for _product, rng_ in v.affected:
             assert isinstance(monitor.in_range("7.2.2-72806-3", rng_), bool)
         assert isinstance(monitor.advice(v, {"dsm": "7.2.2-72806-3"}), str)
+
+
+# ── Synology: cases found by the independent review ─────────────────────────────────────────────
+def synology_status(rows, product, version):
+    products, affected, fixes = monitor.synology_affected(monitor.synology_rows(synology_page(rows)))
+    return monitor.version_status(Vuln(id="x", products=products, affected=affected, fixes=fixes), {product: version})
+
+
+@pytest.mark.parametrize("older,newer", [
+    ("7.2-64570-3", "7.2.1-69057"), ("7.2-64570-4", "7.2.2-72806-1"), ("7.4-90075", "7.4.1-90080-2"),
+    ("7.3-81180", "7.3.2-86009-6"), ("1.1-65374", "1.1.1-65400"), ("7.2-64570", "7.2-64570-1"),
+    ("7.2", "7.2-64570"), ("7.4.2", "7.4.3"), ("7.4", "7.4.1"),
+])
+def test_first_release_of_a_branch_sorts_before_its_later_releases(older, newer):
+    assert monitor._cmp(monitor._vtuple(older), monitor._vtuple(newer)) < 0
+    assert monitor.in_range(older, {"end_excl": newer}) and not monitor.in_range(newer, {"end_excl": older})
+
+
+def test_synology_fix_written_without_a_third_number():
+    rows = [("DSM 7.4", "Critical", "Upgrade to 7.4-90075 or above."),
+            ("DSM 7.3", "Critical", "Upgrade to 7.3-81180 or above."),
+            ("DSM 7.2", "Critical", "Upgrade to 7.2-64570-4 or above.")]
+    for version, expected in [
+        ("7.4.1-90080-2", "not_affected"), ("7.4-90075", "not_affected"), ("7.4-90070", "affected"),
+        ("7.3.2-86009-6", "not_affected"), ("7.3-81100", "affected"),
+        ("7.2.2-72806-1", "not_affected"), ("7.2.1-69057-6", "not_affected"), ("7.2-64570-3", "affected"),
+    ]:
+        assert synology_status(rows, "dsm", version) == expected, version
+
+
+def test_synology_first_release_is_older_than_the_listed_branches():
+    rows = [("DSM 7.2.2", "Important", "Upgrade to 7.2.2-72806-3 or above."),
+            ("DSM 7.2.1", "Important", "Upgrade to 7.2.1-69057-7 or above.")]
+    assert synology_status(rows, "dsm", "7.2-64570-3") == "affected"
+
+
+def test_synology_branch_missing_between_two_listed_branches():
+    rows = [("DSM 7.2", "Critical", "Upgrade to 7.2.2-72806-1 or above."),
+            ("DSM 7.1", "Critical", "Upgrade to 7.1.1-42962-7 or above."),
+            ("DSM 6.2", "Critical", "Upgrade to 6.2.4-25556-8 or above.")]
+    assert synology_status(rows, "dsm", "7.0.1-42218-6") == "affected"   # 7.0 is not listed: no fix for it
+    assert synology_status(rows, "dsm", "6.2.4-25556-8") == "not_affected"
+    assert synology_status(rows, "dsm", "7.1.1-42962-7") == "not_affected"
+    assert synology_status(rows, "dsm", "7.3.2-86009") == "not_affected"  # newer than every listed branch
+    rows[1] = ("DSM 7.1", "Not affected", "N/A")
+    assert synology_status(rows, "dsm", "7.0.1-42218-6") == "not_affected"  # the next listed branch is not affected
+    assert synology_status(rows, "dsm", "7.1.1-42962-1") == "not_affected"
+
+
+def test_synology_two_fixes_in_one_cell():
+    rows = [("DSM 7.2", "Critical", "Upgrade to 7.2.2-72806-10 or above. Upgrade to 7.2.1-69057-13 or above."),
+            ("DSM Enterprise 1.0", "Important", "Upgrade to 1.0.1-101205-1 or 1.0.1-101795-1 or above."),
+            ("PHP 7.4", "Important", "Upgrade to 7.4.33-0010 or above. Upgrade to 7.4.33-0122 or above.")]
+    products, affected, fixes = monitor.synology_affected(monitor.synology_rows(synology_page(rows)))
+    v = Vuln(id="x", products=products, affected=affected, fixes=fixes)
+    for product, version, status, fixed in [
+        ("dsm", "7.2.2-72806-5", "affected", "7.2.2-72806-10"),   # never a downgrade to 7.2.1
+        ("dsm", "7.2.1-69057-2", "affected", "7.2.1-69057-13"),
+        ("dsm", "7.2.2-72806-10", "not_affected", None), ("dsm", "7.2.1-69057-13", "not_affected", None),
+        ("dsmenterprise", "1.0.1-101205-1", "not_affected", None),  # the first build line is fixed
+        ("dsmenterprise", "1.0.1-101795", "affected", "1.0.1-101795-1"),
+        ("dsmenterprise", "1.0.1-101205", "affected", "1.0.1-101205-1"),
+        ("php", "7.4.33-0005", "affected", "7.4.33-0010"), ("php", "7.4.33-0010", "not_affected", None),
+    ]:
+        assert monitor.version_status(v, {product: version}) == status, version
+        if fixed:
+            assert f"**{fixed}**" in monitor.advice(v, {product: version}), version
+
+
+def test_advice_picks_the_smallest_fix_above_the_installed_version():
+    v = Vuln(id="FG-IR-99-900", products=["FortiOS"],
+             affected=[("fortios", {"start_incl": "7.4.0", "end_excl": "7.4.9"})],
+             fixes=[{"product": "fortios", "name": "FortiOS", "branch": "7.4", "fixed": "7.4.9", "upcoming": False,
+                     "text": ""},
+                    {"product": "fortios", "name": "FortiOS", "branch": "7.4", "fixed": "7.4.5", "upcoming": False,
+                     "text": ""}])
+    assert "**7.4.5**" in monitor.advice(v, {"fortios": "7.4.3"})
+    assert "**7.4.9**" in monitor.advice(v, {"fortios": "7.4.6"})
+
+
+SYN_SHARED_RSS = synology_rss([
+    ("Synology-SA-99:11 BeeStation", "Synology_SA_99_11", "CVE-2099-0600 allows remote attackers to run code.",
+     "Fri, 09 Jan 2099 11:00:00 +0800"),
+    ("Synology-SA-99:10 DSM", "Synology_SA_99_10", "CVE-2099-0600 allows remote attackers to run code.",
+     "Fri, 09 Jan 2099 10:00:00 +0800"),
+])
+
+
+def synology_shared_routes(items=SYN_SHARED_RSS):
+    r = routes(rss_content=rss([]))
+    r[monitor.SYNOLOGY_RSS_URL] = FakeResponse(content=items)
+    r[monitor.SYNOLOGY_ADVISORY_URL.format("99", "10")] = FakeResponse(content=synology_page(
+        [("DSM 7.3", "Critical", "Upgrade to 7.3.2-86009-6 or above.")]).encode())
+    r[monitor.SYNOLOGY_ADVISORY_URL.format("99", "11")] = FakeResponse(content=synology_page(
+        [("BeeStation OS 1.5", "Critical", "Upgrade to 1.5.6-68000 or above.")]).encode())
+    return r
+
+
+def test_run_two_synology_advisories_sharing_a_cve_are_both_sent(cfg):
+    cfg.vendors, cfg.products = ["synology"], ["DSM"]
+    session = FakeSession(synology_shared_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    titles = embeds(session)
+    assert len(titles) == 1 and "Synology-SA-99:10" in titles[0]  # the BeeStation advisory does not hide DSM's
+
+    cfg.products = []
+    session = FakeSession(synology_shared_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    titles = embeds(session)
+    assert len(titles) == 1 and "Synology-SA-99:11" in titles[0]  # new advisory, same CVE: sent once
+    session = FakeSession(synology_shared_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0 and session.posts == []
+
+
+def test_run_second_advisory_for_a_known_cve_arrives_on_a_later_run(cfg):
+    cfg.vendors = ["synology"]
+    first = synology_rss([("Synology-SA-99:10 DSM", "Synology_SA_99_10", "CVE-2099-0600 allows code execution.",
+                           "Fri, 09 Jan 2099 10:00:00 +0800")])
+    session = FakeSession(synology_shared_routes(first))
+    assert monitor.run(cfg, session=session, now=NOW) == 0 and len(session.posts) == 1
+    assert monitor.load_seen(cfg.seen_file)["CVE-2099-0600"]["via"] == "Synology-SA-99:10"
+    session = FakeSession(synology_shared_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    titles = embeds(session)
+    assert len(titles) == 1 and "Synology-SA-99:11" in titles[0]
+
+
+def test_run_advisory_for_a_cve_announced_from_nvd_is_not_sent_again(cfg):
+    # Seen through NVD (or an older version of the bot): the vendor advisory for the same CVE stays silent.
+    monitor.save_seen(cfg.seen_file, {"CVE-2099-0001": {"notified": "2099-01-09", "kev": False},
+                                      "CVE-2099-0003": {"notified": "2099-01-09", "kev": False,
+                                                        "via": "CVE-2099-0003"}})
+    session = FakeSession(routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0 and session.posts == []
+
+
+def test_products_for_keeps_defaults_when_the_list_names_another_vendor():
+    cfg = Config(vendors=["fortinet", "synology"], products=["DSM", "Media Server"])
+    assert monitor.products_for(cfg, "fortinet") == monitor.DEFAULT_PRODUCTS + ["Media Server"]
+    assert monitor.products_for(cfg, "synology") == ["DSM", "Media Server"]
+    cfg.products = ["FortiOS", "Media Server"]
+    assert monitor.products_for(cfg, "fortinet") == ["FortiOS", "Media Server"]
+    assert monitor.products_for(cfg, "synology") == ["Media Server"]
+    cfg.products = ["SSL-VPN"]  # names no vendor at all: still applies to every vendor
+    assert monitor.products_for(cfg, "fortinet") == ["SSL-VPN"]
+    assert monitor.product_owner("APM") == "synology" and monitor.product_owner("ActiveProtect Manager") == "synology"
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("Synology Active Backup for Microsoft 365", ("Synology Active Backup for Microsoft 365", "")),
+    ("Active Backup for Microsoft 365 for DSM 7.2", ("Active Backup for Microsoft 365", "")),
+    ("Audio Station 6", ("Audio Station 6", "")),
+    ("VS960HD 2.3", ("VS960HD", "2.3")),
+])
+def test_parse_synology_product_number_that_is_part_of_the_name(name, expected):
+    assert monitor.parse_synology_product(name) == expected
+
+
+@pytest.mark.parametrize("raw", ["FortiOS=7.2.0-7.2.4", "DSM=7.2.2-72806-3-1", "DSM=7.2.2-", "DSM=-7.2", "DSM=7.2.2-a"])
+def test_installed_versions_reject_ranges_and_malformed_builds(raw):
+    with pytest.raises(ConfigError):
+        monitor.parse_installed_versions(raw)
+
+
+@pytest.mark.parametrize("page", [
+    "Affected Products <table>" + "<tr>" * 150_000,
+    "Affected Products <table>" + "<tr><td>" * 80_000,
+    "<" * 500_000,
+    "Affected Products " * 30_000,
+    "Affected Products <table>" + "".join(
+        f"<tr><td>Product{i} 1.{i}</td><td>Critical</td><td>Upgrade to 1.{i}.1-{i} or above.</td></tr>"
+        for i in range(5000)),
+    "CVSS3 Base Score: 9.8 " * 30_000,
+])
+def test_synology_page_parsing_stays_fast_on_a_malformed_page(page):
+    started = time.perf_counter()
+    v = monitor.vuln_from_synology("Synology-SA-99:98", "DSM", "https://x.invalid", "text", "2099-01-09", page)
+    assert time.perf_counter() - started < 3.0
+    assert len(v.products) <= monitor.SYNOLOGY_MAX_ROWS
+
+
+def test_html_to_text_is_linear_on_unclosed_tags():
+    started = time.perf_counter()
+    assert monitor._html_to_text("<" * 300_000 + "<b>text</b>") .endswith("text")
+    assert time.perf_counter() - started < 3.0

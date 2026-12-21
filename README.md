@@ -119,8 +119,8 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 | `SOURCES` | `vendor` | `vendor` (each vendor's own feed: FortiGuard PSIRT, Ubiquiti bulletins, Synology advisories), `nvd`, or `vendor,nvd`. NVD is used automatically for a vendor whose feed fails. `fortiguard` is still accepted as a synonym of `vendor`. |
 | `CALLMEBOT_PHONE` / `CALLMEBOT_APIKEY` | *(empty)* | WhatsApp through the free [CallMeBot](https://www.callmebot.com/blog/free-api-whatsapp-messages/) gateway: your number in international format and the key CallMeBot sent you. |
 | `NVD_API_KEY` | *(empty)* | Optional NVD API key (higher rate limit). |
-| `WATCHED_PRODUCTS` | main Fortinet products; every UniFi and Synology product | Comma-separated names matched against the advisory products, description and CPE data. Each name applies to its own vendor (`FortiGate` to Fortinet, `UniFi Network Application` or `UDM-Pro` to UniFi); a vendor with no name in the list keeps its defaults. A name that belongs to no known vendor (e.g. `SSL-VPN`) applies to every vendor. |
-| `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,UniFi Network Application=9.0.114,UDM-Pro=5.1.20,DSM=7.2.2-72806-3` (`FortiGate` is accepted as FortiOS, `UniFi Network` as UniFi Network Application). A version is numbers separated by dots or hyphens. Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
+| `WATCHED_PRODUCTS` | main Fortinet products; every UniFi and Synology product | Comma-separated names matched against the advisory products, description and CPE data. Each name applies to its own vendor (`FortiGate` to Fortinet, `UniFi Network Application` or `UDM-Pro` to UniFi); a vendor with no name in the list keeps its defaults. A name that belongs to no known vendor (e.g. `SSL-VPN`, or a Synology package such as `Media Server`) applies to every vendor, in addition to their own names or defaults. |
+| `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,UniFi Network Application=9.0.114,UDM-Pro=5.1.20,DSM=7.2.2-72806-3` (`FortiGate` is accepted as FortiOS, `UniFi Network` as UniFi Network Application). A version is numbers separated by dots, optionally followed by a build and an update number after hyphens. Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
 | `MIN_SEVERITY` | `LOW` | Lowest severity to notify: `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Known exploited (KEV) vulnerabilities are always notified. |
 | `DAYS_BACK` | `3` | Look-back window in days (1 to 120). |
 | `NOTIFY_UNSCORED` | `false` | Also notify CVEs not scored yet. When `false`, they are retried on later runs. |
@@ -183,8 +183,10 @@ Tests use fake NVD, EPSS and Discord responses; they never call the network.
   "What to do" line then gives the right fixed version.
 - Synology advisories list packages per system version ("X for DSM 7.2: upgrade to 3.2.1-1259") without saying which
   package versions run on which system: a package version is compared with the fix of its own major.minor branch,
-  or with the next fix when its branch has none. A version older than every branch listed in an advisory is treated
-  as affected. Synology publishes no CVSS-based severity: the alert uses the highest CVSS score of the advisory, and
+  or with the next fix when its branch has none. When Synology ships the same package release with one build per
+  system version, the highest build is used, so a package already fixed on an older system can still be reported.
+  A version older than every branch listed in an advisory, or of a branch missing between two listed ones, is
+  treated as affected. Synology publishes no CVSS-based severity: the alert uses the highest CVSS score of the advisory, and
   Synology's own level (Critical, Important, Moderate, Low) when there is no score. An advisory updated later
   (for example when a fix is released) is not announced again.
 - EPSS and KEV are informative signals, not a risk assessment of your own network.

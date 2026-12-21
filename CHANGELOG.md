@@ -39,6 +39,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Loop mode (Docker): an unexpected error in one scan no longer stops the container; the next scan runs as planned.
 - A malformed CVSS score, CISA KEV catalog, CVE.org record or NVD item no longer stops the run: the bad entry is
   skipped with a warning.
+- Two advisories of a vendor that share the same CVEs (for example one per product) are now both announced; before,
+  the second one was dropped silently. A CVE already announced from NVD still silences the vendor advisory for it.
+- A `WATCHED_PRODUCTS` list that names only another vendor's products plus a name matching no vendor no longer
+  replaces a vendor's default products with that name.
+- The "What to do" line picks the lowest fixed version above the installed one when a branch lists several.
 - Discord messages are retried on HTTP 5xx errors, and the EPSS lookup is retried like the other sources.
 
 ### Security

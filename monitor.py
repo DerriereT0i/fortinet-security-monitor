@@ -144,14 +144,14 @@ def norm_product(name: str) -> str:
 
 def parse_installed_versions(raw: str) -> dict[str, str]:
     """Parse 'FortiOS=7.4.3, FortiProxy=7.2.1' into {'fortios': '7.4.3', 'fortiproxy': '7.2.1'}.
-    A version is made of numbers separated by dots or hyphens (Synology: 7.2.2-72806-3)."""
+    A version is numbers separated by dots, then at most two '-number' parts (Synology: 7.2.2-72806-3)."""
     out = {}
     for part in raw.split(","):
         part = part.strip()
         if not part:
             continue
         name, sep, version = part.partition("=")
-        if not sep or not name.strip() or not re.fullmatch(r"[0-9]+([.-][0-9]+)*", version.strip()):
+        if not sep or not name.strip() or not re.fullmatch(r"[0-9]+(\.[0-9]+)*(-[0-9]+){0,2}", version.strip()):
             raise ConfigError(f"INSTALLED_VERSIONS entry must look like 'FortiOS=7.4.3' or 'DSM=7.2.2-72806-3', "
                               f"got '{part}'")
         out[norm_product(name)] = version.strip()
@@ -372,9 +372,15 @@ _VERSION_PART_CAP = 10**18
 
 
 def _vtuple(version: str) -> tuple[int, ...]:
-    """'7.4.3' -> (7, 4, 3). Absurdly long numbers (a malformed feed) are capped instead of
-    raising ValueError on Python's integer string conversion limit."""
-    parts = (x.lstrip("0") or "0" for x in re.findall(r"[0-9]+", version))
+    """'7.4.3' -> (7, 4, 3); '7.2-64570-4' -> (7, 2, 0, 64570, 4). Absurdly long numbers (a malformed
+    feed) are capped instead of raising ValueError on Python's integer string conversion limit."""
+    head, hyphen, tail = version.partition("-")
+    numbers = re.findall(r"[0-9]+", head)
+    if hyphen:
+        # Synology writes the first release of a branch without a third number ('7.2-64570' is 7.2.0, build
+        # 64570): pad it, so that it sorts before '7.2.1-69057' instead of after.
+        numbers += ["0"] * (3 - len(numbers)) + re.findall(r"[0-9]+", tail)
+    parts = (x.lstrip("0") or "0" for x in numbers)
     return tuple(int(x) if len(x) <= 18 else _VERSION_PART_CAP for x in parts)
 
 
@@ -477,7 +483,7 @@ def http_get(session, url: str, params: dict | None = None, headers: dict | None
 
 # ── FortiGuard (RSS + CSAF) ───────────────────────────────────────────────────
 def _html_to_text(raw: str) -> str:
-    text = html.unescape(re.sub(r"<[^>]+>", " ", raw or ""))
+    text = html.unescape(re.sub(r"<[^<>]+>", " ", raw or ""))  # [^<>]: linear time on a run of '<'
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -963,7 +969,8 @@ SYNOLOGY_ID_RE = re.compile(r"Synology[-_ ]SA[-_ ]([0-9]{2})[:_]([0-9]{1,4})(?![
 SYNOLOGY_URL_RE = re.compile(
     r"https?://www\.synology\.com/(?:[a-z]{2}-[a-z]{2,6}/)?(?:support/)?security/(?:advisory/)?"
     r"Synology_SA_([0-9]{2}_[0-9]{1,4})", re.IGNORECASE)
-SYNOLOGY_PAGE_MAX_CHARS = 2_000_000
+SYNOLOGY_PAGE_MAX_CHARS = 400_000  # real pages are about 130 000 characters
+SYNOLOGY_MAX_ROWS = 200
 
 # Synology's own severity scale -> the scale of MIN_SEVERITY (used when the advisory gives no CVSS score).
 SYNOLOGY_SEVERITY = {"critical": "CRITICAL", "important": "HIGH", "moderate": "MEDIUM", "low": "LOW"}
@@ -971,7 +978,7 @@ SYNOLOGY_SEVERITY = {"critical": "CRITICAL", "important": "HIGH", "moderate": "M
 # Normalised names of Synology systems, devices and package families.
 SYNOLOGY_PRODUCT_PREFIXES = (
     "synology", "dsm", "srm", "beestation", "beedrive", "beephotos", "diskstation", "rackstation", "activebackup",
-    "activeprotect", "activeinsight", "hyperbackup", "surveillancestation", "vsfirmware", "camerafirmware",
+    "activeprotect", "activeinsight", "apm", "hyperbackup", "surveillancestation", "vsfirmware", "camerafirmware",
     "mailplus", "skynas", "vs960hd", "vs600hd",
 )
 
@@ -990,7 +997,8 @@ SYNOLOGY_ALIASES = {
 
 _SYNOLOGY_HOSTED_RE = re.compile(
     r"^(.+)\s+for\s+(?:DSM(?:\s+Enterprise)?|DSMUC|SRM|APM|BeeStation(?:\s+OS)?)\s+[0-9][0-9.\[\]]*$", re.IGNORECASE)
-_SYNOLOGY_VERSIONED_RE = re.compile(r"^(.+?)\s+v?([0-9]+(?:\.[0-9]+)*)(?:\[[0-9]+\])?$")
+# 'DSM 7.2', 'PHP 8.2', 'Node.js v22'; not 'Active Backup for Microsoft 365' (a number that is part of the name).
+_SYNOLOGY_VERSIONED_RE = re.compile(r"^(.+?)\s+(?:v?([0-9]+(?:\.[0-9]+)+)|v([0-9]+))(?:\[[0-9]+\])?$")
 _SYNOLOGY_VERSION = r"v?([0-9]+(?:[.-][0-9]+)+)"
 _SYNOLOGY_FIX_RE = re.compile(
     r"\bUpgrade\s+to\s+(?:[A-Za-z]+\s+)?" + _SYNOLOGY_VERSION + r"(?:\s+or\s+" + _SYNOLOGY_VERSION + r")?",
@@ -1016,7 +1024,7 @@ def parse_synology_product(name: str) -> tuple[str, str]:
         return m.group(1).strip(), ""
     m = _SYNOLOGY_VERSIONED_RE.match(name)
     if m:
-        return m.group(1).strip(), m.group(2)
+        return m.group(1).strip(), m.group(2) or m.group(3)
     return name, ""
 
 
@@ -1027,13 +1035,21 @@ def synology_rows(page: str) -> list[dict]:
     UNKNOWN), fixed (versions of 'Upgrade to X or above', possibly empty: ongoing, will not fix),
     text (the fix cell).
     """
-    m = re.search(r"Affected\s+Products.*?<table[^>]*>(.*?)</table>", (page or "")[:SYNOLOGY_PAGE_MAX_CHARS],
-                  re.IGNORECASE | re.DOTALL)
-    if not m:
+    page = (page or "")[:SYNOLOGY_PAGE_MAX_CHARS]
+    lower = page.lower()
+    # Plain string searches and splits: linear time, even on a malformed page.
+    start = lower.find("<table", max(lower.find("affected products"), 0)) if "affected products" in lower else -1
+    if start < 0:
         return []
+    end = lower.find("</table", start)
+    table = page[start: end if end > 0 else len(page)]
     rows = []
-    for row in re.findall(r"<tr[^>]*>(.*?)</tr>", m.group(1), re.IGNORECASE | re.DOTALL):
-        cells = [_html_to_text(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.IGNORECASE | re.DOTALL)]
+    for chunk in re.split(r"(?i)</tr\s*>", table)[:SYNOLOGY_MAX_ROWS]:
+        cells = []
+        for part in re.split(r"(?i)</td\s*>", chunk)[:-1]:
+            at = part.lower().rfind("<td")
+            if at >= 0:
+                cells.append(_html_to_text(part[at:].partition(">")[2][:2000]))
         if len(cells) < 3 or not cells[0]:
             continue
         label = cells[1].strip().lower()
@@ -1086,9 +1102,20 @@ def synology_affected(rows: list[dict]) -> tuple[list[str], list[tuple[str, dict
         mine = [r for r in listed if r["affected"]]
         versioned = [r for r in mine if r["branch"]]
         if versioned:
-            lowest = min((r for r in listed if r["branch"]), key=lambda r: _vtuple(r["branch"]))
-            if lowest["affected"]:
-                add(key, {"end_excl": lowest["branch"]})  # older than every listed branch
+            # Versions that fall in no listed branch: older than the first one, or between two of them
+            # (DSM 7.0 when 6.2 and 7.1 are listed). Affected when the next listed branch is.
+            ordered = sorted((r for r in listed if r["branch"]), key=lambda r: _vtuple(r["branch"]))
+            previous_end: tuple[int, ...] = ()
+            for row in ordered:
+                branch = _vtuple(row["branch"])
+                if row["affected"] and (not previous_end or _cmp(previous_end, branch) < 0):
+                    gap = {"end_excl": row["branch"]}
+                    if previous_end:
+                        gap["start_incl"] = ".".join(str(x) for x in previous_end)
+                    add(key, gap)
+                following = branch[:-1] + (branch[-1] + 1,)  # first version after this branch: 7.2.1 -> 7.2.2
+                if not previous_end or _cmp(following, previous_end) > 0:
+                    previous_end = following
         for row in versioned:
             branch = _vtuple(row["branch"])
             same = sorted((f for f in row["fixed"] if _vtuple(f)[: len(branch)] == branch), key=_vtuple)
@@ -1097,8 +1124,16 @@ def synology_affected(rows: list[dict]) -> tuple[list[str], list[tuple[str, dict
                 add(key, {"prefix": row["branch"]})
                 add_fix(key, name, row["branch"], None, row["text"])
             for i, fixed in enumerate(chosen):
-                start = row["branch"] if i == 0 else ".".join(str(x) for x in _vtuple(fixed)[:3])
-                add(key, {"start_incl": start, "end_excl": fixed})
+                parts = _vtuple(fixed)
+                if i == 0:
+                    add(key, {"start_incl": row["branch"], "end_excl": fixed})
+                elif parts[:3] != _vtuple(chosen[i - 1])[:3]:
+                    # A second fix for another release of the branch: '7.2.1-69057-13 or 7.2.2-72806-10'.
+                    add(key, {"start_incl": ".".join(str(x) for x in parts[:3]), "end_excl": fixed})
+                elif len(parts) > 4:
+                    # Same release, another build line: '1.0.1-101205-1 or 1.0.1-101795-1'. Only the builds
+                    # of that line are below this fix; without an update number the lines cannot be told apart.
+                    add(key, {"start_incl": ".".join(str(x) for x in parts[:-1]), "end_excl": fixed})
                 add_fix(key, name, row["branch"], fixed, row["text"])
         hosted = [r for r in mine if not r["branch"]]
         if not hosted:
@@ -1134,14 +1169,14 @@ def vuln_from_synology(adv_id: str, name: str, link: str, description: str, publ
     rows = [r for r in listed if r["affected"]]
     v.products, v.affected, v.fixes = synology_affected(listed)
     detail = (page or "")[:SYNOLOGY_PAGE_MAX_CHARS]
-    scores = [(_score(m.group(1)), m.end()) for m in _SYNOLOGY_SCORE_RE.finditer(detail)]
+    scores = [(_score(m.group(1)), m.end()) for m in _SYNOLOGY_SCORE_RE.finditer(detail)][:2000]
     if scores:
         v.score, end = max(scores)
         vector = _SYNOLOGY_VECTOR_RE.search(detail[end: end + 600])
         v.cvss_vector = vector.group(1) if vector else ""
     worst = max((r["severity"] for r in rows), key=lambda x: SEVERITY_ORDER.get(x, 0), default="UNKNOWN")
     v.severity = severity_from_score(v.score) if v.score else worst
-    v.cves = list(dict.fromkeys(CVE_RE.findall(text) + CVE_RE.findall(_html_to_text(detail))))
+    v.cves = list(dict.fromkeys(CVE_RE.findall(text) + CVE_RE.findall(detail)))
     named = [x.strip() for x in re.sub(r"\s*\([^)]*\)", "", name or "").split(",") if x.strip()]
     if not v.products:
         v.products = named
@@ -1292,14 +1327,21 @@ def product_owner(name: str) -> str | None:
 
 def products_for(cfg: Config, vendor_key: str) -> list[str]:
     """Watched products of one vendor: its WATCHED_PRODUCTS entries plus the entries that match no
-    vendor; its default products when there are none. An empty list means every product."""
+    vendor; its default products when it has no entry of its own (and the list names another vendor's
+    products, or nothing matches no vendor). An empty list means every product."""
     if not cfg.products:
         return []
-    mine = [p for p in cfg.products if product_owner(p) in (vendor_key, None)]
-    if mine:
-        return mine
+    owners = [product_owner(p) for p in cfg.products]
+    shared = [p for p, owner in zip(cfg.products, owners, strict=True) if owner is None]
+    if vendor_key in owners:
+        return [p for p, owner in zip(cfg.products, owners, strict=True) if owner in (vendor_key, None)]
     vendor = VENDORS_REGISTRY.get(vendor_key)
-    return list(vendor.default_products) if vendor else []
+    defaults = list(vendor.default_products) if vendor else []
+    # The list names products of another vendor and none of this one: its entries that match no vendor
+    # ('Media Server', a Synology package) must not replace this vendor's default products.
+    if defaults and any(owner is not None for owner in owners):
+        return defaults + shared
+    return shared or defaults
 
 
 # ── CVE.org (CVE 5 records) ───────────────────────────────────────────────────
@@ -1522,8 +1564,13 @@ def collect(cfg: Config, now: datetime | None = None, session=requests, sleep=No
     attempts = 0
     errors = []
 
-    def add(v: Vuln) -> None:
-        if v.cves and all(c in covered for c in v.cves):
+    def add(v: Vuln, official: bool = False) -> None:
+        # A vendor may publish several advisories for the same CVEs (one per product): keep each of them.
+        # An NVD item is dropped when its CVE is already covered.
+        if official:
+            if any(x.id == v.id for x in vulns):
+                return
+        elif v.cves and all(c in covered for c in v.cves):
             return
         covered.update(v.cves)
         vulns.append(v)
@@ -1543,7 +1590,7 @@ def collect(cfg: Config, now: datetime | None = None, session=requests, sleep=No
                       f"in the last {cfg.days_back} day(s).")
                 for v in found:
                     v.vendor, v.source = vendor.key, v.source or vendor.advisory_source
-                    add(v)
+                    add(v, official=True)
             except SourceError as exc:
                 failed(vendor, exc)
                 if "nvd" not in sources:
@@ -1686,7 +1733,8 @@ def advice(vuln: Vuln, installed: dict[str, str] | None = None, lang: str = "en"
         name = _display_name(vuln, product)
         same_branch = [f for f in mine if _vtuple(version)[: len(_vtuple(f["branch"]))] == _vtuple(f["branch"])]
         if same_branch:
-            f = same_branch[0]
+            above = [x for x in same_branch if x["fixed"] and _cmp(_vtuple(x["fixed"]), _vtuple(version)) > 0]
+            f = min(above, key=lambda x: _vtuple(x["fixed"])) if above else same_branch[0]
             if f["fixed"] and not f["upcoming"]:
                 return t["upgrade"].format(name=name, installed=version, fixed=f["fixed"])
             if f["fixed"]:
@@ -1956,6 +2004,9 @@ def run(cfg: Config, session=requests, now: datetime | None = None) -> int:
     channels = configured_channels(cfg)
     for v in vulns:
         known = [k for k in v.keys if k in seen]
+        if known and v.id not in seen and v.source == get_vendor(v.vendor).advisory_source and all(
+                seen[k].get("via") not in (None, v.id) and not CVE_RE.fullmatch(seen[k]["via"]) for k in known):
+            known = []  # its CVEs were announced by another advisory of the vendor: this one is new
         if known:
             if v.kev and not any(seen[k].get("kev") for k in known):
                 if (v.kev.get("added") or "") >= window_start:
@@ -1994,6 +2045,7 @@ def run(cfg: Config, session=requests, now: datetime | None = None) -> int:
     def remember(v: Vuln, failed: list[str]) -> None:
         for k in v.keys:
             entry = seen.setdefault(k, {"notified": today})
+            entry.setdefault("via", v.id)  # the advisory (or CVE) that announced this ID first
             entry["kev"] = bool(v.kev)
             if failed:
                 entry["pending"] = list(failed)
