@@ -7,14 +7,14 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 A small Python bot that watches the **official security advisories of the vendors you use** and tells you when
-a new vulnerability affects your equipment: **Fortinet** (FortiOS, FortiGate, FortiProxy, FortiWeb…),
-**Ubiquiti UniFi** (UniFi Network, UniFi OS, Dream Machines, gateways…), **Synology** (DSM, SRM, BeeStation,
-packages), **Palo Alto Networks** (PAN-OS, GlobalProtect, Prisma Access…), **Stormshield** (SNS firewalls, SMC…)
-**Cisco** (IOS, IOS XE, NX-OS, ASA, FTD, ISE, Meraki…), **Cohesity** (DataProtect, NetBackup…), **QNAP** (QTS,
-QuTS hero, apps…), **Sophos** (Sophos Firewall, SD-RED, Intercept X…), **Citrix** (NetScaler ADC and Gateway,
-Workspace app…), **Check Point** (Quantum gateways and management…), **Zyxel** (USG FLEX, ATP, switches, access
-points…), **WatchGuard** (Firebox Fireware OS, endpoint…), **VMware by Broadcom** (ESXi, vCenter, Workstation…) and
-**Veeam** (Backup & Replication, agents…).
+a new vulnerability affects your equipment: **Check Point** (Quantum gateways and management…), **Cisco** (IOS,
+IOS XE, NX-OS, ASA, FTD, ISE, Meraki…), **Citrix** (NetScaler ADC and Gateway, Workspace app…), **Cohesity**
+(DataProtect, NetBackup…), **Fortinet** (FortiOS, FortiGate, FortiProxy, FortiWeb…), **Palo Alto Networks** (PAN-OS,
+GlobalProtect, Prisma Access…), **QNAP** (QTS, QuTS hero, apps…), **Sophos** (Sophos Firewall, SD-RED, Intercept
+X…), **Stormshield** (SNS firewalls, SMC…), **Synology** (DSM, SRM, BeeStation, packages), **Ubiquiti UniFi** (UniFi
+Network, UniFi OS, Dream Machines, gateways…), **Veeam** (Backup & Replication, agents…), **VMware by Broadcom**
+(ESXi, vCenter, Workstation…), **WatchGuard** (Firebox Fireware OS, endpoint…) and **Zyxel** (USG FLEX, ATP,
+switches, access points…).
 It sends an alert to
 **Discord**, **WhatsApp**, e-mail, Telegram, ntfy, Slack, Teams, Home Assistant and many more.
 It runs for free on a GitHub Actions schedule, in Docker, or as a Python command.
@@ -23,66 +23,68 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
 · [Guide en français](https://derrieret0i.github.io/fortinet-security-monitor/fr/setup.html)
 · [Configurator](https://derrieret0i.github.io/fortinet-security-monitor/configurator.html)** (fill in a form, copy the settings)
 
-> **Not affiliated with any of the vendors it watches.** This is an independent community project. Fortinet,
-> FortiGate, FortiOS and other product names are trademarks of Fortinet, Inc.; Ubiquiti, UniFi and
-> other product names are trademarks of Ubiquiti Inc.; Synology, DSM and other product names are trademarks of
-> Synology Inc.; Palo Alto Networks, PAN-OS, GlobalProtect, Prisma and Cortex are trademarks of Palo Alto Networks,
-> Inc.; Stormshield is a trademark of Stormshield SAS; Cisco, IOS, Meraki and other product names are trademarks of
-> Cisco Systems, Inc.; Cohesity and NetBackup are trademarks of Cohesity, Inc.; QNAP, QTS and QuTS hero are trademarks
-> of QNAP Systems, Inc.; Sophos is a trademark of Sophos Ltd.; Citrix and NetScaler are trademarks of Cloud Software
-> Group, Inc.; Check Point and Quantum are trademarks of Check Point Software Technologies Ltd.; Zyxel is a trademark
-> of Zyxel Communications Corp.; WatchGuard, Firebox and Fireware are trademarks of WatchGuard Technologies, Inc.
-> VMware, ESXi and vCenter are trademarks of Broadcom Inc.; Veeam is a trademark of Veeam Software. Always check the
-> official
-> [FortiGuard PSIRT advisories](https://www.fortiguard.com/psirt),
-> [Ubiquiti security bulletins](https://community.ui.com/releases?tags=security),
-> [Synology security advisories](https://www.synology.com/security/advisory),
-> [Palo Alto Networks security advisories](https://security.paloaltonetworks.com/),
-> [Stormshield security advisories](https://advisories.stormshield.eu/),
+> **Not affiliated with any of the vendors it watches.** This is an independent community project. Check Point and
+> Quantum are trademarks of Check Point Software Technologies Ltd.; Cisco, IOS, Meraki and other product names are
+> trademarks of Cisco Systems, Inc.; Citrix and NetScaler are trademarks of Cloud Software Group, Inc.; Cohesity and
+> NetBackup are trademarks of Cohesity, Inc.; Fortinet, FortiGate, FortiOS and other product names are trademarks of
+> Fortinet, Inc.; Palo Alto Networks, PAN-OS, GlobalProtect, Prisma and Cortex are trademarks of Palo Alto Networks,
+> Inc.; QNAP, QTS and QuTS hero are trademarks of QNAP Systems, Inc.; Sophos is a trademark of Sophos Ltd.;
+> Stormshield is a trademark of Stormshield SAS; Synology, DSM and other product names are trademarks of Synology
+> Inc.; Ubiquiti, UniFi and other product names are trademarks of Ubiquiti Inc.; Veeam is a trademark of Veeam
+> Software; VMware, ESXi and vCenter are trademarks of Broadcom Inc.; WatchGuard, Firebox and Fireware are trademarks
+> of WatchGuard Technologies, Inc.; Zyxel is a trademark of Zyxel Communications Corp. Always check the official
+> [Check Point advisories](https://support.checkpoint.com/),
 > [Cisco security advisories](https://sec.cloudapps.cisco.com/security/center/publicationListing.x),
+> [Citrix security bulletins](https://support.citrix.com/securitybulletins),
 > [Cohesity security advisories](https://github.com/cohesity/SecAdvisory),
+> [FortiGuard PSIRT advisories](https://www.fortiguard.com/psirt),
+> [Palo Alto Networks security advisories](https://security.paloaltonetworks.com/),
 > [QNAP security advisories](https://www.qnap.com/en/security-advisories),
 > [Sophos security advisories](https://www.sophos.com/en-us/security-advisories),
-> [Citrix security bulletins](https://support.citrix.com/securitybulletins),
-> [Check Point advisories](https://support.checkpoint.com/),
-> [Zyxel security advisories](https://www.zyxel.com/global/en/support/security-advisories),
-> [WatchGuard PSIRT advisories](https://www.watchguard.com/wgrd-psirt/advisories),
-> [VMware security advisories](https://support.broadcom.com/web/ecx/security-advisory) or
-> [Veeam security bulletins](https://www.veeam.com/knowledge-base.html) before acting.
+> [Stormshield security advisories](https://advisories.stormshield.eu/),
+> [Synology security advisories](https://www.synology.com/security/advisory),
+> [Ubiquiti security bulletins](https://community.ui.com/releases?tags=security),
+> [Veeam security bulletins](https://www.veeam.com/knowledge-base.html),
+> [VMware security advisories](https://support.broadcom.com/web/ecx/security-advisory),
+> [WatchGuard PSIRT advisories](https://www.watchguard.com/wgrd-psirt/advisories) or
+> [Zyxel security advisories](https://www.zyxel.com/global/en/support/security-advisories) before acting.
 
 ## Features
 
 - Reads each vendor's own feed, so alerts arrive the day the vendor publishes, with the CVSS score and the exact
   affected versions. No waiting for NVD. Pick your vendors with `VENDORS` (for example `VENDORS=unifi,synology`):
-  - **Fortinet** (`fortinet`): the FortiGuard PSIRT feed and its machine-readable CSAF advisories.
-  - **Ubiquiti UniFi** (`unifi`): the official Security Advisory Bulletins feed, with the affected products and
-    versions, the fixed version, CVSS and CVEs of each issue.
-  - **Synology** (`synology`): the Product Security Advisory feed and each advisory page, with the affected systems
-    and packages, the fixed version of each branch, CVSS and CVEs.
-  - **Palo Alto Networks** (`paloalto`): the official security advisories list (JSON), with the affected versions of
-    each branch, the fixed hotfix of each maintenance release (`11.1.4-h7`), each platform of the GlobalProtect app,
-    CVSS 4.0 and CVEs.
-  - **Stormshield** (`stormshield`): the security advisories feed and each advisory page, with the affected
-    products (SNS, SMC…) and versions, the fixed version of each branch, CVSS score and vector, and CVEs.
+  - **Check Point** (`checkpoint`): CVE records (see below), grouped by `sk…` article, with the affected releases
+    and Jumbo Hotfix takes.
   - **Cisco** (`cisco`): the PSIRT feed and the machine-readable CSAF file of each advisory, with the exact list of
     affected releases of each product, CVSS, CVEs and, when the advisory has one, its "First Fixed Release" table.
     Optionally, the free Cisco openVuln API gives the first fixed release of your IOS, IOS XE, NX-OS, ASA, FTD, FMC
     or FXOS version.
+  - **Citrix** (`citrix`), with NetScaler: CVE records (see below; the Citrix support portal has no public feed),
+    grouped by security bulletin (`CTX…`), with the affected versions, the fixed builds and the CVSS 4.0 score.
   - **Cohesity** (`cohesity`): the public advisories repository of Cohesity on GitHub, NetBackup included, with the
     affected products and versions, the fixed versions, CVSS (4.0 when given) and CVEs.
+  - **Fortinet** (`fortinet`): the FortiGuard PSIRT feed and its machine-readable CSAF advisories.
+  - **Palo Alto Networks** (`paloalto`): the official security advisories list (JSON), with the affected versions of
+    each branch, the fixed hotfix of each maintenance release (`11.1.4-h7`), each platform of the GlobalProtect app,
+    CVSS 4.0 and CVEs.
   - **QNAP** (`qnap`): the official advisories list and each advisory page, with the affected operating systems
     (QTS, QuTS hero, QuTScloud) and apps, the fixed version of each release line, QNAP's severity and CVEs.
   - **Sophos** (`sophos`): the security advisories feed and each advisory page, with Sophos's severity, CVEs, the
     affected products (and branch, such as Sophos Firewall v23.0) and the fix as Sophos describes it.
-  - **Citrix** (`citrix`), with NetScaler: Citrix publishes no public feed, so the bot reads the CVE records that
-    Citrix itself publishes as CVE Numbering Authority (NVD, then CVE.org), grouped by security bulletin (`CTX…`),
-    with the affected versions and fixed builds Citrix wrote in them and the CVSS 4.0 score.
-  - **Check Point** (`checkpoint`), **Zyxel** (`zyxel`) and **WatchGuard** (`watchguard`): read the same way, from
-    the CVE records each of them publishes as CVE Numbering Authority, grouped by advisory (Check Point `sk…`
-    articles, Zyxel advisories), with the affected releases, Jumbo Hotfix takes or firmware versions they list.
-  - **VMware** (`vmware`, alias `broadcom`) and **Veeam** (`veeam`): the same way, from the VMware CVE records that
-    point to a Broadcom security advisory, and from the Veeam CVE records (published through HackerOne) that point
-    to a Veeam KB article.
+  - **Stormshield** (`stormshield`): the security advisories feed and each advisory page, with the affected
+    products (SNS, SMC…) and versions, the fixed version of each branch, CVSS score and vector, and CVEs.
+  - **Synology** (`synology`): the Product Security Advisory feed and each advisory page, with the affected systems
+    and packages, the fixed version of each branch, CVSS and CVEs.
+  - **Ubiquiti UniFi** (`unifi`): the official Security Advisory Bulletins feed, with the affected products and
+    versions, the fixed version, CVSS and CVEs of each issue.
+  - **Veeam** (`veeam`): CVE records (see below) published through HackerOne that point to a Veeam KB article.
+  - **VMware** (`vmware`, alias `broadcom`): CVE records (see below) that point to a Broadcom security advisory.
+  - **WatchGuard** (`watchguard`): CVE records (see below), grouped by advisory, with the affected versions.
+  - **Zyxel** (`zyxel`): CVE records (see below), grouped by Zyxel advisory, with the affected firmware versions.
+
+  *CVE records*: Check Point, Citrix, Veeam, VMware, WatchGuard and Zyxel publish no public advisory feed, so the bot
+  reads the CVE records each of them publishes as CVE Numbering Authority (NVD, then CVE.org), one alert per
+  advisory of the vendor.
 - Falls back to the [NVD](https://nvd.nist.gov/) API if a vendor's feed is unreachable (or use both with `SOURCES`).
 - Filters by product, minimum severity and **your installed versions** (e.g. only alerts that affect FortiOS 7.4.3).
 - **CISA KEV** flag (known exploited vulnerability), read directly from CISA: a new alert when an already
@@ -165,12 +167,12 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 |---|---|---|
 | `DISCORD_WEBHOOK` | *(empty)* | Discord webhook URL. |
 | `NOTIFY_URLS` | *(empty)* | Space or comma separated [Apprise URLs](https://github.com/caronc/apprise/wiki), e.g. `mailtos://user:pass@example.com` or `ntfy://my-topic`. Needs the `apprise` extra (included in Docker and GitHub Actions). |
-| `VENDORS` | `fortinet` | Vendors to watch, comma-separated: `fortinet`, `unifi` (alias `ubiquiti`), `synology`, `paloalto` (alias `palo alto`), `stormshield`, `cisco`, `cohesity`, `qnap`, `sophos`, `citrix`, `checkpoint` (alias `check point`), `zyxel`, `watchguard`, `vmware` (alias `broadcom`), `veeam`; `citrix` also accepts `netscaler`. For example `fortinet,unifi,synology`. |
-| `SOURCES` | `vendor` | `vendor` (each vendor's own feed: FortiGuard PSIRT, Ubiquiti bulletins, Synology advisories, Palo Alto Networks, Stormshield, Cisco, Cohesity, QNAP and Sophos advisories, Citrix, Check Point, Zyxel, WatchGuard, VMware and Veeam CVE records), `nvd`, or `vendor,nvd`. NVD is used automatically for a vendor whose feed fails. `fortiguard` is still accepted as a synonym of `vendor`. |
+| `VENDORS` | `fortinet` | Vendors to watch, comma-separated: `checkpoint` (alias `check point`), `cisco`, `citrix` (alias `netscaler`), `cohesity`, `fortinet`, `paloalto` (alias `palo alto`), `qnap`, `sophos`, `stormshield`, `synology`, `unifi` (alias `ubiquiti`), `veeam`, `vmware` (alias `broadcom`), `watchguard`, `zyxel`. For example `fortinet,unifi,synology`. |
+| `SOURCES` | `vendor` | `vendor` (each vendor's own feed: Cisco, Cohesity, FortiGuard PSIRT, Palo Alto Networks, QNAP, Sophos, Stormshield and Synology advisories, Ubiquiti bulletins; Check Point, Citrix, Veeam, VMware, WatchGuard and Zyxel CVE records), `nvd`, or `vendor,nvd`. NVD is used automatically for a vendor whose feed fails. `fortiguard` is still accepted as a synonym of `vendor`. |
 | `CALLMEBOT_PHONE` / `CALLMEBOT_APIKEY` | *(empty)* | WhatsApp through the free [CallMeBot](https://www.callmebot.com/blog/free-api-whatsapp-messages/) gateway: your number in international format and the key CallMeBot sent you. |
 | `NVD_API_KEY` | *(empty)* | Optional NVD API key (higher rate limit). |
 | `CISCO_CLIENT_ID` / `CISCO_CLIENT_SECRET` | *(empty)* | Optional, Cisco only: credentials of the free [Cisco PSIRT openVuln API](https://developer.cisco.com/psirt/), to get the first fixed release of your IOS, IOS XE, NX-OS, ASA, FTD, FMC or FXOS version. Keep them as secrets. |
-| `WATCHED_PRODUCTS` | main Fortinet products; every UniFi, Synology, Stormshield, Cohesity, QNAP, Sophos, Citrix, Check Point, Zyxel, WatchGuard, VMware and Veeam product; Palo Alto Networks products except Idira; main Cisco network and security products | Comma-separated names matched against the advisory products, description and CPE data. Each name applies to its own vendor (`FortiGate` to Fortinet, `UniFi Network Application` or `UDM-Pro` to UniFi); a vendor with no name in the list keeps its defaults. A name that belongs to no known vendor (e.g. `SSL-VPN`, or a Synology package such as `Media Server`) applies to every vendor, in addition to their own names or defaults. |
+| `WATCHED_PRODUCTS` | every Check Point, Citrix and Cohesity product; main Cisco network and security products; main Fortinet products; Palo Alto Networks products except Idira; every QNAP, Sophos, Stormshield, Synology, UniFi, Veeam, VMware, WatchGuard and Zyxel product | Comma-separated names matched against the advisory products, description and CPE data. Each name applies to its own vendor (`FortiGate` to Fortinet, `UniFi Network Application` or `UDM-Pro` to UniFi); a vendor with no name in the list keeps its defaults. A name that belongs to no known vendor (e.g. `SSL-VPN`, or a Synology package such as `Media Server`) applies to every vendor, in addition to their own names or defaults. |
 | `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,UniFi Network Application=9.0.114,UDM-Pro=5.1.20,DSM=7.2.2-72806-3,PAN-OS=11.1.4-h7,SNS=4.8.12,IOS XE=17.9.4a,NetBackup=11.0.0.1,QTS=5.2.11.3661,NetScaler ADC=14.1-47.40,Fireware OS=12.11.5,VMware ESXi=8.0.3m` (`FortiGate` is accepted as FortiOS, `UniFi Network` as UniFi Network Application, `Panorama` as PAN-OS, `Stormshield Network Security` as SNS, `Veritas NetBackup` as NetBackup). A version is numbers separated by dots, optionally followed by one or two parts after hyphens (a build, an update number, or a hotfix such as `-h7`); Cisco releases are written as Cisco writes them (`17.9.4a`, `15.2(4)M3`, `X15.5.3`, `3.3 Patch 5`). Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
 | `MIN_SEVERITY` | `LOW` | Lowest severity to notify: `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Known exploited (KEV) vulnerabilities are always notified. |
 | `DAYS_BACK` | `3` | Look-back window in days (1 to 120). |
@@ -187,53 +189,14 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 At least one channel (`DISCORD_WEBHOOK`, `NOTIFY_URLS` or CallMeBot) is required, unless `DRY_RUN=true`.
 Exit codes: `0` success, `1` every source failed or a notification error, `2` invalid configuration.
 
-### Ubiquiti UniFi
+### Check Point
 
-Add `VENDORS=fortinet,unifi` (or `VENDORS=unifi` alone). Each Ubiquiti bulletin is split into one alert per group
-of affected products, with an ID such as `UI-SAB-073`. Bulletins that name a device family ("Dream Machines",
-"Cloud Gateways", "Cloud Keys"…) also match its models, so `INSTALLED_VERSIONS=UDM-Pro=5.1.20` works for them.
-Use the names of the bulletins: application names (`UniFi Network Application`, `UniFi Protect Application`,
-`UniFi Access Application`…) for the self-hosted or console applications, the model (`UDM-Pro`, `UCG-Max`…) with its
-UniFi OS version for consoles and gateways.
-
-### Synology
-
-Add `synology` to `VENDORS` (for example `VENDORS=fortinet,synology`, or `VENDORS=synology` alone). Each advisory
-gives one alert, with an ID such as `Synology-SA-26:24`. Advisories in which Synology states that none of its
-products is affected are skipped.
-
-- **Systems** (`DSM`, `SRM`, `BeeStation OS`, `DSMUC`…): give the full version shown in *Control Panel → Info Center*,
-  with the update number after a hyphen: "DSM 7.2.2-72806 Update 3" is written `DSM=7.2.2-72806-3`.
-- **Packages**: give the name used in the advisories and the version shown in *Package Center*, for example
-  `Hyper Backup=4.1.0-3718` or `Synology Photos=1.7.1-10015`.
-- `WATCHED_PRODUCTS` takes the same names (`DSM`, `Synology Photos`…). By default every Synology product is watched.
-
-### Palo Alto Networks
-
-Add `paloalto` to `VENDORS` (for example `VENDORS=fortinet,paloalto`). Each advisory gives one alert, with its ID
-(`CVE-2026-0343`, or `PAN-SA-2026-0016` for bulletins without a CVE of their own). Informational bulletins and
-"Portfolio Status" advisories in which no product is affected are skipped.
-
-- **PAN-OS** (firewalls and Panorama): give the version shown on the dashboard, hotfix included:
-  `PAN-OS=11.1.4-h7`. `Panorama` is accepted as a name for PAN-OS.
-- **GlobalProtect app**: `GlobalProtect=6.3.3-h4` (also written `GlobalProtect App`).
-- Other products use the name of the advisories: `Prisma Access Agent`, `Cortex XDR Agent`, `Prisma Browser`…
-- By default the network and security products are watched (PAN-OS, GlobalProtect, Prisma Access, Prisma Browser,
-  Prisma SD-WAN, Prisma Cloud, Cloud NGFW, Cortex XDR, XSOAR and XSIAM, Expedition, WildFire, User-ID Credential
-  Agent). The **Idira** privileged access products (former CyberArk) are only watched when you name them in
-  `WATCHED_PRODUCTS`, for example `Idira PAM Self-Hosted`.
-
-### Stormshield
-
-Add `stormshield` to `VENDORS` (for example `VENDORS=fortinet,stormshield`). Each advisory gives one alert, with an
-ID such as `STORM-2026-020`. Advisories in which Stormshield states that none of its products is affected (news
-about a third-party flaw) are skipped.
-
-- Use the short names of the product lines: `SNS` (Stormshield Network Security firewalls), `SMC` (Stormshield
-  Management Center), `SES` (Endpoint Security), `SDS` (Data Security), `Stormshield VPN Client`… The long names are accepted
-  too. For example `INSTALLED_VERSIONS=SNS=4.8.12,SMC=3.9.2`.
-- The SNS version is shown on the dashboard of the administration interface, or in the CLI with `SYSTEM VERSION`.
-- By default every Stormshield product is watched.
+Add `checkpoint` to `VENDORS`. Check Point is read from the CVE records it publishes itself as CVE Numbering Authority (NVD, then CVE.org), on the day the
+CVE is published, like Citrix. Products are named as in the records, with the brand:
+`Check Point Quantum Security Gateway`, `Check Point Quantum Security Management`, `Check Point Harmony Endpoint`…
+Write the release and the Jumbo Hotfix take with a hyphen: `Check Point Quantum Security Gateway=R81.20-99` (release
+R81.20, take 99; `R82.20` alone when no Jumbo Hotfix is installed). The alert links the `sk` article of the advisory.
+By default every Check Point product is watched.
 
 ### Cisco
 
@@ -259,6 +222,21 @@ products).
   Controller, Small Business, Expressway, Unified Communications Manager and Secure Email. Name other products in
   `WATCHED_PRODUCTS` (for example `Webex`, `Unified Contact Center`).
 
+### Citrix (with NetScaler)
+
+Add `citrix` to `VENDORS` (for example `VENDORS=fortinet,citrix`). Citrix's security bulletins are on its support
+portal, which has no public feed. The bot therefore reads the CVE records that Citrix publishes itself, as CVE
+Numbering Authority: the NVD lists the CVEs Citrix published during the look-back window, and each CVE.org record
+gives the affected versions and builds as Citrix wrote them. CVEs that point to the same bulletin give one alert,
+named after the bulletin (`CTX694788`).
+
+- NetScaler: write the release and build shown by `show version`, with a hyphen: `NetScaler ADC=14.1-47.40`,
+  `NetScaler Gateway=13.1-59.18` (`Citrix ADC` and `Citrix Gateway` are accepted).
+- Other products use the names of the CVE records: `Citrix Workspace app for Windows=2603.10`, `Citrix UniconOS`,
+  `Citrix SecurAccess Client`…
+- The NVD is queried once per run for Citrix (twice when it falls back to the keyword search): set `NVD_API_KEY` if
+  you watch several vendors that rely on it. By default every Citrix product is watched.
+
 ### Cohesity (with NetBackup)
 
 Add `cohesity` to `VENDORS` (for example `VENDORS=fortinet,cohesity`). Cohesity publishes its public advisories in
@@ -274,6 +252,21 @@ announced again.
   and "netbackup".
 - By default every Cohesity product is watched. Backup Exec, InfoScale and Enterprise Vault, which went to Arctera
   rather than Cohesity, are not covered.
+
+### Palo Alto Networks
+
+Add `paloalto` to `VENDORS` (for example `VENDORS=fortinet,paloalto`). Each advisory gives one alert, with its ID
+(`CVE-2026-0343`, or `PAN-SA-2026-0016` for bulletins without a CVE of their own). Informational bulletins and
+"Portfolio Status" advisories in which no product is affected are skipped.
+
+- **PAN-OS** (firewalls and Panorama): give the version shown on the dashboard, hotfix included:
+  `PAN-OS=11.1.4-h7`. `Panorama` is accepted as a name for PAN-OS.
+- **GlobalProtect app**: `GlobalProtect=6.3.3-h4` (also written `GlobalProtect App`).
+- Other products use the name of the advisories: `Prisma Access Agent`, `Cortex XDR Agent`, `Prisma Browser`…
+- By default the network and security products are watched (PAN-OS, GlobalProtect, Prisma Access, Prisma Browser,
+  Prisma SD-WAN, Prisma Cloud, Cloud NGFW, Cortex XDR, XSOAR and XSIAM, Expedition, WildFire, User-ID Credential
+  Agent). The **Idira** privileged access products (former CyberArk) are only watched when you name them in
+  `WATCHED_PRODUCTS`, for example `Idira PAM Self-Hosted`.
 
 ### QNAP
 
@@ -300,50 +293,69 @@ left out.
 - Sophos's "Informational" level, used for third-party flaws it has assessed, is treated as low when a Sophos product
   is listed as affected. By default every Sophos product is watched.
 
-### Citrix (with NetScaler)
+### Stormshield
 
-Add `citrix` to `VENDORS` (for example `VENDORS=fortinet,citrix`). Citrix's security bulletins are on its support
-portal, which has no public feed. The bot therefore reads the CVE records that Citrix publishes itself, as CVE
-Numbering Authority: the NVD lists the CVEs Citrix published during the look-back window, and each CVE.org record
-gives the affected versions and builds as Citrix wrote them. CVEs that point to the same bulletin give one alert,
-named after the bulletin (`CTX694788`).
+Add `stormshield` to `VENDORS` (for example `VENDORS=fortinet,stormshield`). Each advisory gives one alert, with an
+ID such as `STORM-2026-020`. Advisories in which Stormshield states that none of its products is affected (news
+about a third-party flaw) are skipped.
 
-- NetScaler: write the release and build shown by `show version`, with a hyphen: `NetScaler ADC=14.1-47.40`,
-  `NetScaler Gateway=13.1-59.18` (`Citrix ADC` and `Citrix Gateway` are accepted).
-- Other products use the names of the CVE records: `Citrix Workspace app for Windows=2603.10`, `Citrix UniconOS`,
-  `Citrix SecurAccess Client`…
-- The NVD is queried once per run for Citrix (twice when it falls back to the keyword search): set `NVD_API_KEY` if
-  you watch several vendors that rely on it. By default every Citrix product is watched.
+- Use the short names of the product lines: `SNS` (Stormshield Network Security firewalls), `SMC` (Stormshield
+  Management Center), `SES` (Endpoint Security), `SDS` (Data Security), `Stormshield VPN Client`… The long names are accepted
+  too. For example `INSTALLED_VERSIONS=SNS=4.8.12,SMC=3.9.2`.
+- The SNS version is shown on the dashboard of the administration interface, or in the CLI with `SYSTEM VERSION`.
+- By default every Stormshield product is watched.
 
-### Check Point, Zyxel and WatchGuard
+### Synology
 
-Add `checkpoint`, `zyxel` or `watchguard` to `VENDORS`. Like Citrix, these vendors are read from the CVE records
-they publish themselves as CVE Numbering Authority (NVD, then CVE.org), on the day the CVE is published.
+Add `synology` to `VENDORS` (for example `VENDORS=fortinet,synology`, or `VENDORS=synology` alone). Each advisory
+gives one alert, with an ID such as `Synology-SA-26:24`. Advisories in which Synology states that none of its
+products is affected are skipped.
 
-- **Check Point**: products are named as in the records, with the brand: `Check Point Quantum Security Gateway`,
-  `Check Point Quantum Security Management`, `Check Point Harmony Endpoint`… Write the release and the Jumbo Hotfix
-  take with a hyphen: `Check Point Quantum Security Gateway=R81.20-99` (release R81.20, take 99; `R82.20` alone when
-  no Jumbo Hotfix is installed). The alert links the `sk` article of the advisory.
-- **Zyxel**: Zyxel's records list each model with its firmware: write the model with the brand and the firmware
-  version as Zyxel writes it, for example `Zyxel GS1900-24E=2.90(AAHK.2)C0` or `Zyxel USG FLEX 100=5.38(ABUH.0)`.
-  CVEs of one advisory give one alert.
-- **WatchGuard**: `Fireware OS=12.11.5` (or `2026.1`), `WatchGuard Endpoint Security=…`, `WatchGuard Agent=…`.
-  WatchGuard publishes one advisory per CVE.
-- By default every product of these vendors is watched.
+- **Systems** (`DSM`, `SRM`, `BeeStation OS`, `DSMUC`…): give the full version shown in *Control Panel → Info Center*,
+  with the update number after a hyphen: "DSM 7.2.2-72806 Update 3" is written `DSM=7.2.2-72806-3`.
+- **Packages**: give the name used in the advisories and the version shown in *Package Center*, for example
+  `Hyper Backup=4.1.0-3718` or `Synology Photos=1.7.1-10015`.
+- `WATCHED_PRODUCTS` takes the same names (`DSM`, `Synology Photos`…). By default every Synology product is watched.
 
-### VMware by Broadcom and Veeam
+### Ubiquiti UniFi
 
-Add `vmware` (or `broadcom`) or `veeam` to `VENDORS`. Both are read from CVE records too.
+Add `VENDORS=fortinet,unifi` (or `VENDORS=unifi` alone). Each Ubiquiti bulletin is split into one alert per group
+of affected products, with an ID such as `UI-SAB-073`. Bulletins that name a device family ("Dream Machines",
+"Cloud Gateways", "Cloud Keys"…) also match its models, so `INSTALLED_VERSIONS=UDM-Pro=5.1.20` works for them.
+Use the names of the bulletins: application names (`UniFi Network Application`, `UniFi Protect Application`,
+`UniFi Access Application`…) for the self-hosted or console applications, the model (`UDM-Pro`, `UCG-Max`…) with its
+UniFi OS version for consoles and gateways.
 
-- **VMware**: VMware's CVE Numbering Authority also publishes Spring, Salt and Cloud Foundry CVEs; only the records
-  that point to a Broadcom security advisory are kept, and the CVEs of one advisory give one alert
-  (`Broadcom-SA-39626`). Write versions with the update letter as a third number: ESXi 8.0 Update 3m is
-  `VMware ESXi=8.0.3m`, vCenter 8.0 U3n is `vCenter=8.0.3n`, 9.x releases as shown (`9.1.2.0`). `ESXi`, `ESX`,
-  `vCenter Server` and `VMware Workstation Pro` are accepted names. KEV entries under "Broadcom" are covered.
-- **Veeam**: Veeam publishes its CVEs through HackerOne's CVE Numbering Authority; the bot keeps those that name
-  Veeam and point to a Veeam KB article, one alert per article (`KB4934`). Write
-  `Veeam Backup & Replication=12.3.2.4165` (also `VBR`), `Veeam Agent for Microsoft Windows=…`.
-- By default every VMware and Veeam product is watched.
+### Veeam
+
+Add `veeam` to `VENDORS`. Veeam publishes its CVEs through HackerOne's CVE Numbering Authority; the bot keeps those
+that name Veeam and point to a Veeam KB article, one alert per article (`KB4934`). Write
+`Veeam Backup & Replication=12.3.2.4165` (also `VBR`), `Veeam Agent for Microsoft Windows=…`. By default every Veeam
+product is watched.
+
+### VMware by Broadcom
+
+Add `vmware` (or `broadcom`) to `VENDORS`. VMware is read from the CVE records it publishes itself as CVE Numbering Authority (NVD, then CVE.org), on the day the
+CVE is published, like Citrix. VMware's CVE Numbering Authority also publishes Spring,
+Salt and Cloud Foundry CVEs; only the records that point to a Broadcom security advisory are kept, and the CVEs of one
+advisory give one alert (`Broadcom-SA-39626`). Write versions with the update letter as a third number: ESXi 8.0
+Update 3m is `VMware ESXi=8.0.3m`, vCenter 8.0 U3n is `vCenter=8.0.3n`, 9.x releases as shown (`9.1.2.0`). `ESXi`,
+`ESX`, `vCenter Server` and `VMware Workstation Pro` are accepted names. KEV entries under "Broadcom" are covered.
+By default every VMware product is watched.
+
+### WatchGuard
+
+Add `watchguard` to `VENDORS`. WatchGuard is read from the CVE records it publishes itself as CVE Numbering Authority (NVD, then CVE.org), on the day the
+CVE is published, like Citrix. Write `Fireware OS=12.11.5` (or `2026.1`),
+`WatchGuard Endpoint Security=…`, `WatchGuard Agent=…`. WatchGuard publishes one advisory per CVE. By default every
+WatchGuard product is watched.
+
+### Zyxel
+
+Add `zyxel` to `VENDORS`. Zyxel is read from the CVE records it publishes itself as CVE Numbering Authority (NVD, then CVE.org), on the day the
+CVE is published, like Citrix. Zyxel's records list each model with its firmware: write the model with the
+brand and the firmware version as Zyxel writes it, for example `Zyxel GS1900-24E=2.90(AAHK.2)C0` or
+`Zyxel USG FLEX 100=5.38(ABUH.0)`. CVEs of one advisory give one alert. By default every Zyxel product is watched.
 
 ## Development
 

@@ -20,9 +20,9 @@ Prefer filling in a form? The [configurator](../configurator.html) writes the se
 Twice a day (or at the interval you choose), the bot:
 
 1. reads **the security advisories of the vendors you chose**: Fortinet (FortiGuard PSIRT feed and its
-   machine-readable CSAF files), Ubiquiti (security bulletins for UniFi), Synology (security advisories),
-   Palo Alto Networks, Stormshield, Cisco, Cohesity, QNAP and Sophos (security advisories), and the CVE records
-   that Citrix, Check Point, Zyxel, WatchGuard, VMware and Veeam publish;
+   machine-readable CSAF files), Cisco, Cohesity, Palo Alto Networks, QNAP, Sophos, Stormshield and Synology
+   (security advisories), Ubiquiti (security bulletins for UniFi), and the CVE records that Check Point, Citrix,
+   Veeam, VMware, WatchGuard and Zyxel publish;
    if a feed is unreachable it falls back to the NVD database;
 2. keeps only the advisories about **your products**, **your versions** and the **severity** you chose;
 3. adds two signals: **known exploited** (CISA KEV catalog) and **EPSS**, the probability of exploitation in the next 30 days;
@@ -82,8 +82,8 @@ Set these as **Variables** on GitHub, or in your `.env` file.
 
 | Setting | Example | What it does |
 |---|---|---|
-| `VENDORS` | `fortinet,unifi` | Vendors you use, comma-separated: `fortinet` (default), `unifi`, `synology`, `paloalto`, `stormshield`, `cisco`, `cohesity`, `qnap`, `sophos`, `citrix`, `checkpoint`, `zyxel`, `watchguard`, `vmware`, `veeam`. |
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Products you care about. Default: the main Fortinet products, every UniFi, Synology, Stormshield, Cohesity, QNAP, Sophos, Citrix, Check Point, Zyxel, WatchGuard, VMware and Veeam product, the Palo Alto Networks products except Idira, and the main Cisco network and security products. Each name counts for its own vendor. |
+| `VENDORS` | `fortinet,unifi` | Vendors you use, comma-separated: `checkpoint`, `cisco`, `citrix`, `cohesity`, `fortinet` (default), `paloalto`, `qnap`, `sophos`, `stormshield`, `synology`, `unifi`, `veeam`, `vmware`, `watchguard`, `zyxel`. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Products you care about. Default: every Check Point, Citrix and Cohesity product, the main Cisco network and security products, the main Fortinet products, the Palo Alto Networks products except Idira, and every QNAP, Sophos, Stormshield, Synology, UniFi, Veeam, VMware, WatchGuard and Zyxel product. Each name counts for its own vendor. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Your versions. An advisory that does not affect them is skipped. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Exploited vulnerabilities (KEV) are always sent. |
 | `ALERT_LANGUAGE` | `fr` | Language of the alerts: `en` (default) or `fr`. |
@@ -98,29 +98,8 @@ branch (for example *Upgrade FortiOS 7.4.3 → 7.4.13 or later*).
 or in the CLI with `get system status`. A FortiGate runs **FortiOS**: write `FortiOS=7.4.3`
 (`FortiGate=7.4.3` is also accepted). Same idea for FortiManager, FortiAnalyzer, FortiProxy, FortiWeb…
 
-**Ubiquiti UniFi.** Set `VENDORS=fortinet,unifi` (or `unifi` alone). For a console or gateway (Dream Machine,
-Cloud Gateway, Cloud Key…), write its model and its **UniFi OS** version, shown in *UniFi OS Settings → Control Plane →
-Updates*: for example `UDM-Pro=5.1.20` or `UCG-Max=5.1.20`. For an application, write its name as in the bulletins:
-`UniFi Network Application=9.0.114` (`UniFi Network=9.0.114` is also accepted), `UniFi Protect Application=7.1.87`…
-Bulletins that only name a family ("Dream Machines", "Cloud Gateways") also reach the models of that family.
-
-**Synology.** Add `synology` to `VENDORS` (for example `VENDORS=fortinet,synology`). For the system, write the full
-version shown in *Control Panel → Info Center*, with the update number after a hyphen: "DSM 7.2.2-72806 Update 3"
-becomes `DSM=7.2.2-72806-3` (same idea for `SRM` and `BeeStation OS`). For a package, write its name as in the
-advisories and the version shown in *Package Center*: `Hyper Backup=4.1.0-3718`, `Synology Photos=1.7.1-10015`…
-Advisories in which Synology states that none of its products is affected are not sent.
-
-**Palo Alto Networks.** Add `paloalto` to `VENDORS` (for example `VENDORS=fortinet,paloalto`). For a firewall or
-Panorama, write the **PAN-OS** version shown on the dashboard (*General Information → Software Version*) or in the
-CLI with `show system info`, hotfix included: `PAN-OS=11.1.4-h7` (`Panorama=11.1.4-h7` is also accepted). For the
-VPN client, write `GlobalProtect=6.3.3-h4` (version in *Settings → About*). By default every Palo Alto Networks
-network and security product is watched; the **Idira** privileged access products (former CyberArk) only when you
-name them in `WATCHED_PRODUCTS` (for example `Idira PAM Self-Hosted`). Informational bulletins are not sent.
-
-**Stormshield.** Add `stormshield` to `VENDORS` (for example `VENDORS=fortinet,stormshield`). Write the short name of
-the product line and its version: `SNS=4.8.12` for a Stormshield Network Security firewall (version on the dashboard
-of the administration interface), `SMC=3.9.2` for Stormshield Management Center. Advisories in which Stormshield
-states that none of its products is affected are not sent.
+**Check Point.** Add `checkpoint` to `VENDORS`. Write the release and the Jumbo Hotfix take:
+`Check Point Quantum Security Gateway=R81.20-99`.
 
 **Cisco.** Add `cisco` to `VENDORS` (for example `VENDORS=fortinet,cisco`). Write each release exactly as Cisco does,
 as shown by `show version`: `IOS XE=17.9.4a`, `IOS=15.2(4)M3`, `NX-OS=10.3(4a)`, `ASA=9.18.4.5`, `FTD=7.4.1.1`,
@@ -129,9 +108,19 @@ release of IOS, IOS XE, NX-OS, ASA, FTD, FMC and FXOS, register a free applicati
 [Cisco PSIRT openVuln API](https://developer.cisco.com/psirt/) and add its two keys as secrets `CISCO_CLIENT_ID` and
 `CISCO_CLIENT_SECRET` (optional: without them, the alert sends you to the advisory).
 
+**Citrix.** Add `citrix` to `VENDORS` (for example `VENDORS=fortinet,citrix`). For NetScaler, write the release and
+build shown by `show version` with a hyphen: `NetScaler ADC=14.1-47.40`, `NetScaler Gateway=13.1-59.18`.
+
 **Cohesity.** Add `cohesity` to `VENDORS` (for example `VENDORS=fortinet,cohesity`). NetBackup is included (Cohesity
 bought it from Veritas): write `NetBackup=11.0.0.1`, `DataProtect=7.1.2_u3` (Cohesity DataPlatform)… The bot reads
 the public advisories that Cohesity publishes on GitHub.
+
+**Palo Alto Networks.** Add `paloalto` to `VENDORS` (for example `VENDORS=fortinet,paloalto`). For a firewall or
+Panorama, write the **PAN-OS** version shown on the dashboard (*General Information → Software Version*) or in the
+CLI with `show system info`, hotfix included: `PAN-OS=11.1.4-h7` (`Panorama=11.1.4-h7` is also accepted). For the
+VPN client, write `GlobalProtect=6.3.3-h4` (version in *Settings → About*). By default every Palo Alto Networks
+network and security product is watched; the **Idira** privileged access products (former CyberArk) only when you
+name them in `WATCHED_PRODUCTS` (for example `Idira PAM Self-Hosted`). Informational bulletins are not sent.
 
 **QNAP.** Add `qnap` to `VENDORS` (for example `VENDORS=synology,qnap`). Write the system version shown in *Control
 Panel → System → Firmware Update*, without the build date: `QTS=5.2.11.3661`, `QuTS hero=h5.2.11.3661`. For an app,
@@ -141,16 +130,32 @@ its name and its version in the App Center: `QuMagie=2.9.0`.
 `Sophos Firewall=23.0.0.371` (version shown on the control center). Sophos describes its fixes in words (hotfixes):
 the alert quotes them.
 
-**Citrix.** Add `citrix` to `VENDORS` (for example `VENDORS=fortinet,citrix`). For NetScaler, write the release and
-build shown by `show version` with a hyphen: `NetScaler ADC=14.1-47.40`, `NetScaler Gateway=13.1-59.18`.
+**Stormshield.** Add `stormshield` to `VENDORS` (for example `VENDORS=fortinet,stormshield`). Write the short name of
+the product line and its version: `SNS=4.8.12` for a Stormshield Network Security firewall (version on the dashboard
+of the administration interface), `SMC=3.9.2` for Stormshield Management Center. Advisories in which Stormshield
+states that none of its products is affected are not sent.
 
-**Check Point, Zyxel, WatchGuard.** Add `checkpoint`, `zyxel` or `watchguard` to `VENDORS`. Check Point: release and
-Jumbo Hotfix take, `Check Point Quantum Security Gateway=R81.20-99`. Zyxel: the model with the brand and its firmware
-as Zyxel writes it, `Zyxel USG FLEX 100=5.38(ABUH.0)`. WatchGuard: `Fireware OS=12.11.5`.
+**Synology.** Add `synology` to `VENDORS` (for example `VENDORS=fortinet,synology`). For the system, write the full
+version shown in *Control Panel → Info Center*, with the update number after a hyphen: "DSM 7.2.2-72806 Update 3"
+becomes `DSM=7.2.2-72806-3` (same idea for `SRM` and `BeeStation OS`). For a package, write its name as in the
+advisories and the version shown in *Package Center*: `Hyper Backup=4.1.0-3718`, `Synology Photos=1.7.1-10015`…
+Advisories in which Synology states that none of its products is affected are not sent.
 
-**VMware, Veeam.** Add `vmware` or `veeam` to `VENDORS`. VMware: the update letter becomes a third number, ESXi 8.0
-Update 3m is `VMware ESXi=8.0.3m`, vCenter 8.0 U3n is `vCenter=8.0.3n`. Veeam:
-`Veeam Backup & Replication=12.3.2.4165`.
+**Ubiquiti UniFi.** Set `VENDORS=fortinet,unifi` (or `unifi` alone). For a console or gateway (Dream Machine,
+Cloud Gateway, Cloud Key…), write its model and its **UniFi OS** version, shown in *UniFi OS Settings → Control Plane →
+Updates*: for example `UDM-Pro=5.1.20` or `UCG-Max=5.1.20`. For an application, write its name as in the bulletins:
+`UniFi Network Application=9.0.114` (`UniFi Network=9.0.114` is also accepted), `UniFi Protect Application=7.1.87`…
+Bulletins that only name a family ("Dream Machines", "Cloud Gateways") also reach the models of that family.
+
+**Veeam.** Add `veeam` to `VENDORS`. Write `Veeam Backup & Replication=12.3.2.4165`.
+
+**VMware.** Add `vmware` to `VENDORS`. The update letter becomes a third number: ESXi 8.0 Update 3m is
+`VMware ESXi=8.0.3m`, vCenter 8.0 U3n is `vCenter=8.0.3n`.
+
+**WatchGuard.** Add `watchguard` to `VENDORS`. Write `Fireware OS=12.11.5`.
+
+**Zyxel.** Add `zyxel` to `VENDORS`. Write the model with the brand and its firmware as Zyxel writes it:
+`Zyxel USG FLEX 100=5.38(ABUH.0)`.
 
 > If an advisory gives no version data, it is still sent (better a message too many than a missed vulnerability).
 

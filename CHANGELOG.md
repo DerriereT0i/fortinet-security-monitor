@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+- Vendors are listed in alphabetical order everywhere: the configurator, the README (one section per vendor), the
+  setup guides and the `VENDORS` error message. Fortinet stays the default vendor when `VENDORS` is not set; alerts
+  still follow the order written in `VENDORS`.
+- The configurator ticks Fortinet, the default vendor, when it opens.
+
 ## [2.1.0] - 2026-12-21
 
 Twelve new vendors, each with its affected versions, fixed versions, severity, CVEs, CISA KEV entries and NVD

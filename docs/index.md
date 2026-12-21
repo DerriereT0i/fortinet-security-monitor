@@ -32,7 +32,7 @@ sur la messagerie que vous utilisez déjà. Gratuit, open source, sans serveur.*
 
 ## What you get
 
-- Alerts from each vendor's own advisories, with the exact affected versions: **Fortinet**, **Ubiquiti UniFi**, **Synology**, **Palo Alto Networks**, **Stormshield**, **Cisco**, **Cohesity (NetBackup)**, **QNAP**, **Sophos**, **Citrix (NetScaler)**, **Check Point**, **Zyxel**, **WatchGuard**, **VMware by Broadcom** and **Veeam**.
+- Alerts from each vendor's own advisories, with the exact affected versions: **Check Point**, **Cisco**, **Citrix (NetScaler)**, **Cohesity (NetBackup)**, **Fortinet**, **Palo Alto Networks**, **QNAP**, **Sophos**, **Stormshield**, **Synology**, **Ubiquiti UniFi**, **Veeam**, **VMware by Broadcom**, **WatchGuard** and **Zyxel**.
   Pick the ones you use with `VENDORS`. Vendors without a public feed are read from the CVE records they publish.
 - Only what concerns you: filter by product, by **your installed version**, and by severity.
 - A clear flag when a vulnerability is **known to be exploited** (CISA KEV), and its exploitation probability (EPSS).
