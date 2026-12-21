@@ -3214,3 +3214,145 @@ def test_cohesity_parsers_mini_fuzz():
         for _product, rng_ in v.affected:
             assert isinstance(monitor.in_range("11.0.0.1", rng_), bool)
         assert isinstance(monitor.advice(v, {"netbackup": "11.0"}), str)
+
+
+# ── QNAP ─────────────────────────────────────────────────────────────────────────────────────────
+def qnap_item(adv_id, title, published, severity="Critical", status="Resolved", cves="CVE-2099-1101",
+              summary="A vulnerability has been reported to affect several QNAP operating system versions."):
+    return {"title": title, "bulletin_id": adv_id, "status": status, "severity": severity, "severity_number": "1",
+            "publication_date": published, "last_update_date": published, "cve_list": cves, "summary": summary,
+            "summary_link": f"/go/security-advisory/{adv_id.lower()}", "affected": "Certain QNAP NAS"}
+
+
+def qnap_page(header, rows):
+    cells = "".join("<tr>" + "".join(f"<td><p>{c}</p></td>" for c in row) + "</tr>" for row in rows)
+    head = "".join(f"<td><strong>{h}</strong></td>" for h in header)
+    return (f"<html><body><nav><table><tr><td>menu</td></tr></table></nav><article><h1>T</h1>"
+            f"<figure><table><tbody><tr>{head}</tr>{cells}</tbody></table></figure></article></body></html>")
+
+
+QNAP_OS_PAGE = qnap_page(["Affected product", "Status", "Fixed version"], [
+    ["QTS 6.1.0", "Resolved", "QTS 6.1.0.3656 build 20990108"],
+    ["QTS 5.2.11 and earlier", "Resolved", "QTS 5.2.11.3661 build 20990108"],
+    ["QuTS hero h6.0.x", "Resolved", "QuTS hero h6.0.2.3656 build 20990108"],
+    ["QuTS hero h5.3.x", "Resolved", "QuTS hero h6.0.2.3656 build 20990108"],
+    ["QuTScloud c5.2.9 and earlier", "Resolved", "QuTScloud c5.2.9.3661 build 20990108"],
+    ["Example App 3.0.3 and earlier (ARM32 models)", "Resolved", "Example App 3.0.3.1756"],
+    ["QTS 4.5.x", "Not affected", "N/A"],
+])
+QNAP_APP_PAGE = qnap_page(["Affected Product", "Fixed Version"], [
+    ["QuMagie 2.8.2", "QuMagie 2.9.1"], ["QuMagie 2.9.0", "QuMagie 2.10.0"]])
+QNAP_LIST = {"success": True, "items": [
+    qnap_item("NAS-200909-01", "Old fix", "2009-09-21", severity="Moderate"),
+    qnap_item("QSA-99-03", "Vulnerabilities in QuMagie", "2099-01-08", severity="Important", cves="CVE-2099-1102"),
+    qnap_item("QSA-99-04", "Vulnerability in Example Library Affecting Multiple QNAP Products", "2099-01-09",
+              cves="CVE-2099-1101<br>CVE-2099-1103",
+              summary="Two vulnerabilities: CVE-2099-1101 (CVSS v4.0: 9.2) and CVE-2099-1103 (CVSS v4.0: 8.7)."),
+    qnap_item("QSA-99-05", "QNAP Products Not Affected by Example Vulnerability", "2099-01-09",
+              severity="Not Affected", status="Resolved"),
+    qnap_item("QSA-99-06", "Broken", "not a date"), "not an advisory", qnap_item("<b>", "x", "2099-01-09"),
+]}
+
+
+def qnap_routes(**kwargs):
+    r = routes(rss_content=rss([]), **kwargs)
+    r[monitor.QNAP_LIST_URL] = FakeResponse(payload=QNAP_LIST)
+    r[monitor.QNAP_ADVISORY_URL.format("qsa-99-04")] = FakeResponse(content=QNAP_OS_PAGE.encode())
+    r[monitor.QNAP_ADVISORY_URL.format("qsa-99-03")] = FakeResponse(content=QNAP_APP_PAGE.encode())
+    return r
+
+
+def qnap_vulns(cfg, session=None):
+    cfg.vendors = ["qnap"]
+    return {v.id: v for v in monitor.fetch_qnap(cfg, now=NOW, session=session or FakeSession(qnap_routes()))}
+
+
+def test_fetch_qnap_window_and_skips(cfg, capsys):
+    session = FakeSession(qnap_routes())
+    vulns = qnap_vulns(cfg, session)
+    assert list(vulns) == ["QSA-99-03", "QSA-99-04"]
+    out = capsys.readouterr().out
+    assert "[SKIP] QSA-99-05: QNAP states that none of its products is affected" in out
+    assert "'<B>' has no valid ID" in out
+    assert [u for u, _ in session.gets] == [monitor.QNAP_LIST_URL, monitor.QNAP_ADVISORY_URL.format("qsa-99-03"),
+                                            monitor.QNAP_ADVISORY_URL.format("qsa-99-04")]
+
+
+def test_qnap_operating_systems_advisory(cfg):
+    v = qnap_vulns(cfg)["QSA-99-04"]
+    assert v.products == ["QTS", "QuTS hero", "QuTScloud", "Example App"]
+    assert (v.score, v.severity, v.cves) == (9.2, "CRITICAL", ["CVE-2099-1101", "CVE-2099-1103"])
+    assert v.advisory == ("QSA-99-04", "https://www.qnap.com/en/security-advisory/qsa-99-04")
+    installed = monitor.parse_installed_versions("QTS=5.2.10.3600, QuTS hero=h5.3.1.3500, QuTScloud=c5.2.9.3661")
+    assert installed == {"qts": "5.2.10.3600", "qutshero": "h5.3.1.3500", "qutscloud": "c5.2.9.3661"}
+    for product, version, expected in [
+        ("qts", "5.2.10.3600", "affected"), ("qts", "5.2.11.3661", "not_affected"), ("qts", "4.5.4.2000", "affected"),
+        ("qts", "6.1.0.3650", "affected"), ("qts", "6.1.0.3656", "not_affected"),
+        ("qutshero", "h6.0.1.3000", "affected"), ("qutshero", "h6.0.2.3656", "not_affected"),
+        ("qutshero", "h5.3.1.3500", "affected"),  # its branch is fixed in another branch
+        ("qutscloud", "c5.2.9.3661", "not_affected"), ("exampleapp", "3.0.3", "affected"),
+    ]:
+        assert monitor.version_status(v, {product: version}) == expected, (product, version)
+    assert monitor.advice(v, {"qutshero": "h5.3.1.3500"}) == "Upgrade QuTS hero h5.3.1.3500 → **h6.0.2.3656** or later"
+
+
+def test_qnap_app_advisory_without_cvss(cfg):
+    v = qnap_vulns(cfg)["QSA-99-03"]
+    assert (v.score, v.severity) == (0.0, "HIGH")  # QNAP's own level 'Important'
+    for version, expected in [("2.8.2", "affected"), ("2.9.0", "affected"), ("2.9.1", "not_affected"),
+                              ("2.10.0", "not_affected")]:
+        assert monitor.version_status(v, {"qumagie": version}) == expected, version
+    assert monitor.advice(v, {}) == "QuMagie 2.8 → 2.9.1; QuMagie 2.9 → 2.10.0"
+
+
+def test_fetch_qnap_errors_and_page_unavailable(cfg, capsys):
+    for payload, message in ((None, "invalid JSON"), ({"items": "x"}, "unexpected format")):
+        with pytest.raises(monitor.SourceError, match=message):
+            session = FakeSession({monitor.QNAP_LIST_URL: FakeResponse(payload=payload)})
+            monitor.fetch_qnap(cfg, now=NOW, session=session)
+    r = qnap_routes()
+    r[monitor.QNAP_ADVISORY_URL.format("qsa-99-04")] = FakeResponse(404)
+    v = qnap_vulns(cfg, FakeSession(r))["QSA-99-04"]
+    assert v.affected == [] and v.products == ["Certain QNAP NAS"] and v.severity == "CRITICAL"
+    assert "using the list entry" in capsys.readouterr().out
+
+
+def test_qnap_names_owner_and_vendor():
+    assert monitor.product_owner("QTS") == "qnap" and monitor.product_owner("QuTS hero") == "qnap"
+    assert monitor.product_owner("QuMagie") == "qnap" and monitor.product_owner("HBS 3") == "qnap"
+    assert Config.from_env({"DRY_RUN": "true", "VENDORS": "QNAP"}).vendors == ["qnap"]
+
+
+def test_run_qnap(cfg):
+    cfg.vendors, cfg.installed_versions = ["qnap"], {"qts": "5.2.11.3661", "qumagie": "2.9.0"}
+    session = FakeSession(qnap_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    alerts = [p["embeds"][0] for p in session.posts if "embeds" in p]
+    assert len(alerts) == 1 and alerts[0]["author"]["name"] == "QNAP Security Advisories · QSA-99-03"
+    assert alerts[0]["footer"]["text"] == "QNAP Security Monitor" and "**2.10.0**" in alerts[0]["description"]
+
+
+def test_collect_qnap_falls_back_to_nvd(cfg):
+    cfg.vendors = ["qnap"]
+    item = make_nvd_item(cve_id="CVE-2099-1120", desc="A flaw in QNAP QTS.")
+    item["cve"]["references"] = [{"url": "https://www.qnap.com/en/security-advisory/qsa-99-20"}]
+    session = FakeSession({monitor.QNAP_LIST_URL: requests.ConnectionError("down"),
+                           monitor.NVD_URL: FakeResponse(payload={"totalResults": 1, "vulnerabilities": [item]})})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    assert [(v.id, v.vendor, v.source) for v in vulns] == [("CVE-2099-1120", "qnap", "nvd")]
+    assert vulns[0].advisory == ("QSA-99-20", "https://www.qnap.com/en/security-advisory/QSA-99-20")
+
+
+def test_qnap_parsers_mini_fuzz():
+    import random
+    rng = random.Random(2099)
+    pieces = ["<table>", "</table>", "<tr>", "</tr>", "<td>", "</td>", "Affected product", "Fixed version", "Status",
+              "QTS ", "h5.3.x", "5.2.11", " and earlier", ".3661", " build 20990101", "Not affected", "9" * 40, ".",
+              "x", "é", "\x00", "<", ">"]
+    for _ in range(300):
+        page = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 80)))
+        v = monitor.vuln_from_qnap(qnap_item("QSA-99-99", page[:40], "2099-01-09", summary=page), page)
+        assert 0.0 <= v.score <= 10.0
+        for _product, rng_ in v.affected:
+            assert isinstance(monitor.in_range("h5.2.11.3661", rng_), bool)
+        assert isinstance(monitor.advice(v, {"qts": "5.2.11"}), str)

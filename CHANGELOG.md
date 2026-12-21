@@ -28,6 +28,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   Cohesity's public advisories repository on GitHub (no API rate limit) and each new advisory file, in both its
   layouts: affected products and versions, fixed versions, CVSS (4.0 when given) and vector, CVEs. CISA KEV entries
   under the former name "Veritas" are covered; the NVD fallback searches "cohesity" and "netbackup".
+- **QNAP support** as an optional vendor: `VENDORS=qnap`. Reads QNAP's official advisories list and each advisory
+  page: affected operating systems (QTS, QuTS hero, QuTScloud) and apps, fixed version of each release line, QNAP's
+  severity (or the CVSS score of the summary) and CVEs. Advisories in which no QNAP product is affected are skipped.
 - A vendor can have several CISA KEV names and several NVD keywords.
 - Versions with a final letter (`6.1.1c`) or a Cohesity update number (`6.8.1_u4`) are compared correctly.
 - `INSTALLED_VERSIONS` accepts PAN-OS hotfixes (`PAN-OS=11.1.4-h7`); `Panorama` is read as PAN-OS and

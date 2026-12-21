@@ -97,6 +97,12 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 (name required by Atheris)
     for _product, coh_rng in cohesity.affected + [("x", r) for r in monitor.parse_cohesity_ranges(range_text)]:
         assert isinstance(monitor.in_range(version, coh_rng), bool)
 
+    # QNAP advisory pages (affected products tables).
+    qnap = monitor.vuln_from_qnap({"bulletin_id": "QSA-99-01", "summary": rest, "title": range_text}, rest)
+    assert 0.0 <= qnap.score <= 10.0
+    for _product, qnap_rng in qnap.affected:
+        assert isinstance(monitor.in_range(version, qnap_rng), bool)
+
 
 def main() -> None:
     atheris.Setup(sys.argv, TestOneInput)

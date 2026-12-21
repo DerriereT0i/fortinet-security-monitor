@@ -2368,6 +2368,190 @@ def fetch_cohesity(cfg: Config, now: datetime | None = None, session=requests, s
     return vulns
 
 
+# ── QNAP (security advisories list API + advisory pages) ──────────────────────
+QNAP_LIST_URL = "https://www.qnap.com/api/v1/security-advisory/get-list"
+QNAP_ADVISORY_URL = "https://www.qnap.com/en/security-advisory/{}"
+QNAP_ID_RE = re.compile(r"^(?:QSA-[0-9]{2}-[0-9]{2,3}|NAS-[0-9]{6}-[0-9]{2})$", re.IGNORECASE)
+QNAP_URL_RE = re.compile(r"https?://(?:www\.)?qnap\.com/(?:[a-z]{2}(?:-[a-z]{2,4})?/)?security-advisor(?:y|ies)/"
+                         r"((?:qsa-[0-9]{2}-[0-9]{2,3}|nas-[0-9]{6}-[0-9]{2}))", re.IGNORECASE)
+QNAP_PAGE_MAX_CHARS = 600_000  # real pages are about 190 000 characters
+QNAP_SEVERITY = {"critical": "CRITICAL", "important": "HIGH", "high": "HIGH", "moderate": "MEDIUM", "medium": "MEDIUM",
+                 "low": "LOW"}
+QNAP_PRODUCT_PREFIXES = (
+    "qnap", "qts", "quts", "qvp", "qvr", "qumagie", "qne", "qurouter", "qunetswitch", "qufirewall", "qsw", "qhora",
+    "myqnapcloud", "qfinder", "qsync", "qcenter", "qmailagent", "qulog", "hybridbackupsync", "hbs3", "tvros",
+    "malwareremover", "notesstation", "qboat", "qmiix", "qtsnas",
+)
+QNAP_ALIASES = {"qtsnas": "qts", "hbs": "hybridbackupsync", "hbs3": "hybridbackupsync",
+                "hbs3hybridbackupsync": "hybridbackupsync", "qnapqts": "qts", "qnapqutshero": "qutshero"}
+# QuTS hero and QuTScloud releases start with 'h' and 'c' (h5.2.9.3410): kept, they are ignored when comparing.
+_QNAP_VERSION_RE = re.compile(r"(?<![\w.])(?:version\s+)?v?([hc]?[0-9]+(?:\.(?:[0-9]+|x))+)(?![\w.])", re.IGNORECASE)
+
+
+def qnap_product_hint(name: str) -> bool:
+    """True if a normalised product name is a QNAP one."""
+    return name.startswith(QNAP_PRODUCT_PREFIXES)
+
+
+def _qnap_split(cell: str) -> tuple[str, str, bool]:
+    """'QuTS hero h5.2.11 and earlier (ARM32 models)' -> ('QuTS hero', '5.2.11', True);
+    'QTS version 5.2.7' -> ('QTS', '5.2.7', False); 'QuTS hero h6.0.x' -> ('QuTS hero', '6.0.x', False)."""
+    cell = re.sub(r"\s+", " ", cell or "").strip()[:300]
+    m = _QNAP_VERSION_RE.search(cell)
+    if not m:
+        return re.sub(r"\s*\(.*?\)", "", cell).strip(), "", False
+    product = re.sub(r"\s+(?:version|ver\.?)\s*$", "", cell[: m.start()].strip(), flags=re.IGNORECASE)
+    earlier = bool(re.search(r"\b(?:and|or)\s+(?:earlier|older|below|lower|prior)\b|\bbefore\b", cell, re.IGNORECASE))
+    return product.strip(" -:"), m.group(1).lower(), earlier
+
+
+def _major_minor(version: str) -> str:
+    return ".".join(re.findall(r"[0-9]+", version)[:2])
+
+
+def qnap_rows(page: str) -> list[tuple[str, str, str]]:
+    """Rows of the affected products table of an advisory page: (affected cell, status, fixed cell). The table is
+    'Affected Product | Fixed Version' or 'Affected product | Status | Fixed version'; a 'Product | Severity' table
+    lists products that are not affected."""
+    page = (page or "")[:QNAP_PAGE_MAX_CHARS]
+    rows = []
+    lower = page.lower()
+    start = lower.find("<table")
+    tables = 0
+    while start >= 0 and tables < 10:
+        tables += 1
+        end = lower.find("</table", start)
+        table = page[start: end if end > 0 else len(page)]
+        parsed = []
+        for chunk in re.split(r"(?i)</tr\s*>", table)[:300]:
+            cells = []
+            for part in re.split(r"(?i)</t[dh]\s*>", chunk)[:-1]:
+                at = max(part.lower().rfind("<td"), part.lower().rfind("<th"))
+                if at >= 0:
+                    cells.append(_html_to_text(part[at:].partition(">")[2][:2000]))
+            if len(cells) >= 2:
+                parsed.append(cells)
+        header = " ".join(parsed[0]).lower() if parsed else ""
+        if "product" in header and ("fixed" in header or "severity" in header or "status" in header):
+            for cells in parsed[1:]:
+                if len(cells) >= 3:
+                    rows.append((cells[0], cells[1], cells[2]))
+                elif "fixed" in header:
+                    rows.append((cells[0], "", cells[1]))
+                else:
+                    rows.append((cells[0], cells[1], ""))
+        if end < 0:
+            break
+        start = lower.find("<table", end)
+    return rows
+
+
+def qnap_affected(rows: list[tuple[str, str, str]]) -> tuple[list[str], list[tuple[str, dict]], list[dict]]:
+    """(products, ranges, fixes) from qnap_rows(). A row is one release line of a product and its fix:
+    'QTS 5.2.11 and earlier -> 5.2.11.3661' affects every version below the fix; 'QTS 6.1.0 -> 6.1.0.3656' the 6.1
+    branch below the fix; 'QuTS hero h5.3.x -> h6.0.2.3656' (fixed in another branch) all of 5.3; 'QuMagie 2.8.2 ->
+    2.9.1' the 2.8 branch up to 2.8.2. Rows marked 'Not affected' are left out."""
+    products: dict[str, str] = {}
+    affected: list[tuple[str, dict]] = []
+    fixes: list[dict] = []
+    for cell, status, fixed_cell in rows:
+        if re.search(r"\bnot\s+affected\b", status + " " + fixed_cell, re.IGNORECASE):
+            continue
+        product, version, earlier = _qnap_split(cell)
+        key = norm_product(product)
+        if not key or not version:
+            continue
+        fixed_match = _QNAP_VERSION_RE.search(fixed_cell or "")
+        fixed = fixed_match.group(1).lower() if fixed_match and "x" not in fixed_match.group(1).lower() else ""
+        branch = _major_minor(version)
+        same_branch = bool(fixed) and _major_minor(fixed) == branch
+        rng: dict
+        if version.endswith(".x"):
+            rng = {"start_incl": branch, "end_excl": fixed} if same_branch else {"prefix": branch}
+        elif earlier:
+            rng = {"end_excl": fixed} if same_branch else {"end_incl": version}
+        else:
+            rng = {"start_incl": branch, "end_excl": fixed} if same_branch else {"start_incl": branch,
+                                                                                 "end_incl": version}
+        products.setdefault(key, product)
+        if (key, rng) not in affected:
+            affected.append((key, rng))
+        fix = {"product": key, "name": product, "branch": branch, "fixed": fixed or None, "upcoming": False,
+               "text": re.sub(r"\s+", " ", fixed_cell or status)[:200]}
+        if fix not in fixes:
+            fixes.append(fix)
+    return list(products.values()), affected, fixes
+
+
+def vuln_from_qnap(item: dict, page: str | None = None) -> Vuln:
+    """Build a Vuln from one entry of QNAP's advisories list and, when it could be read, the advisory page."""
+    adv_id = str(item.get("bulletin_id") or "").strip().upper()
+    if not QNAP_ID_RE.match(adv_id):
+        raise ValueError("no advisory ID")
+    link = QNAP_ADVISORY_URL.format(adv_id.lower())
+    summary = _html_to_text(str(item.get("summary") or ""))
+    v = Vuln(id=adv_id, title=re.sub(r"\s+", " ", str(item.get("title") or "")).strip()[:300],
+             description=summary[:3000], published=str(item.get("publication_date") or "")[:10],
+             advisory=(adv_id, link), references=[link], source="qnap", vendor="qnap")
+    v.cves = list(dict.fromkeys(CVE_RE.findall(str(item.get("cve_list") or "")) + CVE_RE.findall(summary)))[:200]
+    scores = [_score(s) for s in re.findall(r"CVSS\s*(?:v?[0-9.]+)?\s*(?:base\s+score)?\s*:?\s*([0-9]{1,2}\.[0-9])",
+                                            summary[:20000], re.IGNORECASE)][:200]
+    v.score = max(scores, default=0.0)
+    label = QNAP_SEVERITY.get(str(item.get("severity") or "").strip().lower(), "UNKNOWN")
+    v.severity = severity_from_score(v.score) if v.score else label
+    v.products, v.affected, v.fixes = qnap_affected(qnap_rows(page or ""))
+    if not v.products:
+        named = re.sub(r"\s+", " ", str(item.get("affected") or "")).strip()
+        v.products = [named[:100]] if named else []
+    return v
+
+
+def fetch_qnap(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories published by QNAP during the last `cfg.days_back` days."""
+    now = now or datetime.now(timezone.utc)
+    start = (now - timedelta(days=cfg.days_back)).strftime("%Y-%m-%d")
+    r = http_get(session, QNAP_LIST_URL, params={"no_paginate": 1, "locale": "en", "search": "", "order": "asc"},
+                 sleep=sleep, what="QNAP advisories list")
+    try:
+        data = r.json()
+    except ValueError as exc:
+        raise SourceError("QNAP advisories list: invalid JSON") from exc
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        raise SourceError("QNAP advisories list: unexpected format")
+    vulns = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        published = str(item.get("publication_date") or "")[:10]
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", published) or published < start:
+            continue
+        adv_id = str(item.get("bulletin_id") or "").strip().upper()
+        if not QNAP_ID_RE.match(adv_id):
+            print(f"[WARN] QNAP: advisory '{_truncate(adv_id, 30)}' has no valid ID, skipped")
+            continue
+        severity = str(item.get("severity") or "").strip().lower()
+        status = str(item.get("status") or "").strip().lower()
+        if severity in ("not affected", "none", "") and status in ("not affected", "information", "resolved", ""):
+            print(f"[SKIP] {adv_id}: QNAP states that none of its products is affected (or information only)")
+            continue
+        page = None
+        try:
+            page = http_get(session, QNAP_ADVISORY_URL.format(adv_id.lower()), attempts=2, sleep=sleep,
+                            what=f"QNAP {adv_id}").text
+        except SourceError as exc:
+            print(f"[WARN] {exc}, using the list entry")
+        try:
+            vuln = vuln_from_qnap(item, page)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] QNAP {adv_id}: unusable ({type(exc).__name__}), skipped")
+            continue
+        if page is not None and not vuln.affected:
+            print(f"[WARN] {adv_id}: no affected version could be read from the advisory page")
+        vulns.append(vuln)
+    return vulns
+
+
 # ── Vendors ───────────────────────────────────────────────────────────────────
 @dataclass(frozen=True)
 class Vendor:
@@ -2502,6 +2686,21 @@ VENDORS_REGISTRY: dict[str, Vendor] = {
         advisory_url=COHESITY_ADVISORY_URL,
         default_products=(),
         aliases=COHESITY_ALIASES,
+    ),
+    "qnap": Vendor(
+        key="qnap",
+        name="QNAP",
+        advisory_source="qnap",
+        fetch_advisories=fetch_qnap,
+        source_name="QNAP Security Advisories",
+        advisory_label={"en": "QNAP advisory", "fr": "Avis QNAP"},
+        nvd_keyword="qnap",
+        kev_vendor="QNAP",
+        product_hint=qnap_product_hint,
+        advisory_url_re=QNAP_URL_RE,
+        advisory_url=QNAP_ADVISORY_URL,
+        default_products=(),
+        aliases=QNAP_ALIASES,
     ),
 }
 

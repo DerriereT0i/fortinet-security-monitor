@@ -540,6 +540,14 @@ const VENDORS = [
             fr: "Cohesity : NetBackup est inclus. Indiquez les versions affichées par chaque produit, par exemple NetBackup 11.0.0.1 ou DataProtect 7.1.2_u3." },
     sample: { source: "Cohesity Security Advisories", id: "COH-2099-0002", title: "Example Injection in the Administration Console",
               product: "NetBackup", version: "11.0.0.1", label: { en: "Cohesity advisory", fr: "Avis Cohesity" } } },
+  { key: "qnap", name: "QNAP", brand: "QNAP", everything: true,
+    sub: { en: "QTS, QuTS hero, apps…", fr: "QTS, QuTS hero, applications…" },
+    products: ["QTS", "QuTS hero", "QuTScloud", "QuMagie", "Qsync Central", "Hybrid Backup Sync", "QVR Pro",
+               "QuRouter", "QuFirewall", "myQNAPcloud"],
+    help: { en: "QNAP: give the version shown in Control Panel → System → Firmware Update without the build date (QTS 5.2.11.3661, QuTS hero h5.2.11.3661).",
+            fr: "QNAP : indiquez la version affichée dans Panneau de configuration → Système → Mise à jour du microprogramme, sans la date de build (QTS 5.2.11.3661, QuTS hero h5.2.11.3661)." },
+    sample: { source: "QNAP Security Advisories", id: "QSA-99-04", title: "Vulnerability in QTS and QuTS hero",
+              product: "QTS", version: "5.2.10.3600", label: { en: "QNAP advisory", fr: "Avis QNAP" } } },
 ];
 
 const I18N = {

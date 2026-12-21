@@ -21,7 +21,7 @@ Deux fois par jour (ou à l'intervalle choisi), le bot :
 
 1. lit **les avis de sécurité des éditeurs que vous avez choisis** : Fortinet (flux PSIRT de FortiGuard et ses
    fichiers CSAF lisibles par machine), Ubiquiti (bulletins de sécurité pour UniFi), Synology (avis de sécurité),
-   Palo Alto Networks, Stormshield, Cisco et Cohesity (avis de sécurité) ;
+   Palo Alto Networks, Stormshield, Cisco, Cohesity et QNAP (avis de sécurité) ;
    si un flux ne répond pas, il passe par la base NVD ;
 2. ne garde que les avis qui concernent **vos produits**, **vos versions** et la **sévérité** choisie ;
 3. ajoute deux indicateurs : **vulnérabilité exploitée** (catalogue KEV de la CISA) et **EPSS**, la probabilité d'exploitation dans les 30 jours ;
@@ -81,8 +81,8 @@ Créez ces réglages comme **Variables** sur GitHub, ou dans votre fichier `.env
 
 | Réglage | Exemple | Effet |
 |---|---|---|
-| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez, séparés par des virgules : `fortinet` (par défaut), `unifi`, `synology`, `paloalto`, `stormshield`, `cisco`, `cohesity`. |
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet, tous les produits UniFi, Synology, Stormshield et Cohesity, les produits Palo Alto Networks sauf Idira, et les principaux produits réseau et sécurité de Cisco. Chaque nom compte pour son propre éditeur. |
+| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez, séparés par des virgules : `fortinet` (par défaut), `unifi`, `synology`, `paloalto`, `stormshield`, `cisco`, `cohesity`, `qnap`. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet, tous les produits UniFi, Synology, Stormshield, Cohesity et QNAP, les produits Palo Alto Networks sauf Idira, et les principaux produits réseau et sécurité de Cisco. Chaque nom compte pour son propre éditeur. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Vos versions. Un avis qui ne les touche pas est ignoré. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` ou `CRITICAL`. Les vulnérabilités exploitées (KEV) sont toujours envoyées. |
 | `ALERT_LANGUAGE` | `fr` | Langue des alertes : `en` (par défaut) ou `fr`. |
@@ -133,6 +133,10 @@ l'[API openVuln du PSIRT Cisco](https://developer.cisco.com/psirt/) et ajoutez s
 **Cohesity.** Ajoutez `cohesity` à `VENDORS` (par exemple `VENDORS=fortinet,cohesity`). NetBackup est inclus (Cohesity
 l'a racheté à Veritas) : écrivez `NetBackup=11.0.0.1`, `DataProtect=7.1.2_u3` (Cohesity DataPlatform)… Le bot lit les
 avis publics que Cohesity publie sur GitHub.
+
+**QNAP.** Ajoutez `qnap` à `VENDORS` (par exemple `VENDORS=synology,qnap`). Écrivez la version du système affichée dans
+*Panneau de configuration → Système → Mise à jour du microprogramme*, sans la date de build : `QTS=5.2.11.3661`,
+`QuTS hero=h5.2.11.3661`. Pour une application, son nom et sa version dans l'App Center : `QuMagie=2.9.0`.
 
 > Si un avis ne donne aucune information de version, il est quand même envoyé (mieux vaut un message de trop qu'une faille manquée).
 
