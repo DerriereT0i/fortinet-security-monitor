@@ -24,6 +24,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   writes them (`17.9.4a`, `15.2(4)M3`, `3.3 Patch 5`). Optional `CISCO_CLIENT_ID` / `CISCO_CLIENT_SECRET` (free
   Cisco PSIRT openVuln API) add the first fixed release of IOS, IOS XE, NX-OS, ASA, FTD, FMC and FXOS versions.
   NVD fallback and CISA KEV covered.
+- **Cohesity support** (NetBackup included) as an optional vendor: `VENDORS=cohesity`. Reads the commit feed of
+  Cohesity's public advisories repository on GitHub (no API rate limit) and each new advisory file, in both its
+  layouts: affected products and versions, fixed versions, CVSS (4.0 when given) and vector, CVEs. CISA KEV entries
+  under the former name "Veritas" are covered; the NVD fallback searches "cohesity" and "netbackup".
+- A vendor can have several CISA KEV names and several NVD keywords.
+- Versions with a final letter (`6.1.1c`) or a Cohesity update number (`6.8.1_u4`) are compared correctly.
 - `INSTALLED_VERSIONS` accepts PAN-OS hotfixes (`PAN-OS=11.1.4-h7`); `Panorama` is read as PAN-OS and
   `GlobalProtect` as the GlobalProtect app.
 

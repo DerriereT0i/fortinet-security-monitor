@@ -146,7 +146,8 @@ def norm_product(name: str) -> str:
 
 
 INSTALLED_VERSION_RE = re.compile(
-    r"[0-9]+(\.[0-9]+)*(-[A-Za-z]{0,2}[0-9]+){0,2}"  # 7.4.3, 7.2.2-72806-3, 11.1.4-h7
+    r"[0-9]+(\.[0-9]+)*[A-Za-z]?(_[Uu][0-9]+)?(-[A-Za-z]{0,7}[0-9]+){0,2}"
+    # 7.4.3, 7.2.2-72806-3, 11.1.4-h7, Cohesity 6.8.1_u4 and 6.5.1d-hotfix10
     r"|[A-Za-z]?[0-9]+(\.[0-9]+)*[A-Za-z]{0,3}(\([0-9]+[A-Za-z]?\)[A-Za-z0-9]*)?( ?([Pp]atch|p) ?[0-9]+)?"
     # Cisco: 17.9.4a, 15.2(4)M3, 10.3(4a), X15.5.3, 3.1.0 Patch 1
 )
@@ -155,8 +156,8 @@ INSTALLED_VERSION_RE = re.compile(
 def parse_installed_versions(raw: str) -> dict[str, str]:
     """Parse 'FortiOS=7.4.3, FortiProxy=7.2.1' into {'fortios': '7.4.3', 'fortiproxy': '7.2.1'}.
     A version is numbers separated by dots, then at most two '-number' parts (Synology: 7.2.2-72806-3), each
-    possibly starting with one or two letters (PAN-OS hotfix: 11.1.4-h7). Cisco releases are accepted as Cisco
-    writes them (17.9.4a, 15.2(4)M3, X15.5.3, 3.1.0 Patch 1)."""
+    possibly starting with letters (PAN-OS hotfix: 11.1.4-h7), and Cohesity's 6.8.1_u4. Cisco releases are
+    accepted as Cisco writes them (17.9.4a, 15.2(4)M3, X15.5.3, 3.1.0 Patch 1)."""
     out = {}
     for part in raw.split(","):
         part = part.strip()
@@ -395,10 +396,13 @@ _VERSION_PART_CAP = 10**18
 
 
 def _vtuple(version: str) -> tuple[int, ...]:
-    """'7.4.3' -> (7, 4, 3); '7.2-64570-4' -> (7, 2, 0, 64570, 4). Absurdly long numbers (a malformed
-    feed) are capped instead of raising ValueError on Python's integer string conversion limit."""
+    """'7.4.3' -> (7, 4, 3); '7.2-64570-4' -> (7, 2, 0, 64570, 4); '6.1.1c' -> (6, 1, 1, 3). Absurdly long numbers
+    (a malformed feed) are capped instead of raising ValueError on Python's integer string conversion limit."""
     head, hyphen, tail = version.partition("-")
     numbers = re.findall(r"[0-9]+", head)
+    letter = re.search(r"[0-9]([a-z])$", head.lower())
+    if letter:  # '6.1.1c' (Cohesity): a final letter comes after the bare release, 'a' first
+        numbers.append(str(ord(letter.group(1)) - 96))
     if hyphen:
         # Synology writes the first release of a branch without a third number ('7.2-64570' is 7.2.0, build
         # 64570): pad it, so that it sorts before '7.2.1-69057' instead of after.
@@ -2118,6 +2122,252 @@ def fetch_cisco(cfg: Config, now: datetime | None = None, session=requests, slee
     return vulns
 
 
+# ── Cohesity, with NetBackup (advisories repository on GitHub) ────────────────
+COHESITY_COMMITS_URL = "https://github.com/cohesity/SecAdvisory/commits/master.atom"
+COHESITY_RAW_URL = "https://raw.githubusercontent.com/cohesity/SecAdvisory/master/{}.md"
+COHESITY_ADVISORY_URL = "https://github.com/cohesity/SecAdvisory/blob/master/{}.md"
+COHESITY_ID = r"(?:COH-[0-9]{4}-[0-9]{4}|CVE-[0-9]{4}-[0-9]{4,7})"
+COHESITY_CREATE_RE = re.compile(r"^\s*(?:create|add(?:ed)?|publish(?:ed)?|new)\b.{0,80}?\b(" + COHESITY_ID + r")\.md\b",
+                                re.IGNORECASE)
+COHESITY_UPDATE_RE = re.compile(r"^\s*(?:update|updated|edit|fix|correct)\w*\b.{0,80}?\b(" + COHESITY_ID + r")\.md\b",
+                                re.IGNORECASE)
+COHESITY_URL_RE = re.compile(r"https?://github\.com/cohesity/SecAdvisory/blob/[^/\s]+/(" + COHESITY_ID + r")\.md",
+                             re.IGNORECASE)
+COHESITY_MAX_CHARS = 200_000
+ATOM_NS = "{http://www.w3.org/2005/Atom}"
+# Cohesity's products, NetBackup included (bought from Veritas in 2024): normalised names.
+COHESITY_PRODUCT_PREFIXES = ("cohesity", "netbackup", "veritasnetbackup", "dataplatform", "dataprotect", "helios",
+                             "smartfiles")
+COHESITY_ALIASES = {
+    "veritasnetbackup": "netbackup",
+    "cohesitynetbackup": "netbackup",
+    "dataplatform": "cohesitydataplatform",
+    "dataprotect": "cohesitydataplatform",
+    "cohesitydataprotect": "cohesitydataplatform",
+    "netbackupflex": "netbackupflexappliance",
+    "flexappliance": "netbackupflexappliance",
+}
+_COHESITY_VERSION = r"v?([0-9]+(?:\.[0-9]+)*[a-z]?(?:[_-][a-z]*[0-9]+)*)"
+_COHESITY_BEFORE_RE = re.compile(r"(?:^|\b(?:versions?\s+)?)(?:before|prior\s+to|earlier\s+than|below|<)\s*"
+                                 + _COHESITY_VERSION, re.IGNORECASE)
+_COHESITY_AND_BELOW_RE = re.compile(_COHESITY_VERSION + r"\s+(?:and|or)\s+(?:below|earlier|prior|lower|older)\b",
+                                    re.IGNORECASE)
+_COHESITY_SPAN_RE = re.compile(_COHESITY_VERSION + r"\s*(?:to|through|-|–)\s*" + _COHESITY_VERSION + r"(?![0-9.])",
+                               re.IGNORECASE)
+_COHESITY_BRANCH_RE = re.compile(r"\b([0-9]+(?:\.[0-9]+)*)\.x\b", re.IGNORECASE)
+_COHESITY_ALL_RE = re.compile(r"\ball\s+versions?\b", re.IGNORECASE)
+_COHESITY_FIX_RE = re.compile(
+    r"\b(?:upgrad\w*|update\w*|fixed|remediated)\b.{0,80}?\b(?:to|in)\b\s*(?:version\s+)?(.{1,160})", re.IGNORECASE)
+_COHESITY_ALL_OF_RE = re.compile(_COHESITY_VERSION + r"\s+all\s+versions?\b", re.IGNORECASE)
+_COHESITY_SCORE_RE = re.compile(r"CVSS\s*(?:v?([0-9.]+))?\s*Base\s+Score\s*:?\s*([0-9]{1,2}(?:\.[0-9])?)(?![0-9.])"
+                                r"([^\n]{0,200})", re.IGNORECASE)
+
+
+def cohesity_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Cohesity one (NetBackup included)."""
+    return name.startswith(COHESITY_PRODUCT_PREFIXES)
+
+
+def _markdown_sections(text: str, level: int) -> list[tuple[str, str]]:
+    """[(heading, body)] of the headings of one level ('## ', '### '...) of a Markdown text."""
+    marker = "#" * level + " "
+    out: list[tuple[str, str]] = []
+    heading, body = "", []  # type: tuple[str, list[str]]
+    for line in text.splitlines()[:5000]:
+        if line.startswith(marker):
+            if heading or body:
+                out.append((heading, "\n".join(body)))
+            heading, body = line[len(marker):].strip(), []
+        else:
+            body.append(line)
+    out.append((heading, "\n".join(body)))
+    return out
+
+
+def parse_cohesity_ranges(text: str) -> list[dict]:
+    """Affected versions of one line: 'Versions before 11.1' -> end_excl; '6.8.1_u4 and below' -> end_incl;
+    '6.5.1b to 6.5.1d-hotfix10' -> span; '5.x, 6.x prior to 6.1.1c' -> branches; 'All versions' -> all."""
+    ranges: list[dict] = []
+    for part in re.split(r"[,;]|\band\b(?!\s+(?:below|earlier|prior|lower|older))", text[:500])[:30]:
+        part = part.strip()
+        if not part:
+            continue
+        branch = _COHESITY_BRANCH_RE.search(part)
+        start = {"start_incl": branch.group(1)} if branch else {}
+        if (m := _COHESITY_ALL_OF_RE.search(part)):  # '6.6.0d all versions': every build of 6.6.0d
+            ranges.append({"prefix": m.group(1)})
+        elif (m := _COHESITY_SPAN_RE.search(part)):
+            ranges.append({"start_incl": m.group(1), "end_incl": m.group(2)})
+        elif (m := _COHESITY_AND_BELOW_RE.search(part)):
+            ranges.append({**start, "end_incl": m.group(1)})
+        elif (m := _COHESITY_BEFORE_RE.search(part)):
+            ranges.append({**start, "end_excl": m.group(1)})
+        elif branch:
+            ranges.append({"prefix": branch.group(1)})
+        elif _COHESITY_ALL_RE.search(part):
+            ranges.append({"all": True})
+    ranges = [r for i, r in enumerate(ranges) if r not in ranges[:i]]
+    # '6.8.1_u4 and below, 7.0.1 and below': each upper bound is for its own branch; only the lowest one also
+    # covers every older version. A branch between two listed ones is treated as affected.
+    bounds = sorted((r for r in ranges if set(r) <= {"end_incl", "end_excl"}),
+                    key=lambda r: _vtuple(r.get("end_incl") or r.get("end_excl") or ""))
+    for previous, current in zip(bounds, bounds[1:], strict=False):
+        parts = list(_vtuple((previous.get("end_incl") or previous.get("end_excl") or "").partition("_")[0])[:2])
+        if len(parts) == 2:
+            current["start_incl"] = f"{parts[0]}.{parts[1] + 1}"
+    return ranges
+
+
+def _cohesity_versions(text: str) -> list[str]:
+    """Versions named in a remediation sentence: 'Upgrade to version 11.1 or later' -> ['11.1']."""
+    found = []
+    for m in _COHESITY_FIX_RE.finditer(text[:1000]):
+        found += [v for v in re.findall(r"(?<![\w.])" + _COHESITY_VERSION + r"(?![\w.])", m.group(1))
+                  if re.search(r"[0-9]\.[0-9]", v)]
+    return list(dict.fromkeys(found))[:10]
+
+
+def _cohesity_item(line: str) -> tuple[str, str] | None:
+    """'- NetBackup: Versions before 11.1' or 'Cohesity DataPlatform - 6.6.0d all versions' -> (product, text)."""
+    line = re.sub(r"^\s*[-*]\s*", "", line).strip()
+    m = re.match(r"^([A-Za-z][\w .&()/+-]{1,80}?)\s*(?::|\s-\s)\s*(.+)$", line)
+    if not m:
+        return None
+    return re.sub(r"\s*\(.*?\)\s*$", "", m.group(1)).strip(), m.group(2).strip()
+
+
+def vuln_from_cohesity(adv_id: str, markdown: str, published: str = "") -> Vuln:
+    """Build a Vuln from one advisory file of Cohesity's repository: products, affected versions, fixes,
+    CVSS, CVEs. Reads both layouts: the current one ('## Summary', '### Issue', '#### Affected Versions',
+    '#### Remediation') and the older one ('### Problem Description', '#### Affected Product Code Base',
+    '### Resolution')."""
+    text = (markdown or "")[:COHESITY_MAX_CHARS].replace("\r\n", "\n")
+    link = COHESITY_ADVISORY_URL.format(adv_id)
+    v = Vuln(id=adv_id, published=published, advisory=(adv_id, link), references=[link], source="cohesity",
+             vendor="cohesity")
+    v.cves = list(dict.fromkeys(CVE_RE.findall(text)))[:200]
+    if adv_id.startswith("CVE-") and adv_id not in v.cves:
+        v.cves.insert(0, adv_id)
+    headline = re.search(r"^#\s+(?:Security Advisory for\s+)?(.+)$", text, re.MULTILINE)
+    # Old layout: '## Man-in-the-middle Vulnerability related to vCenter  [CVE-2019-11242]'.
+    second = re.search(r"^##\s+(?!Revision|Summary|Issues?\b|Acknowledg|Questions|Disclaimer|Additional)(.+?)\s*"
+                       r"(?:\[[^\]]*\])?\s*$", text, re.MULTILINE)
+    # Current layout: one '### <title>' (or '### Issue 1: <title>') per issue under '## Issue' / '## Issues'.
+    issue_block = next((b for h, b in _markdown_sections(text, 2) if re.match(r"issues?$", h, re.IGNORECASE)), "")
+    issues = [re.sub(r"^Issue\s*[0-9]*\s*:\s*", "", h, flags=re.IGNORECASE).strip()
+              for h, _ in _markdown_sections(issue_block, 3) if h]
+    summary = re.search(r"(?ims)^##\s+Summary\s*$(.+?)(?=^##\s)", text + "\n## ")
+    problem = re.search(r"(?ims)^###\s+Problem Description\s*$(.+?)(?=^##)", text + "\n## ")
+    found = summary or problem
+    v.description = re.sub(r"\s+", " ", found.group(1)).strip()[:3000] if found else ""
+    if issues:
+        v.title = " · ".join(issues)[:300]
+    elif second:
+        v.title = second.group(1).strip()[:300]
+    elif headline:
+        v.title = headline.group(1).strip()[:300]
+
+    scores = []
+    for m in _COHESITY_SCORE_RE.finditer(text):
+        version = (m.group(1) or "3").strip(".")
+        vector = re.search(r"CVSS:[0-9.]+/[A-Za-z0-9:/]+", m.group(3))
+        scores.append((version.startswith("4"), _score(m.group(2)), vector.group(0) if vector else ""))
+    if scores:
+        # CVSS 4.0 when the advisory gives it (as Palo Alto Networks), otherwise 3.x; the most severe issue.
+        best = max(scores)
+        v.score, v.cvss_vector = best[1], best[2]
+    label = re.search(r"rated\s+(critical|high|medium|moderate|low)\b", v.description, re.IGNORECASE)
+    v.severity = severity_from_score(v.score) if v.score else (
+        {"moderate": "MEDIUM"}.get(label.group(1).lower(), label.group(1).upper()) if label else "UNKNOWN")
+
+    names: dict[str, str] = {}
+    blocks = [b for h, b in _markdown_sections(text, 4) if re.match(r"affected (versions|product code base)", h, re.I)]
+    for block in blocks:
+        for line in block.splitlines()[:100]:
+            item = _cohesity_item(line)
+            if not item or re.search(r"\bnot\s+(?:impact|affect)", item[1], re.IGNORECASE):
+                continue
+            key = norm_product(item[0])
+            ranges = parse_cohesity_ranges(item[1])
+            if not key or not ranges:
+                continue
+            names.setdefault(key, item[0])
+            for rng in ranges:
+                if (key, rng) not in v.affected:
+                    v.affected.append((key, rng))
+    fix_blocks = [b for h, b in _markdown_sections(text, 4) if h.lower().rstrip(":").startswith("remediation")]
+    fix_blocks += [b for h, b in _markdown_sections(text, 3) if h.lower().startswith("resolution")]
+    for block in fix_blocks:
+        for line in block.splitlines()[:100]:
+            item = _cohesity_item(line)
+            product, sentence = item if item else ("", line)
+            key = norm_product(product) if product else ""
+            if key not in names:
+                key = next(iter(names), key)  # 'upgrading the Cohesity DataPlatform to 6.8.1_u5, 7.1' (old layout)
+            for version in _cohesity_versions(sentence):
+                fix = {"product": key, "name": names.get(key, product or key), "branch": ".".join(
+                    re.findall(r"[0-9]+", version)[:2]), "fixed": version, "upcoming": False, "text": sentence[:200]}
+                if key and fix not in v.fixes:
+                    v.fixes.append(fix)
+    v.products = list(names.values())
+    if not v.products and headline:
+        v.products = [re.sub(r"^Security Advisory for\s+", "", headline.group(1)).strip()[:100]]
+    return v
+
+
+def fetch_cohesity(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories added to Cohesity's advisories repository on GitHub during the last `cfg.days_back` days,
+    found in the repository's commit feed (no GitHub API, so no rate limit)."""
+    now = now or datetime.now(timezone.utc)
+    start = now - timedelta(days=cfg.days_back)
+    r = http_get(session, COHESITY_COMMITS_URL, sleep=sleep, what="Cohesity advisories feed")
+    try:
+        root = ElementTree.fromstring(r.content)
+    except Exception as exc:  # defusedxml raises several exception types
+        raise SourceError(f"Cohesity advisories feed is not valid XML: {type(exc).__name__}") from exc
+
+    entries = root.findall(f"{ATOM_NS}entry")
+    created: dict[str, datetime] = {}
+    updated: set[str] = set()
+    in_window = 0
+    for entry in entries:
+        title = (entry.findtext(f"{ATOM_NS}title") or "").strip()
+        try:
+            when = datetime.fromisoformat((entry.findtext(f"{ATOM_NS}updated") or "").strip().replace("Z", "+00:00"))
+        except ValueError:
+            print(f"[WARN] Cohesity: commit '{_truncate(title, 60)}' has no valid date, skipped")
+            continue
+        when = when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+        if when < start:
+            continue
+        in_window += 1
+        m = COHESITY_CREATE_RE.match(title)
+        if m:
+            created[m.group(1).upper()] = min(when, created.get(m.group(1).upper(), when))
+        elif (m := COHESITY_UPDATE_RE.match(title)):
+            updated.add(m.group(1).upper())
+        elif "readme" not in title.lower():
+            print(f"[INFO] Cohesity: commit '{_truncate(title, 60)}' names no advisory file, not read")
+    for adv_id in sorted(updated - set(created)):
+        print(f"[INFO] Cohesity: {adv_id} was updated; an update of an advisory is not announced again")
+    vulns = []
+    for adv_id, when in created.items():
+        try:
+            markdown = http_get(session, COHESITY_RAW_URL.format(adv_id), attempts=2, sleep=sleep,
+                                what=f"Cohesity {adv_id}").text
+        except SourceError as exc:
+            print(f"[WARN] {exc}, skipped (retried on the next run)")
+            continue
+        try:
+            vulns.append(vuln_from_cohesity(adv_id, markdown, when.strftime("%Y-%m-%d")))
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] Cohesity {adv_id}: unusable ({type(exc).__name__}), skipped")
+    if entries and in_window == len(entries):
+        print(f"[WARN] Cohesity: the {len(entries)} latest commits all fall in the look-back window; older ones "
+              "of the window are not read")
+    return vulns
+
+
 # ── Vendors ───────────────────────────────────────────────────────────────────
 @dataclass(frozen=True)
 class Vendor:
@@ -2139,6 +2389,8 @@ class Vendor:
     advisory_id: str = "{}"  # advisory ID built from advisory_url_re's group(1)
     enrich_nvd: Callable[[Vuln], None] | None = None  # completes a Vuln read from NVD (e.g. no CPE data)
     upper_id: bool = True  # advisory IDs are written in capitals (FG-IR-...); False keeps their case (cisco-sa-...)
+    kev_aliases: tuple[str, ...] = ()  # other CISA KEV vendorProject names (a former company name)
+    nvd_extra_keywords: tuple[str, ...] = ()  # other NVD keyword searches (a product sold under another name)
 
 
 VENDORS_REGISTRY: dict[str, Vendor] = {
@@ -2233,6 +2485,23 @@ VENDORS_REGISTRY: dict[str, Vendor] = {
         default_products=CISCO_DEFAULT_PRODUCTS,
         aliases=CISCO_ALIASES,
         upper_id=False,
+    ),
+    "cohesity": Vendor(
+        key="cohesity",
+        name="Cohesity",
+        advisory_source="cohesity",
+        fetch_advisories=fetch_cohesity,
+        source_name="Cohesity Security Advisories",
+        advisory_label={"en": "Cohesity advisory", "fr": "Avis Cohesity"},
+        nvd_keyword="cohesity",
+        nvd_extra_keywords=("netbackup",),
+        kev_vendor="Cohesity",
+        kev_aliases=("Veritas",),
+        product_hint=cohesity_product_hint,
+        advisory_url_re=COHESITY_URL_RE,
+        advisory_url=COHESITY_ADVISORY_URL,
+        default_products=(),
+        aliases=COHESITY_ALIASES,
     ),
 }
 
@@ -2349,7 +2618,8 @@ def vuln_from_kev(cve_id: str, info: dict, session=requests, sleep=None) -> Vuln
 def fetch_kev(session=requests, sleep=None, vendors: list[str] | None = None) -> dict[str, dict] | None:
     """Entries of the CISA KEV catalog for the given vendor keys (default: Fortinet) as {cve: info},
     or None if unavailable. info["vendor"] is the vendor key."""
-    wanted = {VENDORS_REGISTRY[k].kev_vendor.lower(): k for k in (vendors or ["fortinet"])}
+    wanted = {name.lower(): k for k in (vendors or ["fortinet"])
+              for name in (VENDORS_REGISTRY[k].kev_vendor, *VENDORS_REGISTRY[k].kev_aliases)}
     try:
         data = http_get(session, KEV_URL, attempts=2, sleep=sleep, what="CISA KEV").json()
     except (SourceError, ValueError) as exc:
@@ -2381,16 +2651,34 @@ def fetch_kev(session=requests, sleep=None, vendors: list[str] | None = None) ->
 # ── NVD (optional / fallback) ─────────────────────────────────────────────────
 def fetch_nvd_cves(cfg: Config, vendor: Vendor, now: datetime | None = None, session=requests,
                    sleep=None) -> list[dict]:
-    """Return raw NVD items for the vendor's CVEs modified during the last `cfg.days_back` days."""
+    """Return raw NVD items for the vendor's CVEs modified during the last `cfg.days_back` days (one search per
+    keyword of the vendor, each CVE once)."""
     sleep = sleep or time.sleep
     now = now or datetime.now(timezone.utc)
     start = now - timedelta(days=cfg.days_back)
     headers = {"apiKey": cfg.nvd_api_key} if cfg.nvd_api_key else {}
     results: list[dict] = []
+    seen: set[str] = set()
+    for i, keyword in enumerate((vendor.nvd_keyword, *vendor.nvd_extra_keywords)):
+        if i:
+            sleep(6 if not cfg.nvd_api_key else 1)  # NVD public rate limit
+        for item in _nvd_search(cfg, keyword, start, now, headers, session, sleep):
+            cve = item.get("cve") if isinstance(item, dict) else None
+            cve_id = str(cve.get("id") or "") if isinstance(cve, dict) else ""
+            if cve_id not in seen or not cve_id:
+                seen.add(cve_id)
+                results.append(item)
+    return results
+
+
+def _nvd_search(cfg: Config, keyword: str, start: datetime, now: datetime, headers: dict, session,
+                sleep) -> list[dict]:
+    """Every page of one NVD keyword search."""
+    results: list[dict] = []
     start_index = 0
     while True:
         params = {
-            "keywordSearch": vendor.nvd_keyword,
+            "keywordSearch": keyword,
             "lastModStartDate": start.strftime("%Y-%m-%dT%H:%M:%S.000"),
             "lastModEndDate": now.strftime("%Y-%m-%dT%H:%M:%S.000"),
             "resultsPerPage": NVD_PAGE_SIZE,

@@ -532,6 +532,14 @@ const VENDORS = [
             fr: "Cisco : écrivez la version exactement comme « show version » (17.9.4a, 15.2(4)M3, 3.3 Patch 5). Pour la version corrigée d'IOS, IOS XE, NX-OS, ASA et FTD, ajoutez les secrets facultatifs CISCO_CLIENT_ID et CISCO_CLIENT_SECRET (API openVuln gratuite)." },
     sample: { source: "Cisco PSIRT", id: "cisco-sa-example-AbC12345", title: "Cisco IOS XE Software Example Vulnerability",
               product: "IOS XE", version: "17.9.4a", label: { en: "Cisco advisory", fr: "Avis Cisco" } } },
+  { key: "cohesity", name: "Cohesity", brand: "Cohesity", everything: true,
+    sub: { en: "DataProtect, NetBackup…", fr: "DataProtect, NetBackup…" },
+    products: ["NetBackup", "NetBackup Flex Appliance", "NetBackup Flex OS", "DataProtect", "Cohesity Linux Agent",
+               "Cohesity Windows Agent"],
+    help: { en: "Cohesity: NetBackup is included. Give the versions shown by each product, for example NetBackup 11.0.0.1 or DataProtect 7.1.2_u3.",
+            fr: "Cohesity : NetBackup est inclus. Indiquez les versions affichées par chaque produit, par exemple NetBackup 11.0.0.1 ou DataProtect 7.1.2_u3." },
+    sample: { source: "Cohesity Security Advisories", id: "COH-2099-0002", title: "Example Injection in the Administration Console",
+              product: "NetBackup", version: "11.0.0.1", label: { en: "Cohesity advisory", fr: "Avis Cohesity" } } },
 ];
 
 const I18N = {
@@ -647,7 +655,7 @@ const ERR_AT = {
 };
 const val = (id) => $(id).value.trim();
 // Same rule as monitor.py: 7.4.3, 7.2.2-72806-3, 11.1.4-h7, and Cisco releases (17.9.4a, 15.2(4)M3, 3.3 Patch 5).
-const VERSION_RE = /^(?:[0-9]+(\.[0-9]+)*(-[A-Za-z]{0,2}[0-9]+){0,2}|[A-Za-z]?[0-9]+(\.[0-9]+)*[A-Za-z]{0,3}(\([0-9]+[A-Za-z]?\)[A-Za-z0-9]*)?( ?([Pp]atch|p) ?[0-9]+)?)$/;
+const VERSION_RE = /^(?:[0-9]+(\.[0-9]+)*[A-Za-z]?(_[Uu][0-9]+)?(-[A-Za-z]{0,7}[0-9]+){0,2}|[A-Za-z]?[0-9]+(\.[0-9]+)*[A-Za-z]{0,3}(\([0-9]+[A-Za-z]?\)[A-Za-z0-9]*)?( ?([Pp]atch|p) ?[0-9]+)?)$/;
 const MASK = "••••••••••••";
 let reveal = false;   // secrets are masked on screen until the user asks to see them
 let envReal = "";

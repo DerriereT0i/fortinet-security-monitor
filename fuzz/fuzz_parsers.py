@@ -91,6 +91,12 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 (name required by Atheris)
     for _product, cisco_rng in cisco.affected:
         assert isinstance(monitor.in_range(rest[:64], cisco_rng), bool)
 
+    # Cohesity advisories (Markdown), and their version lines.
+    cohesity = monitor.vuln_from_cohesity("COH-2099-0001", rest, "2099-01-01")
+    assert 0.0 <= cohesity.score <= 10.0
+    for _product, coh_rng in cohesity.affected + [("x", r) for r in monitor.parse_cohesity_ranges(range_text)]:
+        assert isinstance(monitor.in_range(version, coh_rng), bool)
+
 
 def main() -> None:
     atheris.Setup(sys.argv, TestOneInput)

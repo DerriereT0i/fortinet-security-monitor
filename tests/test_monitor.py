@@ -2331,7 +2331,7 @@ def test_paloalto_installed_versions_aliases_and_owner():
     assert monitor.parse_installed_versions("PAN-OS=11.1.4-H7, Panorama=12.1.4-h16, Prisma Browser=140.1.2.3") == {
         "panos": "12.1.4-h16", "prismabrowser": "140.1.2.3"}
     with pytest.raises(ConfigError):
-        monitor.parse_installed_versions("PAN-OS=11.1.4-hotfix7")
+        monitor.parse_installed_versions("PAN-OS=11.1.4-h")
     assert monitor.product_owner("PAN-OS") == "paloalto" and monitor.product_owner("GlobalProtect") == "paloalto"
     assert monitor.product_owner("Idira PAM Self-Hosted") == "paloalto"
     assert monitor.product_owner("Cortex XDR") == "paloalto" and monitor.product_owner("SSL-VPN") is None
@@ -2989,3 +2989,228 @@ def test_configurator_products_belong_to_their_vendor():
     for key, names in entries:
         for name in re.findall(r'"([^"]+)"', names):
             assert monitor.product_owner(name) == key, (key, name)
+
+
+# ── Cohesity (with NetBackup) ─────────────────────────────────────────────────────────────────────
+def coh_atom(entries):
+    body = "".join(f"<entry><id>tag:github.com,2008:Grit::Commit/{i}</id><updated>{date}</updated>"
+                   f"<title>{title}</title></entry>" for i, (title, date) in enumerate(entries))
+    return f'<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">{body}</feed>'.encode()
+
+
+COH_NEW = """# Security Advisory for NetBackup
+
+## Revision History
+
+2099-01-09: Initial version
+
+## Summary
+
+This advisory addresses security vulnerabilities affecting NetBackup. The most severe issue is rated High severity.
+
+## Issues
+
+### Issue 1: Example Injection in the Administration Console
+An unauthenticated attacker could inject content.
+
+- CVE ID: [CVE-2099-1001](https://nvd.nist.gov/vuln/detail/cve-2099-1001)
+- CVSS v3.1 Base Score: 6.1 (Medium) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N
+- CVSS v4.0 Base Score: 7.3 (High) — CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:H/VI:L/VA:N/SC:N/SI:N/SA:N
+
+#### Affected Versions
+
+- NetBackup: Versions before 11.1
+- NetBackup Flex Appliance: All versions running NetBackup before 11.1
+- NetBackup 10.x: Not affected
+
+#### Remediation
+
+- NetBackup: Upgrade to version 11.1 or later
+- NetBackup Flex Appliance: Upgrade NetBackup to 11.1 or later
+
+### Issue 2: Example Disclosure in Logs
+- CVE ID: CVE-2099-1002
+- CVSS v3.1 Base Score: 4.3 (Medium) — CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N
+
+#### Affected Versions
+
+- NetBackup: 10.5 to 10.5.0.1
+
+#### Remediation
+
+- NetBackup: Upgrade to 10.5.0.2 or 11.1
+
+## Acknowledgements
+
+Cohesity would like to thank a researcher.
+"""
+
+COH_OLD = """January 17, 2099       FN199
+
+## Example agents rely on static TLS certificates  [CVE-2099-1003]
+
+### Problem Description
+
+Example agents rely on static TLS certificates prior to 6.8.1_u5 or 7.1.
+
+### Impact
+
+CVSS Base Score : 6.0 (CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:L/A:L)
+
+### Resolution
+
+To remediate the vulnerability, Cohesity recommends upgrading the Cohesity DataPlatform to 6.8.1_u5, 7.1 or above.
+
+#### Affected Product Code Base
+Cohesity DataPlatform - 6.6.0d all versions, 6.8.1_u4 and below, 7.0.1 and below
+
+#### Attack Type
+Remote
+"""
+
+COH_ATOM = coh_atom([
+    ("Update COH-2099-0001.md", "2099-01-09T18:04:16Z"),
+    ("Create COH-2099-0002.md", "2099-01-09T10:00:00Z"),
+    ("Create CVE-2099-1003.md", "2099-01-08T10:00:00Z"),
+    ("Added Cohesity Cloud Services", "2099-01-08T09:00:00Z"),
+    ("Create COH-2099-0001.md", "2098-12-01T10:00:00Z"),
+    ("Create COH-2099-0003.md", "not a date"),
+])
+
+
+def coh_routes(**kwargs):
+    r = routes(rss_content=rss([]), **kwargs)
+    r[monitor.COHESITY_COMMITS_URL] = FakeResponse(content=COH_ATOM)
+    r[monitor.COHESITY_RAW_URL.format("COH-2099-0002")] = FakeResponse(content=COH_NEW.encode())
+    r[monitor.COHESITY_RAW_URL.format("CVE-2099-1003")] = FakeResponse(content=COH_OLD.encode())
+    return r
+
+
+def coh_vulns(cfg, session=None):
+    cfg.vendors = ["cohesity"]
+    return {v.id: v for v in monitor.fetch_cohesity(cfg, now=NOW, session=session or FakeSession(coh_routes()))}
+
+
+def test_fetch_cohesity_reads_new_advisory_files_only(cfg, capsys):
+    session = FakeSession(coh_routes())
+    vulns = coh_vulns(cfg, session)
+    assert list(vulns) == ["COH-2099-0002", "CVE-2099-1003"]
+    out = capsys.readouterr().out
+    assert out.count("COH-2099-0001 was updated") == 1
+    assert "'Added Cohesity Cloud Services' names no advisory file" in out
+    assert "has no valid date" in out
+    assert [u for u, _ in session.gets] == [monitor.COHESITY_COMMITS_URL, monitor.COHESITY_RAW_URL.format(
+        "COH-2099-0002"), monitor.COHESITY_RAW_URL.format("CVE-2099-1003")]
+
+
+def test_cohesity_current_layout(cfg):
+    v = coh_vulns(cfg)["COH-2099-0002"]
+    assert v.title == "Example Injection in the Administration Console · Example Disclosure in Logs"
+    assert v.products == ["NetBackup", "NetBackup Flex Appliance"]
+    assert (v.score, v.severity) == (7.3, "HIGH")  # the CVSS 4.0 score of the most severe issue
+    assert v.cvss_vector.startswith("CVSS:4.0/") and v.cves == ["CVE-2099-1001", "CVE-2099-1002"]
+    assert v.published == "2099-01-09" and v.description.startswith("This advisory addresses")
+    assert v.advisory == ("COH-2099-0002", "https://github.com/cohesity/SecAdvisory/blob/master/COH-2099-0002.md")
+    for version, expected in [("11.0.0.1", "affected"), ("11.1", "not_affected"), ("10.5.0.1", "affected"),
+                              ("12.0", "not_affected")]:
+        assert monitor.version_status(v, {"netbackup": version}) == expected, version
+    assert monitor.advice(v, {"netbackup": "10.5.0.1"}) == "Upgrade NetBackup 10.5.0.1 → **10.5.0.2** or later"
+    assert monitor.advice(v, {}) == ("NetBackup 11.1 → 11.1; NetBackup Flex Appliance 11.1 → 11.1; "
+                                     "NetBackup 10.5 → 10.5.0.2")
+
+
+def test_cohesity_older_layout(cfg):
+    v = coh_vulns(cfg)["CVE-2099-1003"]
+    assert v.title == "Example agents rely on static TLS certificates" and v.cves == ["CVE-2099-1003"]
+    assert v.products == ["Cohesity DataPlatform"] and (v.score, v.severity) == (6.0, "MEDIUM")
+    for version, expected in [("6.6.0d", "affected"), ("6.8.1_u4", "affected"), ("6.8.1_u5", "not_affected"),
+                              ("7.0.1", "affected"), ("7.1", "not_affected")]:
+        assert monitor.version_status(v, {"cohesitydataplatform": version}) == expected, version
+    assert monitor.parse_installed_versions("DataProtect=6.8.1_u4") == {"cohesitydataplatform": "6.8.1_u4"}
+    assert [(f["branch"], f["fixed"]) for f in v.fixes] == [("6.8", "6.8.1_u5"), ("7.1", "7.1")]
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Versions before 11.1", [{"end_excl": "11.1"}]),
+    ("versions prior to 6.4", [{"end_excl": "6.4"}]),
+    ("6.8.1_u4 and below, 7.0.1 and below", [{"end_incl": "6.8.1_u4"}, {"start_incl": "6.9", "end_incl": "7.0.1"}]),
+    ("versions 6.5.1b to 6.5.1d-hotfix10, 6.6.0a to 6.6.0b-hotfix1",
+     [{"start_incl": "6.5.1b", "end_incl": "6.5.1d-hotfix10"}, {"start_incl": "6.6.0a", "end_incl": "6.6.0b-hotfix1"}]),
+    ("versions 5.x, 6.x prior to 6.1.1c", [{"prefix": "5"}, {"start_incl": "6", "end_excl": "6.1.1c"}]),
+    ("6.6.0d all versions", [{"prefix": "6.6.0d"}]), ("All versions", [{"all": True}]), ("", []),
+])
+def test_parse_cohesity_ranges(text, expected):
+    assert monitor.parse_cohesity_ranges(text) == expected
+
+
+@pytest.mark.parametrize("older,newer", [("6.1.1", "6.1.1b"), ("6.1.1b", "6.1.1c"), ("6.5.1d", "6.5.1d-hotfix10"),
+                                         ("6.5.1d-hotfix10", "6.5.1e"), ("6.8.1_u4", "6.8.1_u5")])
+def test_versions_with_a_final_letter_sort_after_the_bare_release(older, newer):
+    assert monitor._cmp(monitor._vtuple(older), monitor._vtuple(newer)) < 0
+
+
+def test_cohesity_names_owner_and_vendor():
+    assert monitor.norm_product("Veritas NetBackup") == "netbackup" and monitor.norm_product("DataProtect") == \
+        "cohesitydataplatform"
+    assert monitor.product_owner("NetBackup") == "cohesity" and monitor.product_owner("Cohesity Helios") == "cohesity"
+    assert monitor.product_owner("Backup Exec") is None  # sold to Arctera, not Cohesity
+    assert Config.from_env({"DRY_RUN": "true", "VENDORS": "cohesity"}).vendors == ["cohesity"]
+
+
+def test_fetch_cohesity_errors(cfg, capsys):
+    session = FakeSession({monitor.COHESITY_COMMITS_URL: FakeResponse(content=b"<feed>")})
+    with pytest.raises(monitor.SourceError, match="Cohesity advisories feed is not valid XML"):
+        monitor.fetch_cohesity(cfg, now=NOW, session=session)
+    r = coh_routes()
+    r[monitor.COHESITY_RAW_URL.format("COH-2099-0002")] = FakeResponse(404)
+    assert list(coh_vulns(cfg, FakeSession(r))) == ["CVE-2099-1003"]
+    assert "retried on the next run" in capsys.readouterr().out
+    atom = coh_atom([(f"Create COH-2099-01{i:02d}.md", "2099-01-09T10:00:00Z") for i in range(3)])
+    r = {monitor.COHESITY_COMMITS_URL: FakeResponse(content=atom),
+         "https://raw.githubusercontent.com/": FakeResponse(content=COH_NEW.encode())}
+    assert len(coh_vulns(cfg, FakeSession(r))) == 3
+    assert "latest commits all fall in the look-back window" in capsys.readouterr().out
+
+
+def test_run_cohesity(cfg):
+    cfg.vendors, cfg.installed_versions = ["cohesity"], {"netbackup": "11.1"}
+    session = FakeSession(coh_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    alerts = [p["embeds"][0] for p in session.posts if "embeds" in p]
+    assert len(alerts) == 1 and alerts[0]["author"]["name"] == "Cohesity Security Advisories · CVE-2099-1003"
+    assert alerts[0]["footer"]["text"] == "Cohesity Security Monitor"
+
+
+def test_collect_cohesity_falls_back_to_nvd_with_both_keywords(cfg):
+    cfg.vendors = ["cohesity"]
+    item = make_nvd_item(cve_id="CVE-2099-1020", desc="A flaw in Cohesity NetBackup before 11.1.")
+    item["cve"]["references"] = [{"url": "https://github.com/cohesity/SecAdvisory/blob/master/COH-2099-0020.md"}]
+    session = FakeSession({monitor.COHESITY_COMMITS_URL: requests.ConnectionError("down"),
+                           monitor.NVD_URL: FakeResponse(payload={"totalResults": 1, "vulnerabilities": [item]})})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    # Found by both keyword searches, kept once.
+    assert [(v.id, v.vendor, v.source) for v in vulns] == [("CVE-2099-1020", "cohesity", "nvd")]
+    assert vulns[0].advisory == ("COH-2099-0020", "https://github.com/cohesity/SecAdvisory/blob/master/COH-2099-0020.md")
+    assert [p["keywordSearch"] for u, p in session.gets if u == monitor.NVD_URL] == ["cohesity", "netbackup"]
+
+
+def test_fetch_kev_cohesity_and_former_veritas_name():
+    feed = kev_feed(("CVE-2099-1030", "Veritas", "2099-01-09"), ("CVE-2099-1031", "Cohesity", "2099-01-09"),
+                    ("CVE-2099-0001", "Fortinet", "2099-01-09"))
+    kev = monitor.fetch_kev(session=FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)}), vendors=["cohesity"])
+    assert sorted(kev) == ["CVE-2099-1030", "CVE-2099-1031"] and {k["vendor"] for k in kev.values()} == {"cohesity"}
+
+
+def test_cohesity_parsers_mini_fuzz():
+    import random
+    rng = random.Random(2099)
+    pieces = ["# ", "## ", "### ", "#### ", "\n", "- ", "Issue 1: ", "Affected Versions", "Remediation", "Summary",
+              "NetBackup: ", "before ", "11.1", " and below", " to ", "6.x", "all versions", "Upgrade to ",
+              "CVSS v4.0 Base Score: ", "99.9", "CVE-2099-0001", "9" * 40, ".", "_u", "-hotfix", "é", "\x00", "[", "]"]
+    for _ in range(300):
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 80)))
+        v = monitor.vuln_from_cohesity("COH-2099-9999", text, "2099-01-09")
+        assert 0.0 <= v.score <= 10.0
+        for _product, rng_ in v.affected:
+            assert isinstance(monitor.in_range("11.0.0.1", rng_), bool)
+        assert isinstance(monitor.advice(v, {"netbackup": "11.0"}), str)
