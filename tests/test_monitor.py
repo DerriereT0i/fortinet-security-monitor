@@ -3662,3 +3662,65 @@ def test_watchguard_fireware_ranges(cfg):
     assert monitor.version_status(v, {"firewareos": "2026.2.0"}) == "affected"
     assert monitor.product_owner("Fireware OS") == "watchguard"
     assert monitor.product_owner("Firebox T45") == "watchguard"
+
+
+# ── VMware (Broadcom) and Veeam (CNA records) ────────────────────────────────────────────────────
+BROADCOM_REF = ("https://support.broadcom.com/web/ecx/support-content-notification/-/external/content/"
+                "SecurityAdvisories/0/39901")
+
+
+def test_vmware_releases_and_open_source_records_left_out(cfg):
+    affected = [
+        {"vendor": "VMware", "product": "VMware ESX", "versions": [
+            {"status": "affected", "version": "9.1.x.x", "lessThan": "ESXi-9.1.2.0-25946735"},
+            {"status": "affected", "version": "8.0", "lessThan": "ESXi80U3m-25926933"}]},
+        {"vendor": "VMware", "product": "VMware vCenter", "versions": [
+            {"status": "affected", "version": "8.0", "lessThan": "8.0 U3n"},
+            {"status": "affected", "version": "9.0.x.x"}]}]
+    items = [cna_nvd_item("CVE-2099-1701", BROADCOM_REF),
+             cna_nvd_item("CVE-2099-1702", "https://spring.io/security/cve-2099-1702")]  # Spring: not VMware's
+    vulns, session = cna_vulns(cfg, "vmware", items, {
+        "CVE-2099-1701": cve5_record("CVE-2099-1701", "ESX heap out-of-bounds write", affected, ref=BROADCOM_REF)})
+    assert list(vulns) == ["Broadcom-SA-39901"]
+    assert not any("CVE-2099-1702" in u for u, _ in session.gets)  # no CVE.org request for it either
+    v = vulns["Broadcom-SA-39901"]
+    assert v.products == ["VMware ESX", "VMware vCenter"] and v.advisory == ("Broadcom-SA-39901", BROADCOM_REF)
+    installed = monitor.parse_installed_versions("VMware ESXi=8.0.3l, vCenter=8.0.3m")
+    assert installed == {"vmwareesx": "8.0.3l", "vmwarevcenter": "8.0.3m"}
+    for product, version, expected in [("vmwareesx", "8.0.3l", "affected"), ("vmwareesx", "8.0.3m", "not_affected"),
+                                       ("vmwareesx", "9.1.1.0", "affected"), ("vmwareesx", "9.1.2.0", "not_affected"),
+                                       ("vmwarevcenter", "8.0.3m", "affected"),
+                                       ("vmwarevcenter", "8.0.3n", "not_affected"),
+                                       ("vmwarevcenter", "9.0.1.0", "affected")]:
+        assert monitor.version_status(v, {product: version}) == expected, (product, version)
+    assert Config.from_env({"DRY_RUN": "true", "VENDORS": "Broadcom"}).vendors == ["vmware"]
+
+
+def test_veeam_records_from_the_shared_hackerone_cna(cfg):
+    ref = "https://www.veeam.com/kb4934"
+    affected = [{"vendor": "Veeam", "product": "Backup and Replication", "versions": [
+        {"status": "affected", "version": "12", "lessThanOrEqual": "12.3.2"},
+        {"status": "affected", "version": "13", "lessThanOrEqual": "13.0.3"}]}]
+    items = [cna_nvd_item("CVE-2099-1801", ref), cna_nvd_item("CVE-2099-1802", "https://example.invalid/other")]
+    vulns, session = cna_vulns(cfg, "veeam", items, {
+        "CVE-2099-1801": cve5_record("CVE-2099-1801", "", affected, ref=ref)})
+    assert list(vulns) == ["KB4934"]
+    nvd = [p for u, p in session.gets if u == monitor.NVD_URL][0]
+    assert nvd["sourceIdentifier"] == "support@hackerone.com" and nvd["keywordSearch"] == "veeam"
+    v = vulns["KB4934"]
+    assert v.products == ["Veeam Backup and Replication"] and v.advisory == ("KB4934", "https://www.veeam.com/KB4934")
+    installed = monitor.parse_installed_versions("Veeam Backup & Replication=12.3.2.4165")
+    assert installed == {"veeambackupandreplication": "12.3.2.4165"}
+    assert monitor.version_status(v, {"veeambackupandreplication": "12.3.1"}) == "affected"
+    assert monitor.version_status(v, installed) == "affected"  # a build of 12.3.2, 'up to 12.3.2 included'
+    assert monitor.version_status(v, {"veeambackupandreplication": "12.3.3"}) == "not_affected"
+    assert monitor.version_status(v, {"veeambackupandreplication": "13.0.4"}) == "not_affected"
+    assert monitor.product_owner("VBR") == "veeam" and monitor.product_owner("vCenter Server") == "vmware"
+
+
+def test_kev_alert_uses_cisa_name_when_the_cve_record_has_no_title():
+    record = cve5_record("CVE-2099-1901", "", [])
+    session = FakeSession({monitor.CVE_ORG_URL.format("CVE-2099-1901"): FakeResponse(payload=record)})
+    v = monitor.vuln_from_kev("CVE-2099-1901", {"vendor": "veeam", "name": "Veeam Example Deserialization"},
+                              session=session)
+    assert v.title == "Veeam Example Deserialization" and v.vendor == "veeam"

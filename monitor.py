@@ -53,7 +53,8 @@ USER_AGENT = f"security-monitor/{__version__} (+https://github.com/DerriereT0i/f
 SOURCES = ("vendor", "nvd")
 SOURCE_ALIASES = {"fortiguard": "vendor"}  # former name of the official vendor source
 VENDOR_ALIASES = {  # other names accepted in VENDORS
-    "ubiquiti": "unifi",
+    "ubiquiti": "unifi", "broadcom": "vmware", "check point": "checkpoint", "check-point": "checkpoint",
+    "netscaler": "citrix",
     "palo alto": "paloalto", "palo-alto": "paloalto", "paloaltonetworks": "paloalto",
     "palo alto networks": "paloalto",
 }
@@ -441,7 +442,12 @@ def in_range(version: str, rng: dict) -> bool:
         ("end_excl", lambda c: c < 0),
     )
     for key, ok in checks:
-        if rng.get(key) and not ok(_cmp(v, _vtuple(rng[key]))):
+        if not rng.get(key):
+            continue
+        bound = _vtuple(rng[key])
+        # 'Up to 12.3.2 included' includes the builds of 12.3.2 (12.3.2.4165): compare on the bound's length.
+        mine = v[: len(bound)] if key == "end_incl" and bound and len(v) > len(bound) else v
+        if not ok(_cmp(mine, bound)):
             return False
     return True
 
@@ -2954,6 +2960,60 @@ def watchguard_product_hint(name: str) -> bool:
     return name.startswith(WATCHGUARD_PRODUCT_PREFIXES)
 
 
+# ── VMware by Broadcom (CVE records of the VMware CNA) ────────────────────────
+VMWARE_URL_RE = re.compile(r"https?://support\.broadcom\.com/web/ecx/support-content-notification/-/external/content/"
+                           r"[Ss]ecurity-?[Aa]dvisories/0/([0-9]{4,7})(?![0-9])")
+VMWARE_PRODUCT_PREFIXES = ("vmware", "esx", "vcenter", "vsphere", "nsx", "vcf", "aria", "vrealize", "hcx")
+VMWARE_ALIASES = {
+    "esxi": "vmwareesx", "esx": "vmwareesx", "vmwareesxi": "vmwareesx", "vsphereesxi": "vmwareesx",
+    "vcenter": "vmwarevcenter", "vcenterserver": "vmwarevcenter", "vmwarevcenterserver": "vmwarevcenter",
+    "vmwarevspherevcenterserver": "vmwarevcenter", "vmwareworkstationpro": "vmwareworkstation",
+    "vmwarefusionpro": "vmwarefusion", "vcf": "vmwarecloudfoundation",
+}
+
+
+def vmware_product_hint(name: str) -> bool:
+    """True if a normalised product name is a VMware one."""
+    return name.startswith(VMWARE_PRODUCT_PREFIXES)
+
+
+def _vmware_release(text: str) -> str:
+    """'ESXi-9.1.2.0-25946735' -> '9.1.2.0'; 'ESXi80U3m-25926933' -> '8.0.3m'; '8.0 U3n' -> '8.0.3n';
+    '9.1.x.x' -> '9.1'."""
+    text = re.sub(r"\s+", " ", text or "").strip()
+    m = re.match(r"(?i)^ESXi([0-9])([0-9])U([0-9]+)([a-z]?)(?:-[0-9]+)?$", text)
+    if m:
+        return f"{m.group(1)}.{m.group(2)}.{m.group(3)}{m.group(4).lower()}"
+    m = re.match(r"(?i)^([0-9]+\.[0-9]+)\s*U(?:pdate\s*)?([0-9]+)([a-z]?)\b", text)
+    if m:
+        return f"{m.group(1)}.{m.group(2)}{m.group(3).lower()}"
+    text = re.sub(r"(?i)^ESXi?-", "", text)
+    text = re.sub(r"-[0-9]{6,}$", "", text)  # the build number
+    return re.sub(r"(?:\.x)+$", "", text, flags=re.IGNORECASE)
+
+
+def vmware_cve5_range(_product: str, rng: dict) -> dict:
+    """Releases written as VMware writes them in its records ('8.0' up to '8.0 U3n', '9.0.x.x') -> comparable ones."""
+    exact = str(rng.get("exact") or "")
+    if exact:
+        release = _vmware_release(exact)
+        return {"prefix": release} if exact.lower().endswith(".x") else {"exact": release}
+    out = {}
+    for key, value in rng.items():
+        out[key] = _vmware_release(value) if isinstance(value, str) and value else value
+    return out
+
+
+# ── Veeam (CVE records published through HackerOne) ───────────────────────────
+VEEAM_KB_URL = "https://www.veeam.com/{}"
+VEEAM_URL_RE = re.compile(r"https?://(?:www\.)?veeam\.com/(kb[0-9]{3,5})(?![0-9])", re.IGNORECASE)
+VEEAM_ALIASES = {
+    "veeambackupreplication": "veeambackupandreplication", "vbr": "veeambackupandreplication",
+    "backupandreplication": "veeambackupandreplication", "backupreplication": "veeambackupandreplication",
+    "veeamagentforwindows": "veeamagentformicrosoftwindows", "veeamone": "veeamone",
+}
+
+
 def citrix_cve5_range(product: str, rng: dict) -> dict:
     """NetScaler records give a branch and a build: version '14.1', lessThan '43.56' is 14.1-43.56."""
     start = str(rng.get("start_incl") or "")
@@ -3208,6 +3268,45 @@ VENDORS_REGISTRY: dict[str, Vendor] = {
         cna_ids=("5d1c2695-1a31-4499-88ae-e847036fd7e3",),
         cve5_product=branded("WatchGuard"),
     ),
+    "vmware": Vendor(
+        key="vmware",
+        name="VMware",
+        advisory_source="vmware",
+        fetch_advisories=lambda cfg, **kw: fetch_cna(cfg, VENDORS_REGISTRY["vmware"], **kw),
+        source_name="VMware Security Advisories (Broadcom)",
+        advisory_label={"en": "Broadcom advisory", "fr": "Avis Broadcom"},
+        nvd_keyword="vmware",
+        kev_vendor="VMware",
+        kev_aliases=("Broadcom",),
+        product_hint=vmware_product_hint,
+        advisory_url_re=VMWARE_URL_RE,
+        advisory_id="Broadcom-SA-{}",
+        default_products=(),
+        aliases=VMWARE_ALIASES,
+        cna_ids=("security@vmware.com",),
+        cna_require_advisory=True,
+        cve5_product=branded("VMware"),
+        cve5_range=vmware_cve5_range,
+    ),
+    "veeam": Vendor(
+        key="veeam",
+        name="Veeam",
+        advisory_source="veeam",
+        fetch_advisories=lambda cfg, **kw: fetch_cna(cfg, VENDORS_REGISTRY["veeam"], **kw),
+        source_name="Veeam Security Bulletins",
+        advisory_label={"en": "Veeam KB article", "fr": "Article KB Veeam"},
+        nvd_keyword="veeam",
+        kev_vendor="Veeam",
+        product_hint=lambda name: name.startswith("veeam"),
+        advisory_url_re=VEEAM_URL_RE,
+        advisory_url=VEEAM_KB_URL,
+        default_products=(),
+        aliases=VEEAM_ALIASES,
+        cna_ids=("support@hackerone.com",),
+        cna_keyword="veeam",
+        cna_require_advisory=True,
+        cve5_product=branded("Veeam"),
+    ),
 }
 
 
@@ -3320,6 +3419,7 @@ def vuln_from_kev(cve_id: str, info: dict, session=requests, sleep=None) -> Vuln
         v = Vuln(id=cve_id, cves=[cve_id], title=info.get("name") or "", description=info.get("description") or "",
                  vendor=vendor.key)
     v.kev, v.source = info, "cisa-kev"
+    v.title = v.title or str(info.get("name") or "")  # a CVE record without a title: CISA's name of the flaw
     return v
 
 

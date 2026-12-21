@@ -44,6 +44,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   from the CVE records each of them publishes as CVE Numbering Authority: Check Point Jumbo Hotfix takes
   (`R81.20-99`) and `sk` articles, Zyxel firmware versions per model (`2.90(AAHK.2)C0`) grouped by advisory, with a
   title taken from the advisory address when the records have none, WatchGuard Fireware OS ranges.
+- **VMware by Broadcom and Veeam support** as optional vendors (`vmware`, alias `broadcom`; `veeam`), from their CVE
+  records: VMware records that point to a Broadcom advisory (Spring and Salt records left out), releases such as
+  "ESXi80U3m-25926933" or "8.0 U3n" read as 8.0.3m and 8.0.3n; Veeam records published through HackerOne that point
+  to a Veeam KB article. CISA KEV entries under "Broadcom" are covered.
+- A range "up to X included" includes the builds of X (12.3.2.4165 is up to 12.3.2).
 - `INSTALLED_VERSIONS` accepts NetScaler releases (`NetScaler ADC=14.1-47.40`).
 - A vendor can have several CISA KEV names and several NVD keywords.
 - Versions with a final letter (`6.1.1c`) or a Cohesity update number (`6.8.1_u4`) are compared correctly.

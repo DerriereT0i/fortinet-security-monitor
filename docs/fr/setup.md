@@ -22,7 +22,7 @@ Deux fois par jour (ou à l'intervalle choisi), le bot :
 1. lit **les avis de sécurité des éditeurs que vous avez choisis** : Fortinet (flux PSIRT de FortiGuard et ses
    fichiers CSAF lisibles par machine), Ubiquiti (bulletins de sécurité pour UniFi), Synology (avis de sécurité),
    Palo Alto Networks, Stormshield, Cisco, Cohesity, QNAP et Sophos (avis de sécurité), et les fiches CVE que Citrix,
-   Check Point, Zyxel et WatchGuard publient eux-mêmes ;
+   Check Point, Zyxel, WatchGuard, VMware et Veeam publient ;
    si un flux ne répond pas, il passe par la base NVD ;
 2. ne garde que les avis qui concernent **vos produits**, **vos versions** et la **sévérité** choisie ;
 3. ajoute deux indicateurs : **vulnérabilité exploitée** (catalogue KEV de la CISA) et **EPSS**, la probabilité d'exploitation dans les 30 jours ;
@@ -82,8 +82,8 @@ Créez ces réglages comme **Variables** sur GitHub, ou dans votre fichier `.env
 
 | Réglage | Exemple | Effet |
 |---|---|---|
-| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez, séparés par des virgules : `fortinet` (par défaut), `unifi`, `synology`, `paloalto`, `stormshield`, `cisco`, `cohesity`, `qnap`, `sophos`, `citrix`, `checkpoint`, `zyxel`, `watchguard`. |
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet, tous les produits UniFi, Synology, Stormshield, Cohesity, QNAP, Sophos, Citrix, Check Point, Zyxel et WatchGuard, les produits Palo Alto Networks sauf Idira, et les principaux produits réseau et sécurité de Cisco. Chaque nom compte pour son propre éditeur. |
+| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez, séparés par des virgules : `fortinet` (par défaut), `unifi`, `synology`, `paloalto`, `stormshield`, `cisco`, `cohesity`, `qnap`, `sophos`, `citrix`, `checkpoint`, `zyxel`, `watchguard`, `vmware`, `veeam`. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet, tous les produits UniFi, Synology, Stormshield, Cohesity, QNAP, Sophos, Citrix, Check Point, Zyxel, WatchGuard, VMware et Veeam, les produits Palo Alto Networks sauf Idira, et les principaux produits réseau et sécurité de Cisco. Chaque nom compte pour son propre éditeur. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Vos versions. Un avis qui ne les touche pas est ignoré. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` ou `CRITICAL`. Les vulnérabilités exploitées (KEV) sont toujours envoyées. |
 | `ALERT_LANGUAGE` | `fr` | Langue des alertes : `en` (par défaut) ou `fr`. |
@@ -150,6 +150,10 @@ et le build affichés par `show version`, séparés par un tiret : `NetScaler AD
 **Check Point, Zyxel, WatchGuard.** Ajoutez `checkpoint`, `zyxel` ou `watchguard` à `VENDORS`. Check Point : version et
 numéro de Jumbo Hotfix (take), `Check Point Quantum Security Gateway=R81.20-99`. Zyxel : le modèle avec la marque et
 son firmware tel que Zyxel l'écrit, `Zyxel USG FLEX 100=5.38(ABUH.0)`. WatchGuard : `Fireware OS=12.11.5`.
+
+**VMware, Veeam.** Ajoutez `vmware` ou `veeam` à `VENDORS`. VMware : la lettre de mise à jour devient un troisième
+nombre, ESXi 8.0 Update 3m s'écrit `VMware ESXi=8.0.3m`, vCenter 8.0 U3n `vCenter=8.0.3n`. Veeam :
+`Veeam Backup & Replication=12.3.2.4165`.
 
 > Si un avis ne donne aucune information de version, il est quand même envoyé (mieux vaut un message de trop qu'une faille manquée).
 

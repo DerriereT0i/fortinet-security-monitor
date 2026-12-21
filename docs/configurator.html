@@ -587,6 +587,22 @@ const VENDORS = [
             fr: "WatchGuard : indiquez la version de Fireware OS de votre Firebox, par exemple 12.11.5." },
     sample: { source: "WatchGuard PSIRT", id: "CVE-2099-1601", title: "Fireware OS iked overflow",
               product: "Fireware OS", version: "12.11.5", label: { en: "WatchGuard advisory", fr: "Avis WatchGuard" } } },
+  { key: "vmware", name: "VMware by Broadcom", brand: "VMware", everything: true,
+    sub: { en: "ESXi, vCenter, Workstation…", fr: "ESXi, vCenter, Workstation…" },
+    products: ["VMware ESXi", "VMware vCenter", "VMware Workstation", "VMware Fusion", "VMware Tools",
+               "VMware Cloud Foundation", "VMware NSX"],
+    help: { en: "VMware: write the update letter as a third number, ESXi 8.0 Update 3m is 8.0.3m.",
+            fr: "VMware : la lettre de mise à jour devient un troisième nombre, ESXi 8.0 Update 3m s'écrit 8.0.3m." },
+    sample: { source: "VMware Security Advisories (Broadcom)", id: "Broadcom-SA-39901", title: "ESX heap out-of-bounds write",
+              product: "VMware ESXi", version: "8.0.3l", label: { en: "Broadcom advisory", fr: "Avis Broadcom" } } },
+  { key: "veeam", name: "Veeam", brand: "Veeam", everything: true,
+    sub: { en: "Backup & Replication, agents…", fr: "Backup & Replication, agents…" },
+    products: ["Veeam Backup & Replication", "Veeam Agent for Microsoft Windows", "Veeam Backup Enterprise Manager",
+               "Veeam ONE"],
+    help: { en: "Veeam: give the build shown in Help → About, for example Veeam Backup & Replication 12.3.2.4165.",
+            fr: "Veeam : indiquez le build affiché dans Aide → À propos, par exemple Veeam Backup & Replication 12.3.2.4165." },
+    sample: { source: "Veeam Security Bulletins", id: "KB4934", title: "Remote code execution in Backup & Replication",
+              product: "Veeam Backup & Replication", version: "12.3.2.4165", label: { en: "Veeam KB article", fr: "Article KB Veeam" } } },
 ];
 
 const I18N = {

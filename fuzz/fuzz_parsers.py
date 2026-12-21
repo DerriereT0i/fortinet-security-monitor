@@ -110,7 +110,9 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 (name required by Atheris)
 
     # Vendors read from their CVE records: version spellings of Citrix, Check Point and Zyxel, split bounds, titles.
     hooks = [monitor.citrix_cve5_range("NetScaler ADC", {"start_incl": range_text, "end_excl": version}),
-             monitor.checkpoint_cve5_range("x", {"exact": range_text}), monitor.zyxel_cve5_range("x", {"exact": rest})]
+             monitor.checkpoint_cve5_range("x", {"exact": range_text}), monitor.zyxel_cve5_range("x", {"exact": rest}),
+             monitor.vmware_cve5_range("x", {"start_incl": range_text, "end_excl": rest[:80]}),
+             monitor.vmware_cve5_range("x", {"exact": range_text})]
     for _product, cna_rng in monitor.split_upper_bounds([("x", r) for r in hooks] + [("x", {"end_excl": version})]):
         assert isinstance(monitor.in_range(rest[:64], cna_rng), bool)
     assert isinstance(monitor.cna_title(monitor.Vuln(id="x", description=rest, advisory=(range_text, ""))), str)
