@@ -23,7 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   file no longer grows forever. `0` keeps everything; the value must be greater than `DAYS_BACK`. IDs stored
   without a date (old file format) get the date of the first run and expire one retention period later.
   The configurator has the matching field.
-- Tests run on Python 3.10, 3.12, 3.13, 3.14 and 3.15, with a minimum test coverage and type checking (mypy).
+- Tests run on Python 3.10 to 3.15, with a minimum test coverage and type checking (mypy).
 
 ### Changed
 - The signature at the bottom of Discord alerts names the vendor of the advisory ("Fortinet Security Monitor",
@@ -45,6 +45,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   replaces a vendor's default products with that name.
 - The "What to do" line picks the lowest fixed version above the installed one when a branch lists several.
 - Discord messages are retried on HTTP 5xx errors, and the EPSS lookup is retried like the other sources.
+- Cleaning the HTML of an advisory now takes linear time: a malformed page with a long run of `<` characters
+  could make one scan very slow.
 
 ### Security
 - No known vulnerability is fixed in this release, so there is no CVE to report.

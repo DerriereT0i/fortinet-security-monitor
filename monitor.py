@@ -285,6 +285,10 @@ def save_seen(path: str, seen: dict[str, dict]) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(dict(sorted(seen.items())), f, indent=2)
             f.write("\n")
+        # mkstemp creates the file for its owner only: give it the usual rights of a new file again.
+        umask = os.umask(0)
+        os.umask(umask)
+        os.chmod(tmp, 0o666 & ~umask)
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -2015,7 +2019,10 @@ def run(cfg: Config, session=requests, now: datetime | None = None) -> int:
                 for k in known:  # added to KEV long ago: just remember it
                     seen[k]["kev"] = True
             # Channels that failed on an earlier run while another one delivered: retry those only.
-            pending = [c for c in channels if any(c in (seen[k].get("pending") or []) for k in known)]
+            # Read from the advisory's own entry: a CVE it shares with another advisory may carry that
+            # other advisory's failed channels, which already received this one.
+            own = [v.id] if v.id in seen else known
+            pending = [c for c in channels if any(c in (seen[k].get("pending") or []) for k in own)]
             if pending and not cfg.dry_run:
                 to_send.append((v, version_status(v, cfg.installed_versions), False, pending))
                 continue

@@ -189,6 +189,9 @@ Tests use fake NVD, EPSS and Discord responses; they never call the network.
   treated as affected. Synology publishes no CVSS-based severity: the alert uses the highest CVSS score of the advisory, and
   Synology's own level (Critical, Important, Moderate, Low) when there is no score. An advisory updated later
   (for example when a fix is released) is not announced again.
+- With `SEEN_RETENTION_DAYS`, an ID is forgotten after the retention period. The NVD source searches by
+  last-modified date, so with `SOURCES=nvd` (or the NVD fallback) a CVE that NVD modifies after it was forgotten
+  is announced again. Set `SEEN_RETENTION_DAYS=0` to keep everything.
 - EPSS and KEV are informative signals, not a risk assessment of your own network.
 - Without an API key the NVD allows about 5 requests per 30 seconds; the script waits between pages.
 

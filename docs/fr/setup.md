@@ -193,6 +193,8 @@ Pushover, Gotify, Matrix, Mattermost, Rocket.Chat, SMS par Twilio et une centain
   Vous devez recevoir « Fortinet scan OK » (ou de vraies alertes). Remettez ensuite `false` ou supprimez la variable.
 - **En local, sans rien envoyer** :
   `DRY_RUN=true DAYS_BACK=30 SEEN_FILE=/tmp/seen.json fortinet-monitor` affiche les alertes qui seraient envoyées.
+- **Vérifier seulement vos réglages** : `fortinet-monitor --check` (avec Docker : `docker compose run --rm fortinet-monitor --check`)
+  affiche la configuration comprise par le bot, sans aucun secret, et dit si elle est valide. Rien n'est lu ni envoyé.
 
 ## 6. En cas de problème
 

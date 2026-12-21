@@ -5,6 +5,7 @@ All data below is fictitious (CVE-2099-*, FG-IR-99-*, example.invalid).
 
 import dataclasses
 import json
+import os
 import re
 import time
 from datetime import datetime, timezone
@@ -1442,6 +1443,16 @@ def test_save_seen_is_atomic(cfg, monkeypatch, tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["seen.json"]  # no temporary file left behind
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file rights")
+def test_save_seen_keeps_the_usual_file_rights(cfg):
+    umask = os.umask(0o022)
+    try:
+        monitor.save_seen(cfg.seen_file, {})
+    finally:
+        os.umask(umask)
+    assert os.stat(cfg.seen_file).st_mode & 0o777 == 0o644  # not the owner-only rights of a temporary file
+
+
 @pytest.mark.parametrize("content", ['{"CVE-2099-0001": {"notif', "", "42", "\ufffd\x00"])
 def test_load_seen_damaged_file_is_set_aside(tmp_path, capsys, content):
     path = tmp_path / "seen.json"
@@ -2089,6 +2100,31 @@ def test_run_second_advisory_for_a_known_cve_arrives_on_a_later_run(cfg):
     assert monitor.run(cfg, session=session, now=NOW) == 0
     titles = embeds(session)
     assert len(titles) == 1 and "Synology-SA-99:11" in titles[0]
+
+
+def test_run_retry_of_one_advisory_does_not_resend_another_sharing_its_cve(cfg, monkeypatch):
+    cfg.vendors, cfg.notify_urls = ["synology"], ["json://example.invalid"]
+    sent = []
+    monkeypatch.setattr(monitor, "post_apprise", lambda c, alert: sent.append(alert.title))
+    first = synology_rss([("Synology-SA-99:10 DSM", "Synology_SA_99_10", "CVE-2099-0600 allows code execution.",
+                           "Fri, 09 Jan 2099 10:00:00 +0800")])
+    assert monitor.run(cfg, session=FakeSession(synology_shared_routes(first)), now=NOW) == 0
+    assert len(sent) == 1 and "Synology-SA-99:10" in sent[0]  # delivered to both channels
+
+    def apprise_down(c, alert):
+        raise requests.RequestException("down")
+
+    monkeypatch.setattr(monitor, "post_apprise", apprise_down)
+    session = FakeSession(synology_shared_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 1
+    assert len(session.posts) == 1  # the second advisory reached Discord only
+
+    monkeypatch.setattr(monitor, "post_apprise", lambda c, alert: sent.append(alert.title))
+    session = FakeSession(synology_shared_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    assert session.posts == []
+    assert len(sent) == 2 and "Synology-SA-99:11" in sent[1]  # only the advisory that failed is retried
+    assert all("pending" not in entry for entry in monitor.load_seen(cfg.seen_file).values())
 
 
 def test_run_advisory_for_a_cve_announced_from_nvd_is_not_sent_again(cfg):
