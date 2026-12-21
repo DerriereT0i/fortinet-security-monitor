@@ -21,7 +21,8 @@ Deux fois par jour (ou à l'intervalle choisi), le bot :
 
 1. lit **les avis de sécurité des éditeurs que vous avez choisis** : Fortinet (flux PSIRT de FortiGuard et ses
    fichiers CSAF lisibles par machine), Ubiquiti (bulletins de sécurité pour UniFi), Synology (avis de sécurité),
-   Palo Alto Networks, Stormshield, Cisco, Cohesity, QNAP et Sophos (avis de sécurité) ;
+   Palo Alto Networks, Stormshield, Cisco, Cohesity, QNAP et Sophos (avis de sécurité), et les fiches CVE que Citrix
+   publie lui-même ;
    si un flux ne répond pas, il passe par la base NVD ;
 2. ne garde que les avis qui concernent **vos produits**, **vos versions** et la **sévérité** choisie ;
 3. ajoute deux indicateurs : **vulnérabilité exploitée** (catalogue KEV de la CISA) et **EPSS**, la probabilité d'exploitation dans les 30 jours ;
@@ -81,8 +82,8 @@ Créez ces réglages comme **Variables** sur GitHub, ou dans votre fichier `.env
 
 | Réglage | Exemple | Effet |
 |---|---|---|
-| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez, séparés par des virgules : `fortinet` (par défaut), `unifi`, `synology`, `paloalto`, `stormshield`, `cisco`, `cohesity`, `qnap`, `sophos`. |
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet, tous les produits UniFi, Synology, Stormshield, Cohesity, QNAP et Sophos, les produits Palo Alto Networks sauf Idira, et les principaux produits réseau et sécurité de Cisco. Chaque nom compte pour son propre éditeur. |
+| `VENDORS` | `fortinet,unifi` | Les éditeurs que vous utilisez, séparés par des virgules : `fortinet` (par défaut), `unifi`, `synology`, `paloalto`, `stormshield`, `cisco`, `cohesity`, `qnap`, `sophos`, `citrix`. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Les produits qui vous intéressent. Par défaut : les principaux produits Fortinet, tous les produits UniFi, Synology, Stormshield, Cohesity, QNAP, Sophos et Citrix, les produits Palo Alto Networks sauf Idira, et les principaux produits réseau et sécurité de Cisco. Chaque nom compte pour son propre éditeur. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Vos versions. Un avis qui ne les touche pas est ignoré. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` ou `CRITICAL`. Les vulnérabilités exploitées (KEV) sont toujours envoyées. |
 | `ALERT_LANGUAGE` | `fr` | Langue des alertes : `en` (par défaut) ou `fr`. |
@@ -141,6 +142,10 @@ avis publics que Cohesity publie sur GitHub.
 **Sophos.** Ajoutez `sophos` à `VENDORS` (par exemple `VENDORS=fortinet,sophos`). Pour un pare-feu, écrivez
 `Sophos Firewall=23.0.0.371` (version affichée sur le centre de contrôle). Sophos décrit ses correctifs en toutes
 lettres (correctifs à chaud) : l'alerte les cite.
+
+**Citrix.** Ajoutez `citrix` à `VENDORS` (par exemple `VENDORS=fortinet,citrix`). Pour NetScaler, écrivez la version
+et le build affichés par `show version`, séparés par un tiret : `NetScaler ADC=14.1-47.40`,
+`NetScaler Gateway=13.1-59.18`.
 
 > Si un avis ne donne aucune information de version, il est quand même envoyé (mieux vaut un message de trop qu'une faille manquée).
 

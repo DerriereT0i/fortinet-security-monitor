@@ -146,8 +146,8 @@ def norm_product(name: str) -> str:
 
 
 INSTALLED_VERSION_RE = re.compile(
-    r"[0-9]+(\.[0-9]+)*[A-Za-z]?(_[Uu][0-9]+)?(-[A-Za-z]{0,7}[0-9]+){0,2}"
-    # 7.4.3, 7.2.2-72806-3, 11.1.4-h7, Cohesity 6.8.1_u4 and 6.5.1d-hotfix10
+    r"[0-9]+(\.[0-9]+)*[A-Za-z]?(_[Uu][0-9]+)?(-[A-Za-z]{0,7}[0-9]+(\.[0-9]+)?){0,2}"
+    # 7.4.3, 7.2.2-72806-3, 11.1.4-h7, Cohesity 6.8.1_u4 and 6.5.1d-hotfix10, NetScaler 14.1-43.50
     r"|[A-Za-z]?[0-9]+(\.[0-9]+)*[A-Za-z]{0,3}(\([0-9]+[A-Za-z]?\)[A-Za-z0-9]*)?( ?([Pp]atch|p) ?[0-9]+)?"
     # Cisco: 17.9.4a, 15.2(4)M3, 10.3(4a), X15.5.3, 3.1.0 Patch 1
 )
@@ -596,7 +596,7 @@ def fixes_from_ranges(vuln: Vuln) -> list[dict]:
     for product, rng in vuln.affected:
         fixed = rng.get("end_excl")
         if fixed:
-            branch = ".".join(fixed.split(".")[:2])
+            branch = ".".join(re.findall(r"[0-9]+", fixed.partition("-")[0])[:2])  # '14.1-47.46' -> '14.1'
             fixes.append({"product": product, "name": names.get(product, product), "branch": branch,
                           "fixed": fixed, "upcoming": False, "text": ""})
     return fixes
@@ -2723,6 +2723,151 @@ def fetch_sophos(cfg: Config, now: datetime | None = None, session=requests, sle
     return vulns
 
 
+# ── Vendors read from their CVE Numbering Authority records (NVD + CVE.org) ───
+CNA_MAX_CVES = 200  # CVE.org records read per run and vendor
+
+
+def split_upper_bounds(affected: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
+    """Several 'before X' bounds for one product (one per release line: 'before 2603.11 CR, before 2507.1 LTSR CU3')
+    each bound their own line: only the lowest one also covers every older version, the next ones start after the
+    major.minor of the previous bound."""
+    out = list(affected)
+    by_product: dict[str, list[dict]] = {}
+    for product, rng in out:
+        if set(rng) <= {"end_excl", "end_incl", "start_incl"} and not rng.get("start_incl") and (
+                rng.get("end_excl") or rng.get("end_incl")):
+            by_product.setdefault(product, []).append(rng)
+    for bounds in by_product.values():
+        bounds.sort(key=lambda r: _vtuple(r.get("end_excl") or r.get("end_incl") or ""))
+        for previous, current in zip(bounds, bounds[1:], strict=False):
+            parts = list(_vtuple((previous.get("end_excl") or previous.get("end_incl") or "").partition("-")[0])[:2])
+            if len(parts) == 2:
+                current["start_incl"] = f"{parts[0]}.{parts[1] + 1}"
+    return out
+
+
+def fetch_cna(cfg: Config, vendor: Vendor, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories of a vendor that publishes no machine-readable feed, rebuilt from the CVE records it publishes
+    itself as CVE Numbering Authority: the CVEs it published during the last `cfg.days_back` days (NVD, filtered on
+    the vendor's source identifier), each completed from its CVE.org record (affected versions as the vendor wrote
+    them, title, CVSS 4.0). CVEs that share an advisory of the vendor (same reference) make one alert."""
+    sleep = sleep or time.sleep
+    now = now or datetime.now(timezone.utc)
+    start = now - timedelta(days=cfg.days_back)
+    headers = {"apiKey": cfg.nvd_api_key} if cfg.nvd_api_key else {}
+    items: list[dict] = []
+    for i, source in enumerate(vendor.cna_ids):
+        if i:
+            sleep(6 if not cfg.nvd_api_key else 1)  # NVD public rate limit
+        start_index = 0
+        while True:
+            params = {"sourceIdentifier": source, "pubStartDate": start.strftime("%Y-%m-%dT%H:%M:%S.000"),
+                      "pubEndDate": now.strftime("%Y-%m-%dT%H:%M:%S.000"), "resultsPerPage": NVD_PAGE_SIZE,
+                      "startIndex": start_index}
+            r = http_get(session, NVD_URL, params=params, headers=headers, sleep=sleep,
+                         what=f"NVD ({vendor.name} CVE records)")
+            try:
+                data = r.json()
+            except ValueError as exc:
+                raise SourceError("NVD returned invalid JSON") from exc
+            page = data.get("vulnerabilities") if isinstance(data, dict) else None
+            if not isinstance(page, list):
+                raise SourceError("NVD returned an unexpected format")
+            items += page
+            try:
+                total = int(data.get("totalResults", 0))
+            except (TypeError, ValueError):
+                total = 0
+            start_index += len(page)
+            if not page or start_index >= total:
+                break
+            sleep(6 if not cfg.nvd_api_key else 1)
+    grouped: dict[str, Vuln] = {}
+    read = 0
+    for item in items:
+        try:
+            v = vuln_from_nvd(item, vendor)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] [{vendor.name}] NVD item unusable ({type(exc).__name__}), skipped")
+            continue
+        if not v.id or v.id in grouped or any(v.id in x.cves for x in grouped.values()):
+            continue
+        record = fetch_cve_record(v.id, session=session, sleep=sleep) if read < CNA_MAX_CVES else None
+        read += 1
+        if record:
+            try:
+                detail = vuln_from_cve5(record, vendor)
+            except (ValueError, TypeError, AttributeError, KeyError, IndexError):
+                detail = None
+            if detail and detail.id == v.id:
+                v.title = detail.title or v.title
+                v.description = detail.description or v.description
+                v.products, v.affected = (detail.products, detail.affected) if detail.affected else (
+                    v.products, v.affected)
+                if detail.score > v.score:
+                    v.score, v.severity = detail.score, detail.severity
+                v.advisory = v.advisory or detail.advisory
+        v.source = vendor.advisory_source
+        v.affected = split_upper_bounds(v.affected)
+        v.fixes = fixes_from_ranges(v)
+        key = v.advisory[0] if v.advisory else v.id
+        if key not in grouped:
+            if v.advisory:
+                v.id = v.advisory[0]  # one alert per advisory, named after it
+            grouped[key] = v
+            continue
+        group = grouped[key]  # another CVE of the same advisory
+        group.cves = list(dict.fromkeys(group.cves + v.cves))
+        group.products = list(dict.fromkeys(group.products + v.products))
+        group.affected += [a for a in v.affected if a not in group.affected]
+        group.fixes += [f for f in v.fixes if f not in group.fixes]
+        if v.score > group.score:
+            group.score, group.severity = v.score, v.severity
+    if read > CNA_MAX_CVES:
+        print(f"[WARN] [{vendor.name}] {read} CVE records in the window: only {CNA_MAX_CVES} were completed from "
+              "CVE.org")
+    return list(grouped.values())
+
+
+# ── Citrix and NetScaler (CVE records of the Citrix CNA) ──────────────────────
+CITRIX_ARTICLE_URL = "https://support.citrix.com/support-home/kbsearch/article?articleNumber={}"
+CITRIX_URL_RE = re.compile(r"https?://support\.citrix\.com/\S*?(?:articleNumber=|/article/|/external/article/)"
+                           r"(?:CTX)?([0-9]{5,7})(?![0-9])", re.IGNORECASE)
+CITRIX_PRODUCT_PREFIXES = ("citrix", "netscaler", "xenserver", "xenapp", "xendesktop", "workspaceapp", "uniconos",
+                           "secureaccess", "securaccess", "virtualapps", "sharefile")
+CITRIX_ALIASES = {
+    "citrixadc": "netscaleradc", "netscaler": "netscaleradc", "netscalerapplicationdeliverycontroller": "netscaleradc",
+    "citrixgateway": "netscalergateway",
+    "citrixworkspaceapp": "citrixworkspaceappforwindows", "workspaceapp": "citrixworkspaceappforwindows",
+    "citrixworkspaceappwindows": "citrixworkspaceappforwindows",
+    "cvad": "citrixvirtualappsanddesktops", "virtualappsanddesktops": "citrixvirtualappsanddesktops",
+}
+
+
+def citrix_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Citrix or NetScaler one."""
+    return name.startswith(CITRIX_PRODUCT_PREFIXES)
+
+
+def citrix_cve5_product(vendor: str, product: str) -> str:
+    """'NetScaler' + 'ADC' -> 'NetScaler ADC'; 'Citirx' (sic) + 'Workspace app for Windows' -> 'Citrix Workspace app
+    for Windows'; a product that already names its brand is kept."""
+    brand = "NetScaler" if "netscaler" in vendor.lower() or product.strip() in ("ADC", "Gateway") else "Citrix"
+    product = re.sub(r"^(?:Citrix|Citirx)\s+(?=Citrix\b)", "", product.strip())
+    return product if re.match(r"(?i)(?:citrix|netscaler|xenserver)\b", product) else f"{brand} {product}"
+
+
+def citrix_cve5_range(product: str, rng: dict) -> dict:
+    """NetScaler records give a branch and a build: version '14.1', lessThan '43.56' is 14.1-43.56."""
+    start = str(rng.get("start_incl") or "")
+    end = str(rng.get("end_excl") or rng.get("end_incl") or "")
+    m = re.match(r"^([0-9]{1,2}\.[0-9]{1,2})\b", start)
+    if m and re.fullmatch(r"[0-9]{2,3}\.[0-9]{1,4}", end) and "netscaler" in product.lower():
+        key = "end_excl" if "end_excl" in rng else "end_incl"
+        return {"start_incl": m.group(1), key: f"{m.group(1)}-{end}"}
+    return rng
+
+
 # ── Vendors ───────────────────────────────────────────────────────────────────
 @dataclass(frozen=True)
 class Vendor:
@@ -2746,6 +2891,9 @@ class Vendor:
     upper_id: bool = True  # advisory IDs are written in capitals (FG-IR-...); False keeps their case (cisco-sa-...)
     kev_aliases: tuple[str, ...] = ()  # other CISA KEV vendorProject names (a former company name)
     nvd_extra_keywords: tuple[str, ...] = ()  # other NVD keyword searches (a product sold under another name)
+    cna_ids: tuple[str, ...] = ()  # NVD source identifiers of the vendor as CVE Numbering Authority (fetch_cna)
+    cve5_product: Callable[[str, str], str] | None = None  # (vendor field, product field) of CVE.org -> product name
+    cve5_range: Callable[[str, dict], dict] | None = None  # (product, range) read from CVE.org -> corrected range
 
 
 VENDORS_REGISTRY: dict[str, Vendor] = {
@@ -2889,6 +3037,26 @@ VENDORS_REGISTRY: dict[str, Vendor] = {
         aliases=SOPHOS_ALIASES,
         upper_id=False,
     ),
+    "citrix": Vendor(
+        key="citrix",
+        name="Citrix",
+        advisory_source="citrix",
+        fetch_advisories=lambda cfg, **kw: fetch_cna(cfg, VENDORS_REGISTRY["citrix"], **kw),
+        source_name="Citrix Security Bulletins",
+        advisory_label={"en": "Citrix bulletin", "fr": "Bulletin Citrix"},
+        nvd_keyword="citrix",
+        nvd_extra_keywords=("netscaler",),
+        kev_vendor="Citrix",
+        product_hint=citrix_product_hint,
+        advisory_url_re=CITRIX_URL_RE,
+        advisory_url=CITRIX_ARTICLE_URL,
+        advisory_id="CTX{}",
+        default_products=(),
+        aliases=CITRIX_ALIASES,
+        cna_ids=("secure@citrix.com",),
+        cve5_product=citrix_cve5_product,
+        cve5_range=citrix_cve5_range,
+    ),
 }
 
 
@@ -2950,6 +3118,8 @@ def vuln_from_cve5(record: dict, vendor: Vendor | None = None) -> Vuln:
                 v.severity = _severity(v.score, cvss.get("baseSeverity"))
     for aff in cna.get("affected", []):
         product = aff.get("product", "")
+        if product and vendor.cve5_product:
+            product = vendor.cve5_product(str(aff.get("vendor") or ""), product)
         if product and product not in v.products:
             v.products.append(product)
         for ver in aff.get("versions", []):
@@ -2962,6 +3132,8 @@ def vuln_from_cve5(record: dict, vendor: Vendor | None = None) -> Vuln:
                     "lessThanOrEqual")
             else:
                 rng = {"exact": start} if start not in ("", "*", "0") else {"all": True}
+            if vendor.cve5_range:
+                rng = vendor.cve5_range(product, rng)
             v.affected.append((norm_product(product), rng))
     v.references = [r.get("url", "") for r in cna.get("references", []) if r.get("url")]
     for url in v.references:

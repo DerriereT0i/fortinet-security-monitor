@@ -557,6 +557,14 @@ const VENDORS = [
             fr: "Sophos : indiquez la version du pare-feu affichée sur le centre de contrôle, par exemple Sophos Firewall 23.0.0.371." },
     sample: { source: "Sophos Security Advisories", id: "sophos-sa-20990109-example", title: "Example Kernel Vulnerability",
               product: "Sophos Firewall", version: "23.0.0.371", label: { en: "Sophos advisory", fr: "Avis Sophos" } } },
+  { key: "citrix", name: "Citrix", brand: "Citrix", everything: true,
+    sub: { en: "NetScaler ADC, Gateway, Workspace app…", fr: "NetScaler ADC, Gateway, Workspace app…" },
+    products: ["NetScaler ADC", "NetScaler Gateway", "Citrix Workspace app for Windows", "Citrix Virtual Apps and Desktops",
+               "Citrix SecurAccess Client", "XenServer"],
+    help: { en: 'Citrix: for NetScaler, write the release and build shown by "show version" with a hyphen (14.1-47.40).',
+            fr: "Citrix : pour NetScaler, écrivez la version et le build affichés par « show version », séparés par un tiret (14.1-47.40)." },
+    sample: { source: "Citrix Security Bulletins", id: "CTX699001", title: "Memory overflow in NetScaler",
+              product: "NetScaler ADC", version: "14.1-47.40", label: { en: "Citrix bulletin", fr: "Bulletin Citrix" } } },
 ];
 
 const I18N = {
@@ -672,7 +680,7 @@ const ERR_AT = {
 };
 const val = (id) => $(id).value.trim();
 // Same rule as monitor.py: 7.4.3, 7.2.2-72806-3, 11.1.4-h7, and Cisco releases (17.9.4a, 15.2(4)M3, 3.3 Patch 5).
-const VERSION_RE = /^(?:[0-9]+(\.[0-9]+)*[A-Za-z]?(_[Uu][0-9]+)?(-[A-Za-z]{0,7}[0-9]+){0,2}|[A-Za-z]?[0-9]+(\.[0-9]+)*[A-Za-z]{0,3}(\([0-9]+[A-Za-z]?\)[A-Za-z0-9]*)?( ?([Pp]atch|p) ?[0-9]+)?)$/;
+const VERSION_RE = /^(?:[0-9]+(\.[0-9]+)*[A-Za-z]?(_[Uu][0-9]+)?(-[A-Za-z]{0,7}[0-9]+(\.[0-9]+)?){0,2}|[A-Za-z]?[0-9]+(\.[0-9]+)*[A-Za-z]{0,3}(\([0-9]+[A-Za-z]?\)[A-Za-z0-9]*)?( ?([Pp]atch|p) ?[0-9]+)?)$/;
 const MASK = "••••••••••••";
 let reveal = false;   // secrets are masked on screen until the user asks to see them
 let envReal = "";

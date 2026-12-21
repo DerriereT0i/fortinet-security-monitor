@@ -35,6 +35,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   CVEs, first publication date) and each advisory page: overview, affected products and branches, fixes as Sophos
   describes them (hotfixes), quoted in the "What to do" line. Advisories with no affected Sophos product, updates of
   older advisories and services already fixed by Sophos are left out.
+- **Citrix support** (NetScaler included) as an optional vendor: `VENDORS=citrix`. Citrix has no public feed: the
+  bot reads the CVE records that Citrix publishes as CVE Numbering Authority (NVD filtered on Citrix's source
+  identifier, then CVE.org), grouped into one alert per security bulletin (`CTX…`), with the affected versions and
+  NetScaler builds (`14.1-47.46`) as Citrix wrote them and the CVSS 4.0 score. This source (`fetch_cna`) can serve
+  any vendor that is a CVE Numbering Authority.
+- `INSTALLED_VERSIONS` accepts NetScaler releases (`NetScaler ADC=14.1-47.40`).
 - A vendor can have several CISA KEV names and several NVD keywords.
 - Versions with a final letter (`6.1.1c`) or a Cohesity update number (`6.8.1_u4`) are compared correctly.
 - `INSTALLED_VERSIONS` accepts PAN-OS hotfixes (`PAN-OS=11.1.4-h7`); `Panorama` is read as PAN-OS and

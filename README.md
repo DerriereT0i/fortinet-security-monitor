@@ -11,7 +11,8 @@ a new vulnerability affects your equipment: **Fortinet** (FortiOS, FortiGate, Fo
 **Ubiquiti UniFi** (UniFi Network, UniFi OS, Dream Machines, gateways…), **Synology** (DSM, SRM, BeeStation,
 packages), **Palo Alto Networks** (PAN-OS, GlobalProtect, Prisma Access…), **Stormshield** (SNS firewalls, SMC…)
 **Cisco** (IOS, IOS XE, NX-OS, ASA, FTD, ISE, Meraki…), **Cohesity** (DataProtect, NetBackup…), **QNAP** (QTS,
-QuTS hero, apps…) and **Sophos** (Sophos Firewall, SD-RED, Intercept X…).
+QuTS hero, apps…), **Sophos** (Sophos Firewall, SD-RED, Intercept X…) and **Citrix** (NetScaler ADC and Gateway,
+Workspace app…).
 It sends an alert to
 **Discord**, **WhatsApp**, e-mail, Telegram, ntfy, Slack, Teams, Home Assistant and many more.
 It runs for free on a GitHub Actions schedule, in Docker, or as a Python command.
@@ -26,7 +27,8 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
 > Synology Inc.; Palo Alto Networks, PAN-OS, GlobalProtect, Prisma and Cortex are trademarks of Palo Alto Networks,
 > Inc.; Stormshield is a trademark of Stormshield SAS; Cisco, IOS, Meraki and other product names are trademarks of
 > Cisco Systems, Inc.; Cohesity and NetBackup are trademarks of Cohesity, Inc.; QNAP, QTS and QuTS hero are trademarks
-> of QNAP Systems, Inc.; Sophos is a trademark of Sophos Ltd. Always check the official
+> of QNAP Systems, Inc.; Sophos is a trademark of Sophos Ltd.; Citrix and NetScaler are trademarks of Cloud Software
+> Group, Inc. Always check the official
 > [FortiGuard PSIRT advisories](https://www.fortiguard.com/psirt),
 > [Ubiquiti security bulletins](https://community.ui.com/releases?tags=security),
 > [Synology security advisories](https://www.synology.com/security/advisory),
@@ -34,8 +36,9 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
 > [Stormshield security advisories](https://advisories.stormshield.eu/),
 > [Cisco security advisories](https://sec.cloudapps.cisco.com/security/center/publicationListing.x),
 > [Cohesity security advisories](https://github.com/cohesity/SecAdvisory),
-> [QNAP security advisories](https://www.qnap.com/en/security-advisories) or
-> [Sophos security advisories](https://www.sophos.com/en-us/security-advisories) before acting.
+> [QNAP security advisories](https://www.qnap.com/en/security-advisories),
+> [Sophos security advisories](https://www.sophos.com/en-us/security-advisories) or
+> [Citrix security bulletins](https://support.citrix.com/securitybulletins) before acting.
 
 ## Features
 
@@ -61,6 +64,9 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
     (QTS, QuTS hero, QuTScloud) and apps, the fixed version of each release line, QNAP's severity and CVEs.
   - **Sophos** (`sophos`): the security advisories feed and each advisory page, with Sophos's severity, CVEs, the
     affected products (and branch, such as Sophos Firewall v23.0) and the fix as Sophos describes it.
+  - **Citrix** (`citrix`), with NetScaler: Citrix publishes no public feed, so the bot reads the CVE records that
+    Citrix itself publishes as CVE Numbering Authority (NVD, then CVE.org), grouped by security bulletin (`CTX…`),
+    with the affected versions and fixed builds Citrix wrote in them and the CVSS 4.0 score.
 - Falls back to the [NVD](https://nvd.nist.gov/) API if a vendor's feed is unreachable (or use both with `SOURCES`).
 - Filters by product, minimum severity and **your installed versions** (e.g. only alerts that affect FortiOS 7.4.3).
 - **CISA KEV** flag (known exploited vulnerability), read directly from CISA: a new alert when an already
@@ -143,13 +149,13 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 |---|---|---|
 | `DISCORD_WEBHOOK` | *(empty)* | Discord webhook URL. |
 | `NOTIFY_URLS` | *(empty)* | Space or comma separated [Apprise URLs](https://github.com/caronc/apprise/wiki), e.g. `mailtos://user:pass@example.com` or `ntfy://my-topic`. Needs the `apprise` extra (included in Docker and GitHub Actions). |
-| `VENDORS` | `fortinet` | Vendors to watch, comma-separated: `fortinet`, `unifi` (alias `ubiquiti`), `synology`, `paloalto` (alias `palo alto`), `stormshield`, `cisco`, `cohesity`, `qnap`, `sophos`. For example `fortinet,unifi,synology`. |
-| `SOURCES` | `vendor` | `vendor` (each vendor's own feed: FortiGuard PSIRT, Ubiquiti bulletins, Synology advisories, Palo Alto Networks, Stormshield, Cisco, Cohesity, QNAP and Sophos advisories), `nvd`, or `vendor,nvd`. NVD is used automatically for a vendor whose feed fails. `fortiguard` is still accepted as a synonym of `vendor`. |
+| `VENDORS` | `fortinet` | Vendors to watch, comma-separated: `fortinet`, `unifi` (alias `ubiquiti`), `synology`, `paloalto` (alias `palo alto`), `stormshield`, `cisco`, `cohesity`, `qnap`, `sophos`, `citrix`. For example `fortinet,unifi,synology`. |
+| `SOURCES` | `vendor` | `vendor` (each vendor's own feed: FortiGuard PSIRT, Ubiquiti bulletins, Synology advisories, Palo Alto Networks, Stormshield, Cisco, Cohesity, QNAP and Sophos advisories, Citrix CVE records), `nvd`, or `vendor,nvd`. NVD is used automatically for a vendor whose feed fails. `fortiguard` is still accepted as a synonym of `vendor`. |
 | `CALLMEBOT_PHONE` / `CALLMEBOT_APIKEY` | *(empty)* | WhatsApp through the free [CallMeBot](https://www.callmebot.com/blog/free-api-whatsapp-messages/) gateway: your number in international format and the key CallMeBot sent you. |
 | `NVD_API_KEY` | *(empty)* | Optional NVD API key (higher rate limit). |
 | `CISCO_CLIENT_ID` / `CISCO_CLIENT_SECRET` | *(empty)* | Optional, Cisco only: credentials of the free [Cisco PSIRT openVuln API](https://developer.cisco.com/psirt/), to get the first fixed release of your IOS, IOS XE, NX-OS, ASA, FTD, FMC or FXOS version. Keep them as secrets. |
-| `WATCHED_PRODUCTS` | main Fortinet products; every UniFi, Synology, Stormshield, Cohesity, QNAP and Sophos product; Palo Alto Networks products except Idira; main Cisco network and security products | Comma-separated names matched against the advisory products, description and CPE data. Each name applies to its own vendor (`FortiGate` to Fortinet, `UniFi Network Application` or `UDM-Pro` to UniFi); a vendor with no name in the list keeps its defaults. A name that belongs to no known vendor (e.g. `SSL-VPN`, or a Synology package such as `Media Server`) applies to every vendor, in addition to their own names or defaults. |
-| `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,UniFi Network Application=9.0.114,UDM-Pro=5.1.20,DSM=7.2.2-72806-3,PAN-OS=11.1.4-h7,SNS=4.8.12,IOS XE=17.9.4a,NetBackup=11.0.0.1,QTS=5.2.11.3661` (`FortiGate` is accepted as FortiOS, `UniFi Network` as UniFi Network Application, `Panorama` as PAN-OS, `Stormshield Network Security` as SNS, `Veritas NetBackup` as NetBackup). A version is numbers separated by dots, optionally followed by one or two parts after hyphens (a build, an update number, or a hotfix such as `-h7`); Cisco releases are written as Cisco writes them (`17.9.4a`, `15.2(4)M3`, `X15.5.3`, `3.3 Patch 5`). Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
+| `WATCHED_PRODUCTS` | main Fortinet products; every UniFi, Synology, Stormshield, Cohesity, QNAP, Sophos and Citrix product; Palo Alto Networks products except Idira; main Cisco network and security products | Comma-separated names matched against the advisory products, description and CPE data. Each name applies to its own vendor (`FortiGate` to Fortinet, `UniFi Network Application` or `UDM-Pro` to UniFi); a vendor with no name in the list keeps its defaults. A name that belongs to no known vendor (e.g. `SSL-VPN`, or a Synology package such as `Media Server`) applies to every vendor, in addition to their own names or defaults. |
+| `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,UniFi Network Application=9.0.114,UDM-Pro=5.1.20,DSM=7.2.2-72806-3,PAN-OS=11.1.4-h7,SNS=4.8.12,IOS XE=17.9.4a,NetBackup=11.0.0.1,QTS=5.2.11.3661,NetScaler ADC=14.1-47.40` (`FortiGate` is accepted as FortiOS, `UniFi Network` as UniFi Network Application, `Panorama` as PAN-OS, `Stormshield Network Security` as SNS, `Veritas NetBackup` as NetBackup). A version is numbers separated by dots, optionally followed by one or two parts after hyphens (a build, an update number, or a hotfix such as `-h7`); Cisco releases are written as Cisco writes them (`17.9.4a`, `15.2(4)M3`, `X15.5.3`, `3.3 Patch 5`). Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
 | `MIN_SEVERITY` | `LOW` | Lowest severity to notify: `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Known exploited (KEV) vulnerabilities are always notified. |
 | `DAYS_BACK` | `3` | Look-back window in days (1 to 120). |
 | `NOTIFY_UNSCORED` | `false` | Also notify CVEs not scored yet. When `false`, they are retried on later runs. |
@@ -278,6 +284,21 @@ left out.
 - Sophos's "Informational" level, used for third-party flaws it has assessed, is treated as low when a Sophos product
   is listed as affected. By default every Sophos product is watched.
 
+### Citrix (with NetScaler)
+
+Add `citrix` to `VENDORS` (for example `VENDORS=fortinet,citrix`). Citrix's security bulletins are on its support
+portal, which has no public feed. The bot therefore reads the CVE records that Citrix publishes itself, as CVE
+Numbering Authority: the NVD lists the CVEs Citrix published during the look-back window, and each CVE.org record
+gives the affected versions and builds as Citrix wrote them. CVEs that point to the same bulletin give one alert,
+named after the bulletin (`CTX694788`).
+
+- NetScaler: write the release and build shown by `show version`, with a hyphen: `NetScaler ADC=14.1-47.40`,
+  `NetScaler Gateway=13.1-59.18` (`Citrix ADC` and `Citrix Gateway` are accepted).
+- Other products use the names of the CVE records: `Citrix Workspace app for Windows=2603.10`, `Citrix UniconOS`,
+  `Citrix SecurAccess Client`…
+- The NVD is queried once per run for Citrix (twice when it falls back to the keyword search): set `NVD_API_KEY` if
+  you watch several vendors that rely on it. By default every Citrix product is watched.
+
 ## Development
 
 ```bash
@@ -336,6 +357,10 @@ Tests use fake NVD, EPSS and Discord responses; they never call the network.
   branch in the products table, every version of the product is treated as affected. An advisory published while
   Sophos is still reviewing its products is skipped; if Sophos later adds an affected product, the update is read
   only while the first publication is still in the look-back window.
+- Citrix (and the other vendors read from their CVE records) are announced when the CVE is published, usually the
+  day of the bulletin. A CVE record that gives several "before X" bounds for one product (one per release stream,
+  such as Current Release and LTSR) is read as one bound per release line; Workspace app streams whose numbers
+  overlap cannot be told apart.
 - With `SEEN_RETENTION_DAYS`, an ID is forgotten after the retention period. The NVD source searches by
   last-modified date, so with `SOURCES=nvd` (or the NVD fallback) a CVE that NVD modifies after it was forgotten
   is announced again. Set `SEEN_RETENTION_DAYS=0` to keep everything.

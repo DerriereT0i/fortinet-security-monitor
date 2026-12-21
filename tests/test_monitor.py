@@ -3483,3 +3483,115 @@ def test_sophos_parsers_mini_fuzz():
         for _product, rng_ in v.affected:
             assert isinstance(monitor.in_range("23.0.0.371", rng_), bool)
         assert isinstance(monitor.advice(v, {"sophosfirewall": "23.0"}), str)
+
+
+# ── Vendors read from their CNA records (NVD + CVE.org): Citrix ──────────────────────────────────
+def cna_nvd_item(cve_id, ref, score=8.5, published="2099-01-09T10:00:00.000"):
+    return {"cve": {"id": cve_id, "published": published, "descriptions": [{"lang": "en", "value": f"Flaw {cve_id}."}],
+                    "metrics": {"cvssMetricV40": [{"source": "secure@citrix.com", "type": "Secondary",
+                                                   "cvssData": {"baseScore": score, "baseSeverity": "HIGH"}}]},
+                    "references": [{"url": ref}]}}
+
+
+def cve5_record(cve_id, title, affected, score=9.3, ref=""):
+    return {"cveMetadata": {"cveId": cve_id, "datePublished": "2099-01-09T10:00:00"},
+            "containers": {"cna": {"title": title, "descriptions": [{"lang": "en", "value": f"{title} ({cve_id})."}],
+                                   "affected": affected, "references": [{"url": ref}] if ref else [],
+                                   "metrics": [{"cvssV4_0": {"baseScore": score, "baseSeverity": "CRITICAL"}}]}}}
+
+
+CTX_REF = "https://support.citrix.com/support-home/kbsearch/article?articleNumber=CTX699001&articleTitle=Bulletin"
+NETSCALER_AFFECTED = [
+    {"vendor": "NetScaler", "product": "ADC", "versions": [
+        {"status": "affected", "version": "14.1", "lessThan": "47.46", "versionType": "semver"},
+        {"status": "affected", "version": "13.1", "lessThan": "59.19", "versionType": "semver"}]},
+    {"vendor": "NetScaler", "product": "Gateway", "versions": [
+        {"status": "affected", "version": "14.1", "lessThan": "47.46", "versionType": "semver"}]}]
+WORKSPACE_AFFECTED = [{"vendor": "Citirx", "product": "Workspace app for Windows", "versions": [
+    {"status": "affected", "version": "0", "lessThan": "2603.11 Current Release (CR)"},
+    {"status": "affected", "version": "0", "lessThan": "2507.1 LTSR CU3"}]}]
+
+
+def citrix_routes(nvd_items=None, records=None):
+    r = routes(rss_content=rss([]))
+    r.pop("https://cveawg.mitre.org/")  # the routes are matched in order: the records below first
+    items = nvd_items if nvd_items is not None else [
+        cna_nvd_item("CVE-2099-1301", CTX_REF), cna_nvd_item("CVE-2099-1302", CTX_REF, score=6.0),
+        cna_nvd_item("CVE-2099-1303", "https://support.citrix.com/support-home/kbsearch/article?articleNumber=CTX699002")]
+    r[monitor.NVD_URL] = FakeResponse(payload={"totalResults": len(items), "vulnerabilities": items})
+    for cve_id, record in (records if records is not None else {
+            "CVE-2099-1301": cve5_record("CVE-2099-1301", "Memory overflow in NetScaler", NETSCALER_AFFECTED,
+                                         ref=CTX_REF),
+            "CVE-2099-1302": cve5_record("CVE-2099-1302", "Second flaw", NETSCALER_AFFECTED, score=6.9, ref=CTX_REF),
+            "CVE-2099-1303": cve5_record("CVE-2099-1303", "Out-of-Bounds Read", WORKSPACE_AFFECTED,
+                                         score=4.8)}).items():
+        r[monitor.CVE_ORG_URL.format(cve_id)] = FakeResponse(payload=record)
+    return r
+
+
+def citrix_vulns(cfg, session=None):
+    cfg.vendors = ["citrix"]
+    return {v.id: v for v in monitor.collect(cfg, now=NOW, session=session or FakeSession(citrix_routes()))}
+
+
+def test_cna_vendor_groups_cves_by_bulletin(cfg):
+    session = FakeSession(citrix_routes())
+    vulns = citrix_vulns(cfg, session)
+    assert list(vulns) == ["CTX699001", "CTX699002"]
+    v = vulns["CTX699001"]
+    assert v.cves == ["CVE-2099-1301", "CVE-2099-1302"] and (v.score, v.severity) == (9.3, "CRITICAL")
+    assert v.products == ["NetScaler ADC", "NetScaler Gateway"] and v.source == "citrix"
+    assert v.advisory == ("CTX699001", monitor.CITRIX_ARTICLE_URL.format("CTX699001"))
+    assert [(f["branch"], f["fixed"]) for f in v.fixes][:2] == [("14.1", "14.1-47.46"), ("13.1", "13.1-59.19")]
+    nvd = [p for u, p in session.gets if u == monitor.NVD_URL][0]
+    assert nvd["sourceIdentifier"] == "secure@citrix.com" and nvd["pubStartDate"].startswith("2099-01-07")
+
+
+@pytest.mark.parametrize("version,expected", [
+    ("14.1-47.40", "affected"), ("14.1-47.46", "not_affected"), ("13.1-59.18", "affected"),
+    ("13.1-59.19", "not_affected"), ("14.1-51.80", "not_affected")])
+def test_cna_netscaler_branch_and_build(cfg, version, expected):
+    v = citrix_vulns(cfg)["CTX699001"]
+    assert monitor.parse_installed_versions(f"NetScaler ADC={version}") == {"netscaleradc": version}
+    assert monitor.version_status(v, {"netscaleradc": version}) == expected
+
+
+def test_cna_several_upper_bounds_bound_their_own_line(cfg):
+    v = citrix_vulns(cfg)["CTX699002"]
+    assert v.products == ["Citrix Workspace app for Windows"]  # the vendor's typo 'Citirx' is not shown
+    for version, expected in [("2507.1", "affected"), ("2507.1.3", "not_affected"), ("2507.2", "affected"),
+                              ("2603.10", "affected"), ("2603.11", "not_affected")]:
+        assert monitor.version_status(v, {"citrixworkspaceappforwindows": version}) == expected, version
+
+
+def test_cna_vendor_without_cve_org_record_keeps_the_nvd_data(cfg, capsys):
+    r = citrix_routes(records={})
+    r["https://cveawg.mitre.org/"] = FakeResponse(404)
+    vulns = citrix_vulns(cfg, FakeSession(r))
+    assert vulns["CTX699001"].score == 8.5 and vulns["CTX699001"].affected == []
+
+
+def test_cna_vendor_falls_back_to_the_nvd_keyword_search(cfg):
+    cfg.vendors = ["citrix"]
+    calls = []
+
+    class Session(FakeSession):
+        def get(self, url, params=None, headers=None, timeout=None):
+            calls.append(params or {})
+            if params and "sourceIdentifier" in params:
+                raise requests.ConnectionError("down")
+            return super().get(url, params, headers, timeout)
+    item = make_nvd_item(cve_id="CVE-2099-1320", desc="A flaw in NetScaler ADC.")
+    session = Session({monitor.NVD_URL: FakeResponse(payload={"totalResults": 1, "vulnerabilities": [item]})})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    assert [(v.id, v.vendor, v.source) for v in vulns] == [("CVE-2099-1320", "citrix", "nvd")]
+    assert [c.get("keywordSearch") for c in calls if "keywordSearch" in c] == ["citrix", "netscaler"]
+
+
+def test_citrix_names_owner_and_kev():
+    assert monitor.norm_product("Citrix ADC") == "netscaleradc"
+    assert monitor.product_owner("NetScaler Gateway") == "citrix"
+    assert monitor.product_owner("Citrix Workspace app") == "citrix" and monitor.product_owner("Gateway") is None
+    feed = kev_feed(("CVE-2099-1330", "Citrix", "2099-01-09"))
+    kev = monitor.fetch_kev(session=FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)}), vendors=["citrix"])
+    assert kev["CVE-2099-1330"]["vendor"] == "citrix"
