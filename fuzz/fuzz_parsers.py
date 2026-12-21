@@ -80,6 +80,17 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 (name required by Atheris)
     for _product, storm_rng in storm.affected + (monitor.parse_stormshield_versions([range_text], "sns") or []):
         assert isinstance(monitor.in_range(version, storm_rng), bool)
 
+    # Cisco: 'First Fixed Release' tables, CSAF product trees, release spellings.
+    for _label, _branch, fixed in monitor.parse_cisco_fixed_releases(rest):
+        assert len(fixed) <= 60
+    cisco = monitor.vuln_from_cisco("cisco-sa-x", range_text, rest, version, "2099-01-01", {
+        "document": {"notes": [{"title": "Fixed Software", "text": rest}]},
+        "product_tree": {"branches": [{"category": "product_family", "name": range_text, "branches": [
+            {"category": "service_pack", "name": version, "product": {"product_id": "P1"}}]}]},
+        "vulnerabilities": [{"product_status": {"known_affected": ["P1"]}}]})
+    for _product, cisco_rng in cisco.affected:
+        assert isinstance(monitor.in_range(rest[:64], cisco_rng), bool)
+
 
 def main() -> None:
     atheris.Setup(sys.argv, TestOneInput)

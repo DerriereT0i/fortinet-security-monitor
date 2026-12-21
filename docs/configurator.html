@@ -520,6 +520,18 @@ const VENDORS = [
             fr: "Stormshield : indiquez la version de chaque gamme, par exemple SNS 4.8.12 (tableau de bord de l'interface d'administration) ou SMC 3.9.2." },
     sample: { source: "Stormshield Security Advisories", id: "STORM-2099-011", title: "XSS in the captive portal",
               product: "SNS", version: "4.8.12", label: { en: "Stormshield advisory", fr: "Avis Stormshield" } } },
+  { key: "cisco", name: "Cisco", brand: "Cisco", everything: false,
+    sub: { en: "IOS XE, ASA, FTD, ISE, Meraki…", fr: "IOS XE, ASA, FTD, ISE, Meraki…" },
+    // Every name must be recognised by the bot as a Cisco product (short name, or starting with "Cisco").
+    products: ["IOS", "IOS XE", "IOS XR", "NX-OS", "ASA", "FTD", "FMC", "FXOS", "ISE", "Secure Client", "Meraki",
+               "Cisco SD-WAN", "Catalyst Center", "Cisco Wireless LAN Controller", "Cisco Small Business",
+               "Cisco Expressway", "Cisco Unified Communications Manager", "Cisco Secure Email"],
+    noVersion: ["Meraki", "Cisco SD-WAN", "Catalyst Center", "Cisco Wireless LAN Controller", "Cisco Small Business",
+                "Cisco Unified Communications Manager", "Cisco Secure Email"],
+    help: { en: 'Cisco: write the release exactly as "show version" does (17.9.4a, 15.2(4)M3, 3.3 Patch 5). For the fixed release of IOS, IOS XE, NX-OS, ASA and FTD, add the optional CISCO_CLIENT_ID and CISCO_CLIENT_SECRET secrets (free openVuln API).',
+            fr: "Cisco : écrivez la version exactement comme « show version » (17.9.4a, 15.2(4)M3, 3.3 Patch 5). Pour la version corrigée d'IOS, IOS XE, NX-OS, ASA et FTD, ajoutez les secrets facultatifs CISCO_CLIENT_ID et CISCO_CLIENT_SECRET (API openVuln gratuite)." },
+    sample: { source: "Cisco PSIRT", id: "cisco-sa-example-AbC12345", title: "Cisco IOS XE Software Example Vulnerability",
+              product: "IOS XE", version: "17.9.4a", label: { en: "Cisco advisory", fr: "Avis Cisco" } } },
 ];
 
 const I18N = {
@@ -634,7 +646,8 @@ const ERR_AT = {
   errLocal: "step-run", errMail: "ch-email", errVendor: "vendors",
 };
 const val = (id) => $(id).value.trim();
-const VERSION_RE = /^[0-9]+(\.[0-9]+)*(-[A-Za-z]{0,2}[0-9]+){0,2}$/;  // same rule as monitor.py
+// Same rule as monitor.py: 7.4.3, 7.2.2-72806-3, 11.1.4-h7, and Cisco releases (17.9.4a, 15.2(4)M3, 3.3 Patch 5).
+const VERSION_RE = /^(?:[0-9]+(\.[0-9]+)*(-[A-Za-z]{0,2}[0-9]+){0,2}|[A-Za-z]?[0-9]+(\.[0-9]+)*[A-Za-z]{0,3}(\([0-9]+[A-Za-z]?\)[A-Za-z0-9]*)?( ?([Pp]atch|p) ?[0-9]+)?)$/;
 const MASK = "••••••••••••";
 let reveal = false;   // secrets are masked on screen until the user asks to see them
 let envReal = "";

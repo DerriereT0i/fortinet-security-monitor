@@ -9,7 +9,8 @@
 A small Python bot that watches the **official security advisories of the vendors you use** and tells you when
 a new vulnerability affects your equipment: **Fortinet** (FortiOS, FortiGate, FortiProxy, FortiWeb…),
 **Ubiquiti UniFi** (UniFi Network, UniFi OS, Dream Machines, gateways…), **Synology** (DSM, SRM, BeeStation,
-packages), **Palo Alto Networks** (PAN-OS, GlobalProtect, Prisma Access…) and **Stormshield** (SNS firewalls, SMC…).
+packages), **Palo Alto Networks** (PAN-OS, GlobalProtect, Prisma Access…), **Stormshield** (SNS firewalls, SMC…)
+and **Cisco** (IOS, IOS XE, NX-OS, ASA, FTD, ISE, Meraki…).
 It sends an alert to
 **Discord**, **WhatsApp**, e-mail, Telegram, ntfy, Slack, Teams, Home Assistant and many more.
 It runs for free on a GitHub Actions schedule, in Docker, or as a Python command.
@@ -22,12 +23,14 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
 > FortiGate, FortiOS and other product names are trademarks of Fortinet, Inc.; Ubiquiti, UniFi and
 > other product names are trademarks of Ubiquiti Inc.; Synology, DSM and other product names are trademarks of
 > Synology Inc.; Palo Alto Networks, PAN-OS, GlobalProtect, Prisma and Cortex are trademarks of Palo Alto Networks,
-> Inc.; Stormshield is a trademark of Stormshield SAS. Always check the official
+> Inc.; Stormshield is a trademark of Stormshield SAS; Cisco, IOS, Meraki and other product names are trademarks of
+> Cisco Systems, Inc. Always check the official
 > [FortiGuard PSIRT advisories](https://www.fortiguard.com/psirt),
 > [Ubiquiti security bulletins](https://community.ui.com/releases?tags=security),
 > [Synology security advisories](https://www.synology.com/security/advisory),
-> [Palo Alto Networks security advisories](https://security.paloaltonetworks.com/) or
-> [Stormshield security advisories](https://advisories.stormshield.eu/) before acting.
+> [Palo Alto Networks security advisories](https://security.paloaltonetworks.com/),
+> [Stormshield security advisories](https://advisories.stormshield.eu/) or
+> [Cisco security advisories](https://sec.cloudapps.cisco.com/security/center/publicationListing.x) before acting.
 
 ## Features
 
@@ -43,6 +46,10 @@ It runs for free on a GitHub Actions schedule, in Docker, or as a Python command
     CVSS 4.0 and CVEs.
   - **Stormshield** (`stormshield`): the security advisories feed and each advisory page, with the affected
     products (SNS, SMC…) and versions, the fixed version of each branch, CVSS score and vector, and CVEs.
+  - **Cisco** (`cisco`): the PSIRT feed and the machine-readable CSAF file of each advisory, with the exact list of
+    affected releases of each product, CVSS, CVEs and, when the advisory has one, its "First Fixed Release" table.
+    Optionally, the free Cisco openVuln API gives the first fixed release of your IOS, IOS XE, NX-OS, ASA, FTD, FMC
+    or FXOS version.
 - Falls back to the [NVD](https://nvd.nist.gov/) API if a vendor's feed is unreachable (or use both with `SOURCES`).
 - Filters by product, minimum severity and **your installed versions** (e.g. only alerts that affect FortiOS 7.4.3).
 - **CISA KEV** flag (known exploited vulnerability), read directly from CISA: a new alert when an already
@@ -125,12 +132,13 @@ All settings are environment variables. See [`.env.example`](.env.example) for a
 |---|---|---|
 | `DISCORD_WEBHOOK` | *(empty)* | Discord webhook URL. |
 | `NOTIFY_URLS` | *(empty)* | Space or comma separated [Apprise URLs](https://github.com/caronc/apprise/wiki), e.g. `mailtos://user:pass@example.com` or `ntfy://my-topic`. Needs the `apprise` extra (included in Docker and GitHub Actions). |
-| `VENDORS` | `fortinet` | Vendors to watch, comma-separated: `fortinet`, `unifi` (alias `ubiquiti`), `synology`, `paloalto` (alias `palo alto`), `stormshield`. For example `fortinet,unifi,synology`. |
-| `SOURCES` | `vendor` | `vendor` (each vendor's own feed: FortiGuard PSIRT, Ubiquiti bulletins, Synology advisories, Palo Alto Networks and Stormshield advisories), `nvd`, or `vendor,nvd`. NVD is used automatically for a vendor whose feed fails. `fortiguard` is still accepted as a synonym of `vendor`. |
+| `VENDORS` | `fortinet` | Vendors to watch, comma-separated: `fortinet`, `unifi` (alias `ubiquiti`), `synology`, `paloalto` (alias `palo alto`), `stormshield`, `cisco`. For example `fortinet,unifi,synology`. |
+| `SOURCES` | `vendor` | `vendor` (each vendor's own feed: FortiGuard PSIRT, Ubiquiti bulletins, Synology advisories, Palo Alto Networks, Stormshield and Cisco advisories), `nvd`, or `vendor,nvd`. NVD is used automatically for a vendor whose feed fails. `fortiguard` is still accepted as a synonym of `vendor`. |
 | `CALLMEBOT_PHONE` / `CALLMEBOT_APIKEY` | *(empty)* | WhatsApp through the free [CallMeBot](https://www.callmebot.com/blog/free-api-whatsapp-messages/) gateway: your number in international format and the key CallMeBot sent you. |
 | `NVD_API_KEY` | *(empty)* | Optional NVD API key (higher rate limit). |
-| `WATCHED_PRODUCTS` | main Fortinet products; every UniFi, Synology and Stormshield product; Palo Alto Networks products except Idira | Comma-separated names matched against the advisory products, description and CPE data. Each name applies to its own vendor (`FortiGate` to Fortinet, `UniFi Network Application` or `UDM-Pro` to UniFi); a vendor with no name in the list keeps its defaults. A name that belongs to no known vendor (e.g. `SSL-VPN`, or a Synology package such as `Media Server`) applies to every vendor, in addition to their own names or defaults. |
-| `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,UniFi Network Application=9.0.114,UDM-Pro=5.1.20,DSM=7.2.2-72806-3,PAN-OS=11.1.4-h7,SNS=4.8.12` (`FortiGate` is accepted as FortiOS, `UniFi Network` as UniFi Network Application, `Panorama` as PAN-OS, `Stormshield Network Security` as SNS). A version is numbers separated by dots, optionally followed by one or two parts after hyphens (a build, an update number, or a hotfix such as `-h7`). Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
+| `CISCO_CLIENT_ID` / `CISCO_CLIENT_SECRET` | *(empty)* | Optional, Cisco only: credentials of the free [Cisco PSIRT openVuln API](https://developer.cisco.com/psirt/), to get the first fixed release of your IOS, IOS XE, NX-OS, ASA, FTD, FMC or FXOS version. Keep them as secrets. |
+| `WATCHED_PRODUCTS` | main Fortinet products; every UniFi, Synology and Stormshield product; Palo Alto Networks products except Idira; main Cisco network and security products | Comma-separated names matched against the advisory products, description and CPE data. Each name applies to its own vendor (`FortiGate` to Fortinet, `UniFi Network Application` or `UDM-Pro` to UniFi); a vendor with no name in the list keeps its defaults. A name that belongs to no known vendor (e.g. `SSL-VPN`, or a Synology package such as `Media Server`) applies to every vendor, in addition to their own names or defaults. |
+| `INSTALLED_VERSIONS` | *(empty)* | e.g. `FortiOS=7.4.3,UniFi Network Application=9.0.114,UDM-Pro=5.1.20,DSM=7.2.2-72806-3,PAN-OS=11.1.4-h7,SNS=4.8.12,IOS XE=17.9.4a` (`FortiGate` is accepted as FortiOS, `UniFi Network` as UniFi Network Application, `Panorama` as PAN-OS, `Stormshield Network Security` as SNS). A version is numbers separated by dots, optionally followed by one or two parts after hyphens (a build, an update number, or a hotfix such as `-h7`); Cisco releases are written as Cisco writes them (`17.9.4a`, `15.2(4)M3`, `X15.5.3`, `3.3 Patch 5`). Advisories whose affected versions exclude yours are skipped; advisories without version data are still notified. |
 | `MIN_SEVERITY` | `LOW` | Lowest severity to notify: `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Known exploited (KEV) vulnerabilities are always notified. |
 | `DAYS_BACK` | `3` | Look-back window in days (1 to 120). |
 | `NOTIFY_UNSCORED` | `false` | Also notify CVEs not scored yet. When `false`, they are retried on later runs. |
@@ -194,6 +202,30 @@ about a third-party flaw) are skipped.
 - The SNS version is shown on the dashboard of the administration interface, or in the CLI with `SYSTEM VERSION`.
 - By default every Stormshield product is watched.
 
+### Cisco
+
+Add `cisco` to `VENDORS` (for example `VENDORS=fortinet,cisco`). Each advisory gives one alert, with its Cisco ID
+(`cisco-sa-asaftd-vpn-rce-r4rHZ4QV`). Advance notifications and informational notices are skipped, and so are the
+updates of advisories first published before the look-back window (Cisco republishes old advisories when it adds
+products).
+
+- **Versions are compared with the exact list of affected releases** that Cisco publishes in each advisory, so write
+  the release as Cisco does, as shown by `show version`: `IOS XE=17.9.4a`, `IOS=15.2(4)M3`, `NX-OS=10.3(4a)`,
+  `ASA=9.18.4.5`, `FTD=7.4.1.1`, `ISE=3.3 Patch 5` (`3.3.0 Patch 5` and `3.3.0 p5` are the same), `Expressway=X15.5.3`.
+- Short names are accepted for the main software: `IOS`, `IOS XE`, `IOS XR`, `NX-OS`, `ASA`, `FTD`, `FMC`, `FXOS`,
+  `ISE`, `Secure Client` (or `AnyConnect`), `Cisco Expressway`. Other products take the name used in the advisories
+  (`Cisco Catalyst SD-WAN Manager`, `Cisco Meraki MX Firmware`…).
+- **Fixed releases**: when the advisory has a "First Fixed Release" table (ISE, Expressway, SD-WAN…), the alert gives
+  the fix of your branch. For IOS, IOS XE, NX-OS, ASA, FTD, FMC and FXOS, Cisco gives fixed releases only through its
+  [Software Checker](https://sec.cloudapps.cisco.com/security/center/softwarechecker.x) or the free
+  [openVuln API](https://developer.cisco.com/psirt/): register an application there (a free Cisco account is enough)
+  and set `CISCO_CLIENT_ID` and `CISCO_CLIENT_SECRET`; the bot then asks the API for the first fixed release of each
+  of these versions in `INSTALLED_VERSIONS`.
+- By default the main network and security products are watched: IOS, IOS XE, IOS XR, NX-OS, ASA, Firepower and
+  Secure Firewall, FXOS, ISE, Secure Client and AnyConnect, Meraki, SD-WAN, Catalyst Center, Wireless LAN
+  Controller, Small Business, Expressway, Unified Communications Manager and Secure Email. Name other products in
+  `WATCHED_PRODUCTS` (for example `Webex`, `Unified Contact Center`).
+
 ## Development
 
 ```bash
@@ -237,6 +269,11 @@ Tests use fake NVD, EPSS and Discord responses; they never call the network.
   are not read (the bot warns about it). The severity is the CVSS base score; the "overall" score of the advisory
   (an environmental score) and Stormshield's own level are not used. When an advisory lists only fixed versions,
   every older version of each branch is treated as affected.
+- Cisco's feed lists its 50 latest publications, updates included: with a long `DAYS_BACK` in a busy month, older
+  advisories of the window may not be read (the bot warns about it). An installed Cisco release is compared with the
+  exact list of affected releases of the advisory: a release written differently from Cisco's own spelling (for
+  example `17.9.4` for `17.9.4a`) is reported as not affected. Without the openVuln API, the IOS, IOS XE, NX-OS, ASA
+  and FTD alerts send you to the advisory for the fixed release.
 - With `SEEN_RETENTION_DAYS`, an ID is forgotten after the retention period. The NVD source searches by
   last-modified date, so with `SOURCES=nvd` (or the NVD fallback) a CVE that NVD modifies after it was forgotten
   is announced again. Set `SEEN_RETENTION_DAYS=0` to keep everything.

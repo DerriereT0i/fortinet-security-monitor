@@ -55,8 +55,8 @@ class FakeSession:
                 return resp
         raise requests.ConnectionError(f"unexpected URL {url}")
 
-    def post(self, url, json=None, timeout=None):
-        self.posts.append(json)
+    def post(self, url, json=None, timeout=None, data=None, headers=None):
+        self.posts.append(json if json is not None else {"url": url, "data": data})
         return self.post_responses.pop(0) if self.post_responses else FakeResponse(204)
 
 
@@ -2429,9 +2429,9 @@ def test_paloalto_parsers_mini_fuzz():
 
 
 def test_paloalto_parsing_stays_fast_on_a_huge_advisory():
-    started = time.perf_counter()
     item = pan_item("CVE-2099-0798", "PAN-OS: x", "2099-01-09",
                     [(f"PAN-OS {i}.1", ", ".join(f"< {i}.1.{j}-h{j}" for j in range(500)), "x") for i in range(5000)])
+    started = time.perf_counter()
     v = monitor.vuln_from_paloalto(item)
     assert time.perf_counter() - started < 3.0
     assert v is not None and len({r["start_incl"].split(".")[0] for _p, r in v.affected}) <= monitor.PALOALTO_MAX_ROWS
@@ -2684,3 +2684,308 @@ def test_stormshield_reads_an_unescaped_less_than_sign():
                                                                  ["The 3.9.3 update will fix this vulnerability."])])
     v = monitor.vuln_from_stormshield("STORM-2099-016", "t", "https://x.invalid", "2099-01-09", page)
     assert v.affected == [("smc", {"end_incl": "3.9.2"})]
+
+
+# ── Cisco ────────────────────────────────────────────────────────────────────────────────────────
+def cisco_rss(items):
+    body = "".join(
+        f"""<item><title>{title}</title>
+        <link>https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/{adv}?vs_f=Cisco</link>
+        <description>&lt;p&gt;{desc}&lt;/p&gt;&lt;p&gt;This advisory is available at the following link: x&lt;/p&gt;
+        &amp;lt;br/&amp;gt;Security Impact Rating:  {rating}
+        &amp;lt;br/&amp;gt;CVE: {cve}</description><pubDate>{date}</pubDate><pubVersion>1.0</pubVersion></item>"""
+        for adv, title, desc, rating, cve, date in items)
+    return (f'<?xml version="1.0" encoding="utf-8" ?><rss version="2.0"><channel><title>C</title>{body}'
+            "</channel></rss>").encode()
+
+
+VECTOR = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+
+
+def cisco_csaf(released, families, score=9.8, fixed_note="", cve="CVE-2099-0901"):
+    """A Cisco CSAF 2.0 file (fictitious): families = {family: [releases]}; releases are installed on a platform."""
+    branches, rels, affected, n = [], [], [], 0
+    for family, releases in families.items():
+        sub = []
+        for rel in releases:
+            n += 1
+            sub.append({"category": "product_version", "name": rel.rsplit(".", 1)[0], "branches": [
+                {"category": "service_pack", "name": rel, "product": {"name": rel, "product_id": f"CSAFPID-{n}"}}]})
+            rels.append({"category": "installed_on", "product_reference": f"CSAFPID-{n}",
+                         "relates_to_product_reference": "CSAFPID-9000",
+                         "full_product_name": {"name": f"{family} {rel} on box", "product_id": f"CSAFPID-{n}:9000"}})
+            affected.append(f"CSAFPID-{n}:9000")
+        if not releases:
+            n += 1
+            branches.append({"category": "product_family", "name": family,
+                             "product": {"name": family, "product_id": f"CSAFPID-{n}"}})
+            affected.append(f"CSAFPID-{n}")
+        else:
+            branches.append({"category": "product_family", "name": family, "branches": sub})
+    branches.append({"category": "product_name", "name": "Cisco Example Appliance",
+                     "product": {"name": "Cisco Example Appliance", "product_id": "CSAFPID-9000"}})
+    notes = [{"category": "summary", "title": "Summary", "text": "A vulnerability in the example feature could allow "
+              "an unauthenticated, remote attacker to execute arbitrary code."}]
+    if fixed_note:
+        notes.append({"category": "general", "title": "Fixed Software", "text": fixed_note})
+    return {"document": {"title": "x", "tracking": {"initial_release_date": f"{released}T16:00:00+00:00"},
+                         "notes": notes},
+            "product_tree": {"branches": [{"category": "vendor", "name": "Cisco", "branches": branches}],
+                             "relationships": rels},
+            "vulnerabilities": [{"cve": cve, "product_status": {"known_affected": affected},
+                                 "scores": [{"cvss_v3": {"baseScore": score, "baseSeverity": "CRITICAL",
+                                                         "vectorString": VECTOR}, "products": affected}],
+                                 "remediations": [{"category": "vendor_fix", "product_ids": affected,
+                                                   "details": "Cisco has released software updates."}]}]}
+
+
+CISCO_ASA_CSAF = cisco_csaf("2099-01-09", {
+    "Cisco Secure Firewall Adaptive Security Appliance (ASA) Software": ["9.18.4", "9.18.4.5", "9.20.2"],
+    "Cisco Secure Firewall Threat Defense (FTD) Software": ["7.4.1", "7.4.1.1"]})
+CISCO_ISE_CSAF = cisco_csaf("2099-01-08", {"Cisco Identity Services Engine Software": [
+    "3.2.0 p4", "3.3 Patch 5", "3.3.0", "3.4.0"]}, score=6.5, fixed_note=(
+    "Cisco considers any workarounds to be temporary.\r\n      Fixed Releases\r\nThe left column lists releases.\r\n"
+    "        Cisco ISE and ISE-PIC Release  First Fixed Release          3.2 and earlier  Migrate to fixed release."
+    "      3.3  3.3 Patch 12      3.4  3.4 Patch 7      3.5(<sup>1</sup>)  3.5 Patch 4\r\n1. A footnote."))
+CISCO_IOS_CSAF = cisco_csaf("2099-01-07", {"IOS": ["15.2(4)M3", "12.2(55)SE12"], "Cisco IOS XE Software": ["17.9.4a"],
+                                           "Cisco Meraki MX Firmware": []}, score=4.3)
+CISCO_OLD_UPDATED_CSAF = cisco_csaf("2098-05-07", {"IOS": ["15.2(4)M3"]})
+CISCO_RSS = cisco_rss([
+    ("cisco-sa-asaftd-example-AbC12345", "Cisco Secure Firewall ASA and FTD Software Example Vulnerability",
+     "A vulnerability in the VPN web server.", "Critical", "CVE-2099-0901", "2099-01-09 16:00:00.0"),
+    ("cisco-sa-ise-example-DeF67890", "Cisco Identity Services Engine Example Vulnerability",
+     "A vulnerability in ISE.", "Medium", "CVE-2099-0901", "2099-01-08 16:00:00.0"),
+    ("cisco-sa-ios-example-GhI12345", "Cisco IOS and IOS XE Software Example Vulnerability",
+     "A vulnerability in IOS.", "Medium", "CVE-2099-0901", "2099-01-07 16:00:00.0"),
+    ("cisco-sa-snmp-old-JkL12345", "Cisco IOS Software Old Vulnerability (updated)",
+     "An old vulnerability.", "High", "CVE-2098-0001", "2099-01-09 10:00:00.0"),
+    ("cisco-sa-notice-MnO12345", "Cisco Advance Notification for Publication of January 14, 2099",
+     "Notice.", "Informational", "", "2099-01-09 11:00:00.0"),
+    ("cisco-sa-nocsaf-PqR12345", "Cisco Example Product Vulnerability", "A flaw in a product.", "High",
+     "CVE-2099-0902", "2099-01-09 12:00:00.0"),
+    ("cisco-sa-ancient-StU12345", "Old advisory", "Old.", "High", "CVE-2098-0002", "2098-12-01 16:00:00.0"),
+])
+
+
+def cisco_routes(**kwargs):
+    r = routes(rss_content=rss([]), **kwargs)
+    r[monitor.CISCO_RSS_URL] = FakeResponse(content=CISCO_RSS)
+    for adv, doc in (("cisco-sa-asaftd-example-AbC12345", CISCO_ASA_CSAF),
+                     ("cisco-sa-ise-example-DeF67890", CISCO_ISE_CSAF),
+                     ("cisco-sa-ios-example-GhI12345", CISCO_IOS_CSAF),
+                     ("cisco-sa-snmp-old-JkL12345", CISCO_OLD_UPDATED_CSAF)):
+        r[monitor.CISCO_CSAF_URL.format(adv)] = FakeResponse(payload=doc)
+    r[monitor.CISCO_CSAF_URL.format("cisco-sa-nocsaf-PqR12345")] = FakeResponse(404)
+    return r
+
+
+def cisco_vulns(cfg, session=None):
+    cfg.vendors = ["cisco"]
+    return {v.id: v for v in monitor.fetch_cisco(cfg, now=NOW, session=session or FakeSession(cisco_routes()))}
+
+
+def test_fetch_cisco_window_skips_and_addresses(cfg, capsys):
+    session = FakeSession(cisco_routes())
+    vulns = cisco_vulns(cfg, session)
+    assert list(vulns) == ["cisco-sa-asaftd-example-AbC12345", "cisco-sa-ise-example-DeF67890",
+                           "cisco-sa-ios-example-GhI12345", "cisco-sa-nocsaf-PqR12345"]
+    out = capsys.readouterr().out
+    assert "[SKIP] cisco-sa-snmp-old-JkL12345: update of an advisory first published on 2098-05-07" in out
+    assert "[SKIP] cisco-sa-notice-MnO12345: informational" in out
+    fetched = [url for url, _ in session.gets]
+    assert all(u == monitor.CISCO_RSS_URL or u.startswith(
+        "https://sec.cloudapps.cisco.com/security/center/contentjson/CiscoSecurityAdvisory/cisco-sa-") for u in fetched)
+    assert not any("ancient" in u or "notice" in u for u in fetched)
+
+
+def test_cisco_asa_advisory_fields_and_exact_releases(cfg):
+    v = cisco_vulns(cfg)["cisco-sa-asaftd-example-AbC12345"]
+    assert v.products == ["Cisco ASA", "Cisco FTD"]  # short names of the CSAF families
+    assert (v.score, v.severity, v.published) == (9.8, "CRITICAL", "2099-01-09")
+    assert v.cves == ["CVE-2099-0901"] and v.description.startswith("A vulnerability in the example feature")
+    assert v.advisory == ("cisco-sa-asaftd-example-AbC12345",
+                          "https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/"
+                          "cisco-sa-asaftd-example-AbC12345")
+    for product, version, expected in [("asa", "9.18.4.5", "affected"), ("asa", "9.18.4.6", "not_affected"),
+                                       ("asa", "9.20.2", "affected"), ("ftd", "7.4.1.1", "affected"),
+                                       ("ftd", "7.4.2", "not_affected"), ("ise", "3.3.0", "unknown")]:
+        assert monitor.version_status(v, {product: version}) == expected, (product, version)
+    assert monitor.advice(v, {}) == "Read the advisory for fixes and workarounds"
+
+
+def test_cisco_ise_fixed_release_table_and_patch_spelling(cfg):
+    v = cisco_vulns(cfg)["cisco-sa-ise-example-DeF67890"]
+    assert [(f["branch"], f["fixed"]) for f in v.fixes] == [("3.3", "3.3 Patch 12"), ("3.4", "3.4 Patch 7"),
+                                                             ("3.5", "3.5 Patch 4")]
+    installed = monitor.parse_installed_versions("ISE=3.3.0 Patch 5")
+    assert installed == {"ise": "3.3.0 patch 5"}
+    assert monitor.version_status(v, installed) == "affected"  # listed by Cisco as '3.3 Patch 5'
+    assert monitor.advice(v, installed, "fr") == \
+        "Mettre à jour Cisco ISE 3.3.0 patch 5 → **3.3 Patch 12** ou plus récent"
+    assert monitor.version_status(v, {"ise": "3.3 patch 12"}) == "not_affected"
+    assert "No fix listed for your branch" in monitor.advice(v, {"ise": "3.2.0 p4"})
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Cisco Expressway Series Release  First Fixed Release   X14 and earlier  Migrate to a fixed release.   "
+     "X15.5.3 and earlier  X15.5.20", [("Cisco Expressway Series", "", "X15.5.20")]),
+    ("Cisco IOS XR Release  First Fixed Release   7.9  7.9.2 and SMU asr9k-x64-7.9.2.CSCwn39554   7.10  Not affected",
+     [("Cisco IOS XR", "7.9", "7.9.2")]),
+    ("No table here.", []), ("", []),
+])
+def test_parse_cisco_fixed_releases(text, expected):
+    assert monitor.parse_cisco_fixed_releases(text) == expected
+
+
+def test_cisco_ios_releases_and_family_without_versions(cfg):
+    v = cisco_vulns(cfg)["cisco-sa-ios-example-GhI12345"]
+    assert v.products == ["Cisco IOS", "Cisco IOS XE", "Cisco Meraki MX Firmware"]
+    installed = monitor.parse_installed_versions("IOS=15.2(4)M3, IOS XE=17.9.4a, Meraki MX=18.211.2")
+    assert installed == {"ios": "15.2(4)m3", "iosxe": "17.9.4a", "merakimx": "18.211.2"}
+    assert monitor.version_status(v, {"ios": "15.2(4)M3"}) == "affected"
+    assert monitor.version_status(v, {"ios": "15.2(4)M11"}) == "not_affected"
+    assert monitor.version_status(v, {"iosxe": "17.9.4a"}) == "affected"
+    assert monitor.version_status(v, {"iosxe": "17.9.4"}) == "not_affected"  # 17.9.4a is another release
+    assert monitor.version_status(v, {"ciscomerakimxfirmware": "18.211.2"}) == "affected"  # every release
+
+
+def test_fetch_cisco_without_csaf_keeps_the_rss_rating(cfg, capsys):
+    v = cisco_vulns(cfg)["cisco-sa-nocsaf-PqR12345"]
+    assert (v.severity, v.score, v.cves, v.affected) == ("HIGH", 0.0, ["CVE-2099-0902"], [])
+    assert v.description == "A flaw in a product." and v.published == "2099-01-09"
+    assert "using the RSS text" in capsys.readouterr().out
+
+
+def test_cisco_installed_versions_names_and_owner():
+    assert monitor.parse_installed_versions("IOS=12.2(55)SE12, Expressway=X15.5.3, ASA=9.18.4.5, NX-OS=10.3(4a)") == {
+        "ios": "12.2(55)se12", "expressway": "x15.5.3", "asa": "9.18.4.5", "nxos": "10.3(4a)"}
+    for bad in ("IOS=15.2(4", "ISE=3.3 Update 5", "IOS XE=17.9.4-beta"):
+        with pytest.raises(ConfigError):
+            monitor.parse_installed_versions(bad)
+    for name, key in (("Cisco IOS XE Software", "iosxe"),
+                      ("Cisco Secure Firewall Threat Defense (FTD) Software", "ftd"),
+                      ("AnyConnect", "secureclient"), ("Cisco Identity Services Engine", "ise")):
+        assert monitor.norm_product(name) == key
+    assert monitor.product_owner("IOS XE") == "cisco" and monitor.product_owner("Meraki MX") == "cisco"
+    assert monitor.product_owner("Cisco Catalyst SD-WAN Manager") == "cisco" and monitor.product_owner("BIOS") is None
+    assert monitor.cisco_literal("3.3.0 Patch 5") == monitor.cisco_literal("3.3 p5") == "3.3p5"
+
+
+def test_cisco_openvuln_credentials_are_checked():
+    with pytest.raises(ConfigError, match="CISCO_CLIENT_ID and CISCO_CLIENT_SECRET"):
+        Config.from_env({"DRY_RUN": "true", "CISCO_CLIENT_ID": "id-only"})
+    cfg = Config.from_env({"DRY_RUN": "true", "VENDORS": "cisco", "CISCO_CLIENT_ID": "example-id",
+                           "CISCO_CLIENT_SECRET": "example-secret"})
+    summary = monitor.describe_config(cfg)
+    assert "Cisco openVuln API: set" in summary and "example-secret" not in summary and "example-id" not in summary
+
+
+def test_cisco_openvuln_adds_first_fixed_releases(cfg):
+    cfg.cisco_client_id, cfg.cisco_client_secret = "example-id", "example-secret"
+    cfg.installed_versions = {"asa": "9.18.4.5", "ise": "3.3.0"}
+    r = cisco_routes()
+    r["https://apix.cisco.com/security/advisories/v2/OSType/asa"] = FakeResponse(payload={"advisories": [
+        {"advisoryId": "cisco-sa-asaftd-example-AbC12345", "firstFixed": ["9.18.4.47", "9.20.3"]},
+        {"advisoryId": "cisco-sa-other-advisory", "firstFixed": ["9.18.9"]}]})
+    session = FakeSession(r, post_responses=[FakeResponse(payload={"access_token": "example-token"})])
+    v = cisco_vulns(cfg, session)["cisco-sa-asaftd-example-AbC12345"]
+    assert [(f["product"], f["fixed"]) for f in v.fixes] == [("asa", "9.18.4.47"), ("asa", "9.20.3")]
+    assert monitor.advice(v, {"asa": "9.18.4.5"}) == (
+        "Upgrade Cisco ASA 9.18.4.5 → **9.18.4.47** or later")
+    token = session.posts[0]
+    assert token["url"] == monitor.CISCO_TOKEN_URL and token["data"]["grant_type"] == "client_credentials"
+    query = [(u, p) for u, p in session.gets if "apix" in u]
+    assert query == [("https://apix.cisco.com/security/advisories/v2/OSType/asa", {"version": "9.18.4.5"})]
+    assert "example-secret" not in json.dumps(session.gets)  # the secret is never put in an address
+
+
+def test_cisco_openvuln_failures_never_stop_the_alerts(cfg, capsys):
+    cfg.cisco_client_id, cfg.cisco_client_secret = "example-id", "example-secret"
+    cfg.installed_versions = {"asa": "9.18.4.5"}
+    session = FakeSession(cisco_routes(), post_responses=[FakeResponse(401)])
+    assert len(cisco_vulns(cfg, session)) == 4
+    out = capsys.readouterr().out
+    assert "Cisco openVuln: no access token (SourceError: HTTP 401)" in out and "example-secret" not in out
+    r = cisco_routes()
+    r["https://apix.cisco.com/"] = FakeResponse(404)
+    session = FakeSession(r, post_responses=[FakeResponse(payload={"access_token": "t"})])
+    assert len(cisco_vulns(cfg, session)) == 4
+    assert "(no advisory for this release)" in capsys.readouterr().out
+
+
+def test_run_cisco_default_products_and_versions(cfg):
+    cfg.vendors = ["cisco"]
+    cfg.installed_versions = {"asa": "9.18.4.6", "ise": "3.3.0 patch 5"}
+    session = FakeSession(cisco_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    titles = embeds(session)
+    # ASA 9.18.4.6 is not in the exact list of affected releases: skipped. ISE 3.3 Patch 5 is in it.
+    assert not any("asaftd" in t for t in titles) and any("cisco-sa-ise-example" in t for t in titles)
+    alert = next(p["embeds"][0] for p in session.posts if "embeds" in p and "ise-example" in json.dumps(p))
+    assert alert["author"]["name"] == "Cisco PSIRT · cisco-sa-ise-example-DeF67890"
+    assert alert["footer"]["text"] == "Cisco Security Monitor"
+    assert "[Cisco advisory](https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/" \
+           "cisco-sa-ise-example-DeF67890)" in alert["fields"][-1]["value"]
+
+
+def test_fetch_cisco_errors_and_dates(cfg):
+    session = FakeSession({monitor.CISCO_RSS_URL: FakeResponse(content=b"<rss><channel>")})
+    with pytest.raises(monitor.SourceError, match="Cisco RSS is not valid XML"):
+        monitor.fetch_cisco(cfg, now=NOW, session=session)
+    assert monitor._cisco_date("2099-01-09 16:00:00.0") == datetime(2099, 1, 9, 16, 0, tzinfo=timezone.utc)
+    assert monitor._cisco_date("Fri, 09 Jan 2099 16:00:00 +0000") == datetime(2099, 1, 9, 16, 0, tzinfo=timezone.utc)
+    assert monitor._cisco_date("not a date") is None
+
+
+def test_collect_cisco_falls_back_to_nvd(cfg):
+    cfg.vendors = ["cisco"]
+    item = make_nvd_item(cve_id="CVE-2099-0920", desc="A vulnerability in Cisco IOS XE Software.")
+    item["cve"]["references"] = [{"url": "https://sec.cloudapps.cisco.com/security/center/content/"
+                                         "CiscoSecurityAdvisory/cisco-sa-example-XyZ12345"}]
+    session = FakeSession({monitor.CISCO_RSS_URL: requests.ConnectionError("down"),
+                           monitor.NVD_URL: FakeResponse(payload={"totalResults": 1, "vulnerabilities": [item]})})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    assert [(v.id, v.vendor, v.source) for v in vulns] == [("CVE-2099-0920", "cisco", "nvd")]
+    assert vulns[0].advisory == ("cisco-sa-example-XyZ12345", "https://sec.cloudapps.cisco.com/security/center/"
+                                                              "content/CiscoSecurityAdvisory/cisco-sa-example-XyZ12345")
+    assert session.gets[-1][1]["keywordSearch"] == "cisco"
+
+
+def test_fetch_kev_cisco():
+    feed = kev_feed(("CVE-2099-0930", "Cisco", "2099-01-09"), ("CVE-2099-0001", "Fortinet", "2099-01-09"))
+    kev = monitor.fetch_kev(session=FakeSession({monitor.KEV_URL: FakeResponse(payload=feed)}), vendors=["cisco"])
+    assert list(kev) == ["CVE-2099-0930"] and kev["CVE-2099-0930"]["vendor"] == "cisco"
+
+
+def test_cisco_parsers_mini_fuzz():
+    import random
+    rng = random.Random(2099)
+    words = ["First Fixed Release", "  ", "3.3", "Patch", " 12", "Migrate", "X15.5.3", "and earlier", "(<sup>1</sup>)",
+             "15.2(4)M3", "\r\n", "9" * 40, ".", "(", ")", "é", "\x00"]
+    for _ in range(300):
+        text = "".join(rng.choice(words) for _ in range(rng.randint(0, 40)))
+        for _label, _branch, fixed in monitor.parse_cisco_fixed_releases(text):
+            assert isinstance(fixed, str) and len(fixed) <= 60
+        doc = rng.choice([CISCO_ISE_CSAF, CISCO_IOS_CSAF, {}, {"document": "x"}, {"vulnerabilities": [None, 3]},
+                          {"product_tree": {"branches": [{"category": "product_family", "name": text}]}}])
+        doc = json.loads(json.dumps(doc))
+        if doc.get("document") and isinstance(doc["document"], dict):
+            doc["document"]["notes"].append({"title": "Fixed Software", "text": text})
+        v = monitor.vuln_from_cisco("cisco-sa-x", text[:50], text, rng.choice(["High", "", "x"]), "2099-01-09", doc)
+        assert 0.0 <= v.score <= 10.0
+        for _product, rng_ in v.affected:
+            assert isinstance(monitor.in_range("15.2(4)M3", rng_), bool)
+        assert isinstance(monitor.advice(v, {"ise": "3.3.0 p5"}), str)
+
+
+# ── Configurator ────────────────────────────────────────────────────────────────────────────────
+def test_configurator_products_belong_to_their_vendor():
+    """Each product offered by the configurator must be read by the bot as a product of its own vendor:
+    otherwise a narrowed WATCHED_PRODUCTS list would apply it to every vendor."""
+    path = os.path.join(os.path.dirname(__file__), "..", "docs", "configurator.html")
+    page = open(path, encoding="utf-8").read()
+    entries = re.findall(r'\{ key: "(\w+)".*?products: \[(.*?)\]', page, re.DOTALL)
+    assert [key for key, _ in entries] == list(monitor.VENDORS_REGISTRY)
+    for key, names in entries:
+        for name in re.findall(r'"([^"]+)"', names):
+            assert monitor.product_owner(name) == key, (key, name)

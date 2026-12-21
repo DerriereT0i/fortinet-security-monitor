@@ -21,7 +21,7 @@ Twice a day (or at the interval you choose), the bot:
 
 1. reads **the security advisories of the vendors you chose**: Fortinet (FortiGuard PSIRT feed and its
    machine-readable CSAF files), Ubiquiti (security bulletins for UniFi), Synology (security advisories),
-   Palo Alto Networks and Stormshield (security advisories);
+   Palo Alto Networks, Stormshield and Cisco (security advisories);
    if a feed is unreachable it falls back to the NVD database;
 2. keeps only the advisories about **your products**, **your versions** and the **severity** you chose;
 3. adds two signals: **known exploited** (CISA KEV catalog) and **EPSS**, the probability of exploitation in the next 30 days;
@@ -81,8 +81,8 @@ Set these as **Variables** on GitHub, or in your `.env` file.
 
 | Setting | Example | What it does |
 |---|---|---|
-| `VENDORS` | `fortinet,unifi` | Vendors you use, comma-separated: `fortinet` (default), `unifi`, `synology`, `paloalto`, `stormshield`. |
-| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Products you care about. Default: the main Fortinet products, every UniFi, Synology and Stormshield product, and the Palo Alto Networks products except Idira. Each name counts for its own vendor. |
+| `VENDORS` | `fortinet,unifi` | Vendors you use, comma-separated: `fortinet` (default), `unifi`, `synology`, `paloalto`, `stormshield`, `cisco`. |
+| `WATCHED_PRODUCTS` | `FortiOS,FortiGate,FortiClient` | Products you care about. Default: the main Fortinet products, every UniFi, Synology and Stormshield product, the Palo Alto Networks products except Idira, and the main Cisco network and security products. Each name counts for its own vendor. |
 | `INSTALLED_VERSIONS` | `FortiOS=7.4.3,UDM-Pro=5.1.20` | Your versions. An advisory that does not affect them is skipped. |
 | `MIN_SEVERITY` | `HIGH` | `LOW`, `MEDIUM`, `HIGH` or `CRITICAL`. Exploited vulnerabilities (KEV) are always sent. |
 | `ALERT_LANGUAGE` | `fr` | Language of the alerts: `en` (default) or `fr`. |
@@ -120,6 +120,13 @@ name them in `WATCHED_PRODUCTS` (for example `Idira PAM Self-Hosted`). Informati
 the product line and its version: `SNS=4.8.12` for a Stormshield Network Security firewall (version on the dashboard
 of the administration interface), `SMC=3.9.2` for Stormshield Management Center. Advisories in which Stormshield
 states that none of its products is affected are not sent.
+
+**Cisco.** Add `cisco` to `VENDORS` (for example `VENDORS=fortinet,cisco`). Write each release exactly as Cisco does,
+as shown by `show version`: `IOS XE=17.9.4a`, `IOS=15.2(4)M3`, `NX-OS=10.3(4a)`, `ASA=9.18.4.5`, `FTD=7.4.1.1`,
+`ISE=3.3 Patch 5`. The bot compares it with the exact list of affected releases of each advisory. To get the fixed
+release of IOS, IOS XE, NX-OS, ASA, FTD, FMC and FXOS, register a free application on the
+[Cisco PSIRT openVuln API](https://developer.cisco.com/psirt/) and add its two keys as secrets `CISCO_CLIENT_ID` and
+`CISCO_CLIENT_SECRET` (optional: without them, the alert sends you to the advisory).
 
 > If an advisory gives no version data, it is still sent (better a message too many than a missed vulnerability).
 

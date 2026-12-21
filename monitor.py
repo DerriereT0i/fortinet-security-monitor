@@ -145,13 +145,18 @@ def norm_product(name: str) -> str:
     return key
 
 
-INSTALLED_VERSION_RE = re.compile(r"[0-9]+(\.[0-9]+)*(-[A-Za-z]{0,2}[0-9]+){0,2}")
+INSTALLED_VERSION_RE = re.compile(
+    r"[0-9]+(\.[0-9]+)*(-[A-Za-z]{0,2}[0-9]+){0,2}"  # 7.4.3, 7.2.2-72806-3, 11.1.4-h7
+    r"|[A-Za-z]?[0-9]+(\.[0-9]+)*[A-Za-z]{0,3}(\([0-9]+[A-Za-z]?\)[A-Za-z0-9]*)?( ?([Pp]atch|p) ?[0-9]+)?"
+    # Cisco: 17.9.4a, 15.2(4)M3, 10.3(4a), X15.5.3, 3.1.0 Patch 1
+)
 
 
 def parse_installed_versions(raw: str) -> dict[str, str]:
     """Parse 'FortiOS=7.4.3, FortiProxy=7.2.1' into {'fortios': '7.4.3', 'fortiproxy': '7.2.1'}.
     A version is numbers separated by dots, then at most two '-number' parts (Synology: 7.2.2-72806-3), each
-    possibly starting with one or two letters (PAN-OS hotfix: 11.1.4-h7)."""
+    possibly starting with one or two letters (PAN-OS hotfix: 11.1.4-h7). Cisco releases are accepted as Cisco
+    writes them (17.9.4a, 15.2(4)M3, X15.5.3, 3.1.0 Patch 1)."""
     out = {}
     for part in raw.split(","):
         part = part.strip()
@@ -160,9 +165,9 @@ def parse_installed_versions(raw: str) -> dict[str, str]:
         name, sep, version = part.partition("=")
         if not sep or not name.strip() or not INSTALLED_VERSION_RE.fullmatch(version.strip()):
             raise ConfigError(f"INSTALLED_VERSIONS entry must look like 'FortiOS=7.4.3', 'DSM=7.2.2-72806-3' or "
-                              f"'PAN-OS=11.1.4-h7', "
+                              f"'PAN-OS=11.1.4-h7' or 'IOS XE=17.9.4a', "
                               f"got '{part}'")
-        out[norm_product(name)] = version.strip().lower()
+        out[norm_product(name)] = re.sub(r"\s+", " ", version.strip()).lower()
     return out
 
 
@@ -183,6 +188,8 @@ class Config:
     epss: bool = True
     seen_file: str = "seen_cves.json"
     nvd_api_key: str = ""
+    cisco_client_id: str = ""
+    cisco_client_secret: str = ""
     dry_run: bool = False
     interval_minutes: int = 0
     language: str = "en"
@@ -244,6 +251,10 @@ class Config:
         cfg.epss = _env_bool(env, "EPSS", True)
         cfg.seen_file = env.get("SEEN_FILE", "seen_cves.json").strip() or "seen_cves.json"
         cfg.nvd_api_key = env.get("NVD_API_KEY", "").strip()
+        cfg.cisco_client_id = env.get("CISCO_CLIENT_ID", "").strip()
+        cfg.cisco_client_secret = env.get("CISCO_CLIENT_SECRET", "").strip()
+        if bool(cfg.cisco_client_id) != bool(cfg.cisco_client_secret):
+            raise ConfigError("the Cisco openVuln API needs both CISCO_CLIENT_ID and CISCO_CLIENT_SECRET")
         lang = env.get("ALERT_LANGUAGE", "en").strip().lower() or "en"
         if lang not in TEXTS:
             raise ConfigError(f"ALERT_LANGUAGE must be one of {', '.join(TEXTS)}, got '{lang}'")
@@ -405,11 +416,14 @@ def _cmp(a: tuple[int, ...], b: tuple[int, ...]) -> int:
 def in_range(version: str, rng: dict) -> bool:
     """True if `version` is inside a range dict.
 
-    Keys: all, prefix, exact, start_incl, start_excl, end_incl, end_excl.
+    Keys: all, prefix, exact, literal (a release written exactly so, e.g. Cisco's 15.2(4)M3), start_incl,
+    start_excl, end_incl, end_excl.
     """
-    v = _vtuple(version)
     if rng.get("all"):
         return True
+    if rng.get("literal"):
+        return cisco_literal(version) == cisco_literal(rng["literal"])
+    v = _vtuple(version)
     if rng.get("prefix"):
         p = _vtuple(rng["prefix"])
         return v[: len(p)] == p
@@ -1376,6 +1390,13 @@ def paloalto_affected(item: dict) -> tuple[list[str], list[tuple[str, dict]], li
     products: dict[str, str] = {}
     affected: list[tuple[str, dict]] = []
     fixes: list[dict] = []
+    seen: set[tuple] = set()  # de-duplication in linear time (a malformed advisory may list thousands of ranges)
+
+    def add_once(item: tuple, target: list, value) -> None:
+        if item not in seen:
+            seen.add(item)
+            target.append(value)
+
     for i, raw in enumerate(names):
         if not isinstance(raw, str):
             continue
@@ -1391,23 +1412,16 @@ def paloalto_affected(item: dict) -> tuple[list[str], list[tuple[str, dict]], li
                 continue
             products.setdefault(key, product)
             for rng in ranges:
-                if (key, rng) not in affected:
-                    affected.append((key, rng))
+                add_once(("range", key, tuple(sorted(rng.items()))), affected, (key, rng))
             fix_tokens, upcoming = fixed_groups.get(platform) or fixed_groups.get("") or ([], False)
             versions = [v for op, v in fix_tokens if op == ">=" and v]
             if not versions:  # no usable 'fixed' cell: the bounds of the affected ranges are the fixes
                 versions = [rng["end_excl"] for rng in ranges if rng.get("end_excl")]
             label = f"{product} ({platform})" if platform else product
-            if not versions:
-                fix = {"product": key, "name": label, "branch": branch, "fixed": None, "upcoming": False,
-                       "text": fixed_text}
-                if fix not in fixes:
-                    fixes.append(fix)
-            for version in dict.fromkeys(versions):
-                fix = {"product": key, "name": label, "branch": branch, "fixed": version, "upcoming": upcoming,
-                       "text": fixed_text}
-                if fix not in fixes:
-                    fixes.append(fix)
+            for version in dict.fromkeys(versions) if versions else [None]:
+                fix = {"product": key, "name": label, "branch": branch, "fixed": version,
+                       "upcoming": upcoming if version else False, "text": fixed_text}
+                add_once(("fix", *fix.values()), fixes, fix)
     return list(products.values()), affected, fixes
 
 
@@ -1800,6 +1814,310 @@ def fetch_stormshield(cfg: Config, now: datetime | None = None, session=requests
     return vulns
 
 
+# ── Cisco (PSIRT RSS + CSAF, optional openVuln API) ───────────────────────────
+CISCO_RSS_URL = "https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml"
+CISCO_ADVISORY_URL = "https://sec.cloudapps.cisco.com/security/center/content/CiscoSecurityAdvisory/{}"
+CISCO_CSAF_URL = "https://sec.cloudapps.cisco.com/security/center/contentjson/CiscoSecurityAdvisory/{0}/csaf/{0}.json"
+CISCO_TOKEN_URL = "https://id.cisco.com/oauth2/default/v1/token"
+CISCO_OPENVULN_URL = "https://apix.cisco.com/security/advisories/v2/OSType/{}"
+CISCO_ID_RE = re.compile(r"(cisco-sa-[A-Za-z0-9][A-Za-z0-9-]{2,80})")
+CISCO_URL_RE = re.compile(r"https?://(?:sec\.cloudapps|tools)\.cisco\.com/security/center/content/"
+                          r"CiscoSecurityAdvisory/(cisco-sa-[A-Za-z0-9][A-Za-z0-9-]{2,80})", re.IGNORECASE)
+CISCO_MAX_PRODUCTS = 20_000  # an IOS advisory lists about 3 500 affected releases
+CISCO_SEVERITY = {"critical": "CRITICAL", "high": "HIGH", "medium": "MEDIUM", "low": "LOW"}
+# Watched by default: routing, switching, firewalls, VPN, identity and the most common network products.
+CISCO_DEFAULT_PRODUCTS = (
+    "IOS Software", "IOS XE", "IOS XR", "NX-OS", "Adaptive Security Appliance", "Firepower", "Secure Firewall",
+    "FXOS", "Identity Services Engine", "Secure Client", "AnyConnect", "Meraki", "SD-WAN", "Catalyst Center",
+    "Wireless LAN Controller", "Small Business", "Expressway", "Unified Communications Manager", "Secure Email",
+)
+# Names of the CSAF product families and names people use -> one short name per software.
+CISCO_ALIASES = {
+    "ciscoios": "ios", "ciscoiossoftware": "ios", "iossoftware": "ios",
+    "ciscoiosxe": "iosxe", "ciscoiosxesoftware": "iosxe", "iosxesoftware": "iosxe",
+    "ciscoiosxr": "iosxr", "ciscoiosxrsoftware": "iosxr", "iosxrsoftware": "iosxr",
+    "cisconxos": "nxos", "cisconxossoftware": "nxos", "nxossoftware": "nxos",
+    "ciscoasa": "asa", "asasoftware": "asa", "adaptivesecurityappliance": "asa",
+    "ciscoadaptivesecurityapplianceasasoftware": "asa",
+    "ciscosecurefirewalladaptivesecurityapplianceasasoftware": "asa",
+    "ciscoftd": "ftd", "firepowerthreatdefense": "ftd", "securefirewallthreatdefense": "ftd",
+    "ciscofirepowerthreatdefensesoftware": "ftd", "ciscofirepowerthreatdefenseftdsoftware": "ftd",
+    "ciscosecurefirewallthreatdefenseftdsoftware": "ftd",
+    "ciscofmc": "fmc", "firepowermanagementcenter": "fmc", "securefirewallmanagementcenter": "fmc",
+    "ciscofirepowermanagementcentersoftware": "fmc", "ciscofirepowermanagementcenterfmcsoftware": "fmc",
+    "ciscosecurefirewallmanagementcenterfmcsoftware": "fmc",
+    "ciscofxos": "fxos", "ciscofxossoftware": "fxos", "ciscofirepowerextensibleoperatingsystemfxos": "fxos",
+    "ciscoise": "ise", "identityservicesengine": "ise", "ciscoidentityservicesengine": "ise",
+    "ciscoidentityservicesenginesoftware": "ise",
+    "anyconnect": "secureclient", "ciscosecureclient": "secureclient",
+    "ciscoanyconnectsecuremobilityclient": "secureclient",
+    "ciscoexpressway": "expressway", "ciscoexpresswayseries": "expressway",
+    "ciscotelepresencevideocommunicationservervcsexpressway": "expressway",
+}
+CISCO_SHORT_NAMES = {"ios", "iosxe", "iosxr", "nxos", "asa", "ftd", "fmc", "fxos", "ise", "secureclient", "expressway"}
+CISCO_SHORT_LABELS = {"ios": "IOS", "iosxe": "IOS XE", "iosxr": "IOS XR", "nxos": "NX-OS", "asa": "ASA", "ftd": "FTD",
+                      "fmc": "FMC", "fxos": "FXOS", "ise": "ISE", "secureclient": "Secure Client",
+                      "expressway": "Expressway"}
+# Short name -> OS type of the openVuln API (the only products for which it gives the first fixed release).
+CISCO_OS_TYPES = {"ios": "ios", "iosxe": "iosxe", "nxos": "nxos", "asa": "asa", "ftd": "ftd", "fmc": "fmc",
+                  "fxos": "fxos"}
+_CISCO_NOT_FIXED_RE = re.compile(r"\b(?:migrate|not\s+(?:vulnerable|affected)|no\s+fix|end[- ]of|contact)\b",
+                                 re.IGNORECASE)
+_CISCO_RELEASE = r"[A-Za-z]?[0-9]+(?:[.()][0-9A-Za-z]+)*(?:\s*(?:patch|p)\s*[0-9]+)?"
+_CISCO_VERSION_RE = re.compile(r"^" + _CISCO_RELEASE + r"$", re.IGNORECASE)
+_CISCO_RELEASE_RE = re.compile(r"(?<![0-9A-Za-z.])" + _CISCO_RELEASE + r"(?![0-9A-Za-z])", re.IGNORECASE)
+_CISCO_STOP_WORDS = {"cisco", "release", "releases", "and", "series", "software", "the", "for", "of"}
+
+
+def cisco_product_hint(name: str) -> bool:
+    """True if a normalised product name is a Cisco one."""
+    return name.startswith(("cisco", "meraki", "webex", "catalyst", "nexus", "firepower", "anyconnect")) \
+        or name in CISCO_SHORT_NAMES
+
+
+def cisco_literal(version: str) -> str:
+    """A Cisco release written one way only: '3.3 Patch 1', '3.3.0 p1' -> '3.3p1'; '17.9.0' -> '17.9'
+    (Cisco writes the same ISE release both ways in one advisory)."""
+    text = re.sub(r"\s+", "", (version or "").lower()[:100]).replace("patch", "p").lstrip("v")
+    return re.sub(r"(?:\.0)+(?=p[0-9]|$)", "", text)
+
+
+def _cisco_csaf_products(doc: dict) -> dict[str, tuple[str, str]]:
+    """{product_id: (product family, release)} of a Cisco CSAF product tree. An 'X:Y' ID (release X installed
+    on platform Y) is read as release X."""
+    names: dict[str, tuple[str, str]] = {}
+    count = 0
+
+    def walk(branches, family="", release=""):
+        nonlocal count
+        for b in (branches if isinstance(branches, list) else [])[:5000]:
+            if not isinstance(b, dict) or count > CISCO_MAX_PRODUCTS:
+                return
+            count += 1
+            cat, name = b.get("category"), str(b.get("name") or "")[:200]
+            fam = name if cat in ("product_family", "product_name") else family
+            rel = name if cat in ("service_pack", "product_version") else release
+            pid = (b.get("product") or {}).get("product_id") if isinstance(b.get("product"), dict) else None
+            if isinstance(pid, str) and fam:
+                names[pid] = (fam, rel if cat in ("service_pack", "product_version") else "")
+            walk(b.get("branches"), fam, rel)
+
+    walk((doc.get("product_tree") or {}).get("branches"))
+    for rel in ((doc.get("product_tree") or {}).get("relationships") or [])[:CISCO_MAX_PRODUCTS]:
+        full = (rel.get("full_product_name") or {}).get("product_id") if isinstance(rel, dict) else None
+        ref = rel.get("product_reference") if isinstance(rel, dict) else None
+        if isinstance(full, str) and isinstance(ref, str) and ref in names:
+            names[full] = names[ref]
+    return names
+
+
+def parse_cisco_fixed_releases(text: str) -> list[tuple[str, str, str]]:
+    """'First Fixed Release' tables of the 'Fixed Software' note, flattened by Cisco into one line per table:
+    'Cisco ISE Release  First Fixed Release   3.2 and earlier  Migrate to fixed release.   3.3  3.3 Patch 12'
+    -> [('Cisco ISE', '3.3', '3.3 Patch 12')]: (table label, release, first fixed release)."""
+    out: list[tuple[str, str, str]] = []
+    for line in (text or "")[:200_000].splitlines()[:2000]:
+        label, sep, rest = line.partition("First Fixed Release")
+        if not sep:
+            continue
+        label = re.sub(r"\s+Release\s*$", "", label.strip())[:200]
+        cells = [_html_to_text(re.sub(r"\(\s*<sup>.*?</sup>\s*\)", "", c))
+                 for c in re.split(r"\s{2,}", rest.strip())[:200]]
+        for release, fixed in zip(cells[0::2], cells[1::2], strict=False):
+            fixed = re.sub(r"\s*\([0-9]\)$", "", fixed).strip()
+            if not fixed or _CISCO_NOT_FIXED_RE.search(fixed) or not re.search(r"[0-9]", fixed):
+                continue
+            release = re.sub(r"\s*\([0-9]\)$", "", release).strip()
+            branch = release if _CISCO_VERSION_RE.match(release) else ""
+            first = _CISCO_RELEASE_RE.search(fixed)  # '7.9.2 and SMU asr9k-x64-7.9.2.CSCwn39554' -> '7.9.2'
+            if first:
+                out.append((label, branch, first.group(0)[:60]))
+    return out
+
+
+def vuln_from_cisco(adv_id: str, title: str, description: str, rating: str, published: str = "",
+                    doc: dict | None = None) -> Vuln:
+    """Build a Vuln from one RSS item and, when it could be read, the advisory's CSAF file: exact affected
+    releases of each product, CVSS, CVEs, first publication date, and the 'First Fixed Release' tables."""
+    link = CISCO_ADVISORY_URL.format(adv_id)
+    text = _html_to_text(description)
+    text = re.split(r"\s*This advisory is available at the following link", text)[0][:3000]
+    v = Vuln(id=adv_id, title=re.sub(r"\s+", " ", title or "").strip()[:300], description=text, published=published,
+             advisory=(adv_id, link), references=[link], source="cisco", vendor="cisco")
+    v.severity = CISCO_SEVERITY.get((rating or "").lower(), "UNKNOWN")
+    v.cves = list(dict.fromkeys(CVE_RE.findall(description or "")))[:200]
+    if not isinstance(doc, dict):
+        return v
+    document: dict = doc["document"] if isinstance(doc.get("document"), dict) else {}
+    release = str((document.get("tracking") or {}).get("initial_release_date") or "")[:10]
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", release):
+        v.published = release
+    notes = [n for n in (document.get("notes") or []) if isinstance(n, dict)][:50]
+    summary = next((str(n.get("text") or "") for n in notes if n.get("title") == "Summary"), "")
+    if summary:
+        v.description = _html_to_text(summary)[:3000]
+    names = _cisco_csaf_products(doc)
+    families: dict[str, str] = {}
+    seen: set[tuple[str, str]] = set()
+    for item in (doc.get("vulnerabilities") or [])[:500]:
+        if not isinstance(item, dict):
+            continue
+        if isinstance(item.get("cve"), str) and item["cve"] not in v.cves:
+            v.cves.append(item["cve"])
+        for score in item.get("scores") or []:
+            for key in ("cvss_v4", "cvss_v3"):
+                cvss = score.get(key) if isinstance(score, dict) else None
+                if isinstance(cvss, dict) and _score(cvss.get("baseScore")) > v.score:
+                    v.score = _score(cvss.get("baseScore"))
+                    v.cvss_vector = str(cvss.get("vectorString") or "")[:200]
+        for pid in ((item.get("product_status") or {}).get("known_affected") or [])[:CISCO_MAX_PRODUCTS]:
+            family, rel = names.get(pid, ("", "")) if isinstance(pid, str) else ("", "")
+            key = norm_product(family)
+            if not key:
+                continue
+            # Short name when there is one: 'Cisco ASA' rather than 'Cisco Secure Firewall Adaptive ... Software'.
+            families.setdefault(key, f"Cisco {CISCO_SHORT_LABELS[key]}" if key in CISCO_SHORT_LABELS else family)
+            entry = (key, cisco_literal(rel) if rel else "*")
+            if entry not in seen:
+                seen.add(entry)
+                v.affected.append((key, {"literal": rel} if rel else {"all": True}))
+    v.products = list(families.values())
+    if v.score:
+        v.severity = severity_from_score(v.score)
+    fixed_note = next((str(n.get("text") or "") for n in notes if n.get("title") == "Fixed Software"), "")
+    def words(text: str) -> set[str]:
+        return set(re.findall(r"[a-z0-9]+", text.lower())) - _CISCO_STOP_WORDS
+
+    for label, branch, fixed in parse_cisco_fixed_releases(fixed_note):
+        # The table names the product its own way ('Cisco ISE and ISE-PIC'): match it on shared words.
+        wanted = words(label)
+        targets = [k for k, family in families.items()
+                   if wanted & (words(family) | {k} | words(CISCO_SHORT_LABELS.get(k, "")))] or (
+            list(families)[:1] if len(families) == 1 else [])
+        for key in targets:
+            fix = {"product": key, "name": CISCO_SHORT_LABELS.get(key, families[key]), "branch": branch,
+                   "fixed": fixed, "upcoming": False, "text": label}
+            if fix not in v.fixes:
+                v.fixes.append(fix)
+    return v
+
+
+def _cisco_date(raw: str) -> datetime | None:
+    """pubDate of Cisco's feed: '2026-12-17 20:53:21.0' (UTC), or an RFC 822 date."""
+    raw = (raw or "").strip()
+    try:
+        return datetime.strptime(raw[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        pass
+    try:
+        parsed = parsedate_to_datetime(raw)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def cisco_first_fixed(cfg: Config, vulns: list[Vuln], session=requests, sleep=None) -> None:
+    """With openVuln API credentials: ask Cisco which advisories affect each installed IOS, IOS XE, NX-OS, ASA,
+    FTD, FMC or FXOS release and their first fixed releases, and add those fixes to the advisories. Never
+    raises: the alerts are still sent without them."""
+    wanted = {key: version for key, version in cfg.installed_versions.items() if key in CISCO_OS_TYPES}
+    if not wanted or not vulns:
+        return
+    try:
+        r = session.post(CISCO_TOKEN_URL, data={"grant_type": "client_credentials", "client_id": cfg.cisco_client_id,
+                                                "client_secret": cfg.cisco_client_secret},
+                         headers={"User-Agent": USER_AGENT}, timeout=HTTP_TIMEOUT)
+        if r.status_code >= 400:
+            raise SourceError(f"HTTP {r.status_code}")
+        token = r.json()["access_token"]
+        if not isinstance(token, str) or not token:
+            raise ValueError("no token")
+    except (requests.RequestException, SourceError, ValueError, KeyError, TypeError) as exc:
+        print(f"[WARN] Cisco openVuln: no access token ({type(exc).__name__}"
+              f"{': ' + str(exc) if isinstance(exc, SourceError) else ''}); fixed releases not added")
+        return
+    by_id = {v.id.lower(): v for v in vulns}
+    for key, version in wanted.items():
+        try:
+            data = http_get(session, CISCO_OPENVULN_URL.format(CISCO_OS_TYPES[key]), params={"version": version},
+                            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                            attempts=2, sleep=sleep, what=f"Cisco openVuln {CISCO_SHORT_LABELS[key]}").json()
+        except SourceError as exc:
+            print(f"[WARN] {exc}" + (" (no advisory for this release)" if "HTTP 404" in str(exc) else ""))
+            continue
+        except ValueError:
+            print(f"[WARN] Cisco openVuln {CISCO_SHORT_LABELS[key]}: invalid JSON")
+            continue
+        advisories = data.get("advisories") if isinstance(data, dict) else None
+        for adv in (advisories if isinstance(advisories, list) else [])[:2000]:
+            vuln = by_id.get(str(adv.get("advisoryId") or "").lower()) if isinstance(adv, dict) else None
+            fixed = adv.get("firstFixed") if vuln else None
+            for release in (fixed if isinstance(fixed, list) else [])[:50]:
+                if not isinstance(release, str) or not release.strip() or not vuln:
+                    continue
+                fix = {"product": key, "name": CISCO_SHORT_LABELS[key], "branch": "", "fixed": release.strip()[:60],
+                       "upcoming": False, "text": "openVuln"}
+                if fix not in vuln.fixes:
+                    vuln.fixes.append(fix)
+
+
+def fetch_cisco(cfg: Config, now: datetime | None = None, session=requests, sleep=None) -> list[Vuln]:
+    """Advisories first published in Cisco's PSIRT feed during the last `cfg.days_back` days."""
+    now = now or datetime.now(timezone.utc)
+    start = now - timedelta(days=cfg.days_back)
+    r = http_get(session, CISCO_RSS_URL, sleep=sleep, what="Cisco RSS")
+    try:
+        root = ElementTree.fromstring(r.content)
+    except Exception as exc:  # defusedxml raises several exception types
+        raise SourceError(f"Cisco RSS is not valid XML: {type(exc).__name__}") from exc
+
+    vulns = []
+    items = root.findall("./channel/item")
+    in_window = 0
+    for item in items:
+        title = (item.findtext("title") or "").strip()
+        updated = _cisco_date(item.findtext("pubDate") or "")
+        if updated is None:
+            print(f"[WARN] Cisco RSS: item '{_truncate(title, 60)}' has no valid pubDate, skipped")
+            continue
+        if updated < start:
+            continue
+        in_window += 1
+        m = CISCO_ID_RE.search(item.findtext("link") or "")
+        if not m:
+            print(f"[WARN] Cisco RSS: item '{_truncate(title, 60)}' has no advisory ID, skipped")
+            continue
+        adv_id = m.group(1)
+        description = item.findtext("description") or ""
+        rating = re.search(r"Security Impact Rating:\s*([A-Za-z]+)", description)
+        if rating and rating.group(1).lower() == "informational":
+            print(f"[SKIP] {adv_id}: informational (advance notice or information, no fix to apply)")
+            continue
+        doc = None
+        try:
+            doc = http_get(session, CISCO_CSAF_URL.format(adv_id), attempts=2, sleep=sleep,
+                           what=f"Cisco CSAF {adv_id}").json()
+        except (SourceError, ValueError) as exc:
+            print(f"[WARN] {exc if isinstance(exc, SourceError) else f'Cisco CSAF {adv_id}: invalid JSON'}, "
+                  "using the RSS text")
+        try:
+            vuln = vuln_from_cisco(adv_id, title, description, rating.group(1) if rating else "",
+                                   updated.strftime("%Y-%m-%d"), doc if isinstance(doc, dict) else None)
+        except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+            print(f"[WARN] Cisco RSS: item '{_truncate(title, 60)}' unusable ({type(exc).__name__}), skipped")
+            continue
+        if vuln.published and vuln.published < start.strftime("%Y-%m-%d"):
+            print(f"[SKIP] {adv_id}: update of an advisory first published on {vuln.published}")
+            continue
+        vulns.append(vuln)
+    if items and in_window == len(items):
+        print(f"[WARN] Cisco: the {len(items)} advisories of the feed all fall in the look-back window; "
+              "older ones of the window are not listed by Cisco")
+    if cfg.cisco_client_id and cfg.cisco_client_secret:
+        cisco_first_fixed(cfg, vulns, session=session, sleep=sleep)
+    return vulns
+
+
 # ── Vendors ───────────────────────────────────────────────────────────────────
 @dataclass(frozen=True)
 class Vendor:
@@ -1820,6 +2138,7 @@ class Vendor:
     aliases: dict[str, str] = field(default_factory=dict)  # normalised device name -> advisory product name
     advisory_id: str = "{}"  # advisory ID built from advisory_url_re's group(1)
     enrich_nvd: Callable[[Vuln], None] | None = None  # completes a Vuln read from NVD (e.g. no CPE data)
+    upper_id: bool = True  # advisory IDs are written in capitals (FG-IR-...); False keeps their case (cisco-sa-...)
 
 
 VENDORS_REGISTRY: dict[str, Vendor] = {
@@ -1899,6 +2218,22 @@ VENDORS_REGISTRY: dict[str, Vendor] = {
         default_products=(),
         aliases=STORMSHIELD_ALIASES,
     ),
+    "cisco": Vendor(
+        key="cisco",
+        name="Cisco",
+        advisory_source="cisco",
+        fetch_advisories=fetch_cisco,
+        source_name="Cisco PSIRT",
+        advisory_label={"en": "Cisco advisory", "fr": "Avis Cisco"},
+        nvd_keyword="cisco",
+        kev_vendor="Cisco",
+        product_hint=cisco_product_hint,
+        advisory_url_re=CISCO_URL_RE,
+        advisory_url=CISCO_ADVISORY_URL,
+        default_products=CISCO_DEFAULT_PRODUCTS,
+        aliases=CISCO_ALIASES,
+        upper_id=False,
+    ),
 }
 
 
@@ -1915,8 +2250,11 @@ def vendor_names(keys: list[str]) -> str:
 
 def product_owner(name: str) -> str | None:
     """Key of the vendor a WATCHED_PRODUCTS entry belongs to, or None if it matches no vendor."""
+    raw = re.sub(r"[^a-z0-9]", "", name.lower())
+    # A name listed in a vendor's aliases belongs to that vendor ('Cisco Expressway' is not a UniFi Express).
+    owner = next((v.key for v in VENDORS_REGISTRY.values() if raw in v.aliases), None)
     key = norm_product(name)
-    return next((v.key for v in VENDORS_REGISTRY.values() if v.product_hint(key)), None)
+    return owner or next((v.key for v in VENDORS_REGISTRY.values() if v.product_hint(key)), None)
 
 
 def products_for(cfg: Config, vendor_key: str) -> list[str]:
@@ -1974,7 +2312,7 @@ def vuln_from_cve5(record: dict, vendor: Vendor | None = None) -> Vuln:
     for url in v.references:
         m = vendor.advisory_url_re.match(url)
         if m:
-            v.advisory = (vendor.advisory_id.format(m.group(1).upper()), url)
+            v.advisory = (vendor.advisory_id.format(m.group(1).upper() if vendor.upper_id else m.group(1)), url)
             break
     return v
 
@@ -2134,7 +2472,7 @@ def vuln_from_nvd(cve_item: dict, vendor: Vendor | None = None) -> Vuln:
     for url in v.references:
         m = vendor.advisory_url_re.match(url)
         if m:
-            adv_id = vendor.advisory_id.format(m.group(1).upper())
+            adv_id = vendor.advisory_id.format(m.group(1).upper() if vendor.upper_id else m.group(1))
             v.advisory = (adv_id, vendor.advisory_url.format(adv_id) if vendor.advisory_url else url)
             break
     if cve.get("cisaExploitAdd"):
@@ -2750,6 +3088,8 @@ def describe_config(cfg: Config) -> str:
         f"Alert language: {cfg.language}",
         f"Summary message above: {cfg.digest_threshold or 'never'}",
         f"NVD API key: {'set' if cfg.nvd_api_key else 'not set'}",
+        *([f"Cisco openVuln API: {'set' if cfg.cisco_client_id else 'not set'} (fixed releases for IOS, IOS XE, "
+           "NX-OS, ASA, FTD, FMC, FXOS)"] if "cisco" in cfg.vendors else []),
         f"State file: {cfg.seen_file} (IDs kept "
         f"{str(cfg.seen_retention_days) + ' days' if cfg.seen_retention_days else 'forever'})",
         f"Mode: {'one scan' if not cfg.interval_minutes else f'one scan every {cfg.interval_minutes} minute(s)'}",

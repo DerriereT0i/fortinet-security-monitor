@@ -17,6 +17,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   feed and each advisory page: affected products (SNS, SMC, SES…) and versions, fixed version of each branch, CVSS
   base score and vector, CVEs. One alert per advisory (`STORM-2026-020`); advisories in which no Stormshield product
   is affected are skipped. Short names (`SNS`, `SMC`) and long names are accepted. NVD fallback and CISA KEV covered.
+- **Cisco support** as an optional vendor: `VENDORS=cisco`. Reads the Cisco PSIRT feed and the CSAF file of each
+  advisory: exact list of affected releases of each product (IOS, IOS XE, NX-OS, ASA, FTD, ISE, Expressway…), CVSS
+  score and vector, CVEs, first publication date, and the "First Fixed Release" table when there is one. Advance
+  notifications, informational notices and updates of older advisories are skipped. Releases are compared as Cisco
+  writes them (`17.9.4a`, `15.2(4)M3`, `3.3 Patch 5`). Optional `CISCO_CLIENT_ID` / `CISCO_CLIENT_SECRET` (free
+  Cisco PSIRT openVuln API) add the first fixed release of IOS, IOS XE, NX-OS, ASA, FTD, FMC and FXOS versions.
+  NVD fallback and CISA KEV covered.
 - `INSTALLED_VERSIONS` accepts PAN-OS hotfixes (`PAN-OS=11.1.4-h7`); `Panorama` is read as PAN-OS and
   `GlobalProtect` as the GlobalProtect app.
 
