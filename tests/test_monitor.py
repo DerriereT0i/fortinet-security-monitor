@@ -4,6 +4,7 @@ All data below is fictitious (CVE-2099-*, FG-IR-99-*, example.invalid).
 """
 
 import dataclasses
+import html
 import json
 import os
 import re
@@ -3745,3 +3746,169 @@ def test_fetch_kev_every_new_vendor(vendor, kev_name):
 
 def test_expressway_alone_is_cisco_not_unifi_express():
     assert monitor.product_owner("Expressway") == "cisco" and monitor.product_owner("UniFi Express") == "unifi"
+
+
+# ── MikroTik ─────────────────────────────────────────────────────────────────────────────────────
+def mikrotik_rss(items):
+    body = "".join(
+        f"<item><title>{title}</title><link>https://mikrotik.com/supportsec/{slug}/</link>"
+        f"<pubDate>{date}</pubDate><guid>https://mikrotik.com/supportsec/{slug}/</guid>"
+        f"<description>{html.escape(desc)}</description></item>"
+        for slug, title, date, desc in items)
+    return (f'<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>M</title>{body}'
+            "</channel></rss>").encode()
+
+
+MIKROTIK_BRANCHES = ("<p>A buffer overflow vulnerability has been identified in the example service of RouterOS. "
+                     "More text.</p><p><strong>Fix status:</strong></p><ul><li>v7 stable - fixed, since 7.25.1</li>"
+                     "<li>v7 long-term - fixed, since 7.24.6</li><li>v7 development - fixed, since 7.26beta5</li>"
+                     "<li>v6 stable / long-term - not affected</li></ul>")
+MIKROTIK_LIST = ("<p>A stack buffer overflow in the SNMP service. The vulnerable code was introduced in RouterOS "
+                 "7.20; RouterOS 6 is not affected. This issue is fixed in:</p><ul><li>7.24 (stable)</li>"
+                 "<li>7.23.3 (long-term)</li></ul>")
+MIKROTIK_GROUP = ("<p>Several issues were reported.</p><ul><li><strong>CVE-2099-1402</strong> - Files. "
+                  "Affects RouterOS 7.20 and newer only. Fixed in 7.24.2 and 7.23.4.</li>"
+                  "<li><strong>CVE-2099-1403</strong> - "
+                  "Certificates. Fixed in 7.24.3 and 7.23.6 (the fix in 7.24.2 / 7.23.4 was incomplete).</li>"
+                  "<li><strong>CVE-2099-1404</strong> - Bandwidth test. Fixed in 7.24.2, 7.23.4 and 6.49.21.</li></ul>")
+MIKROTIK_RSS = mikrotik_rss([
+    ("cve-2099-1401", "CVE-2099-1401", "Fri, 09 Jan 2099 00:00:00 +0000", MIKROTIK_BRANCHES),
+    ("cve-2099-1405", "CVE-2099-1405", "Thu, 08 Jan 2099 00:00:00 +0000", MIKROTIK_LIST),
+    ("example-2099-vulnerability", "Example 2099 vulnerability", "Thu, 08 Jan 2099 00:00:00 +0000", MIKROTIK_GROUP),
+    ("cve-2099-1406", "CVE-2099-1406", "Thu, 08 Jan 2099 00:00:00 +0000",
+     "<p>An issue in RouterOS. Who is affected: RouterOS versions before 7.21 (including RouterOS 6).</p>"),
+    ("cve-2098-1407", "CVE-2098-1407", "Mon, 01 Dec 2098 00:00:00 +0000", MIKROTIK_BRANCHES),
+])
+
+
+def mikrotik_routes():
+    r = routes(rss_content=rss([]))
+    r.pop("https://cveawg.mitre.org/")
+    r[monitor.MIKROTIK_RSS_URL] = FakeResponse(content=MIKROTIK_RSS)
+    r[monitor.CVE_ORG_URL.format("CVE-2099-1401")] = FakeResponse(payload=cve5_record(
+        "CVE-2099-1401", "Overflow", [{"vendor": "MikroTik", "product": "RouterOS", "versions": [
+            {"status": "affected", "version": "7.0", "lessThan": "7.25.1"}]}], score=8.7))
+    r[monitor.CVE_ORG_URL.format("CVE-2099-1406")] = FakeResponse(payload=cve5_record(
+        "CVE-2099-1406", "Trust", [{"vendor": "MikroTik", "product": "RouterOS", "versions": [
+            {"status": "affected", "version": "0", "lessThan": "7.21"}]}], score=5.0))
+    r["https://cveawg.mitre.org/"] = FakeResponse(404)
+    return r
+
+
+def mikrotik_vulns(cfg, session=None):
+    cfg.vendors = ["mikrotik"]
+    return {v.id: v for v in monitor.fetch_mikrotik(cfg, now=NOW, session=session or FakeSession(mikrotik_routes()))}
+
+
+def test_fetch_mikrotik_window_ids_and_scores(cfg, capsys):
+    session = FakeSession(mikrotik_routes())
+    vulns = mikrotik_vulns(cfg, session)
+    assert list(vulns) == ["CVE-2099-1401", "CVE-2099-1405", "mikrotik-example-2099-vulnerability", "CVE-2099-1406"]
+    v = vulns["CVE-2099-1401"]
+    assert (v.severity, v.score, v.cves, v.products) == ("CRITICAL", 8.7, ["CVE-2099-1401"], ["RouterOS"])
+    assert v.title == ("CVE-2099-1401: A buffer overflow vulnerability has been identified in the example service "
+                       "of RouterOS.")
+    assert v.advisory == ("CVE-2099-1401", "https://mikrotik.com/supportsec/cve-2099-1401/")
+    assert vulns["CVE-2099-1405"].severity == "UNKNOWN"  # no CVE.org record: no score
+    assert not any("cve-2098-1407" in u.lower() for u, _ in session.gets)
+    assert "[WARN] CVE.org CVE-2099-1405 failed" in capsys.readouterr().out
+
+
+def test_mikrotik_branches_and_versions(cfg):
+    v = mikrotik_vulns(cfg)["CVE-2099-1401"]
+    assert v.affected == [("routeros", {"start_incl": "7", "end_excl": "7.24.6"}),
+                          ("routeros", {"start_incl": "7.25", "end_excl": "7.25.1"})]
+    status = {ver: monitor.version_status(v, {"routeros": ver}) for ver in ("7.24.5", "7.24.6", "7.25", "7.25.1",
+                                                                            "7.22.1", "6.49.21")}
+    assert status == {"7.24.5": "affected", "7.24.6": "not_affected", "7.25": "affected", "7.25.1": "not_affected",
+                      "7.22.1": "affected", "6.49.21": "not_affected"}
+    assert monitor.advice(v, {"routeros": "7.24.5"}) == "Upgrade RouterOS 7.24.5 → **7.24.6** or later"
+    assert monitor.advice(v, {}) == "RouterOS 7.25 → 7.25.1; RouterOS 7.24 → 7.24.6"
+
+
+def test_mikrotik_list_with_start_version(cfg):
+    v = mikrotik_vulns(cfg)["CVE-2099-1405"]
+    assert v.affected == [("routeros", {"start_incl": "7.20", "end_excl": "7.23.3"})]
+    assert monitor.version_status(v, {"routeros": "7.19.4"}) == "not_affected"
+    assert monitor.version_status(v, {"routeros": "7.23.2"}) == "affected"
+    assert monitor.version_status(v, {"routeros": "7.24"}) == "not_affected"
+
+
+def test_mikrotik_advisory_with_several_cves(cfg):
+    v = mikrotik_vulns(cfg)["mikrotik-example-2099-vulnerability"]
+    assert v.cves == ["CVE-2099-1402", "CVE-2099-1403", "CVE-2099-1404"]
+    assert v.title == "Example 2099 vulnerability"
+    assert v.advisory == ("example-2099-vulnerability", "https://mikrotik.com/supportsec/example-2099-vulnerability/")
+    # The latest fix of each branch; '7.20 and newer' is true of one CVE only, so it does not narrow the ranges.
+    assert v.affected == [("routeros", {"start_incl": "7", "end_excl": "7.23.6"}),
+                          ("routeros", {"start_incl": "7.24", "end_excl": "7.24.3"}),
+                          ("routeros", {"start_incl": "6", "end_excl": "6.49.21"})]
+    assert monitor.version_status(v, {"routeros": "7.10"}) == "affected"
+    assert monitor.version_status(v, {"routeros": "7.24.2"}) == "affected"
+
+
+def test_mikrotik_versions_before(cfg):
+    v = mikrotik_vulns(cfg)["CVE-2099-1406"]
+    assert v.affected == [("routeros", {"end_excl": "7.21"})] and v.score == 5.0
+    assert monitor.version_status(v, {"routeros": "6.49.13"}) == "affected"
+    assert monitor.version_status(v, {"routeros": "7.21"}) == "not_affected"
+
+
+def test_mikrotik_cve_record_ranges_when_text_has_none():
+    record = cve5_record("CVE-2099-1408", "Flaw", [{"vendor": "MikroTik", "product": "RouterOS", "versions": [
+        {"status": "affected", "version": "7.1", "lessThan": "7.19"}]}], score=9.1)
+    v = monitor.vuln_from_mikrotik("cve-2099-1408", "CVE-2099-1408", "<p>A flaw. Upgrade soon.</p>", "2099-01-09",
+                                   [record])
+    assert v.affected == [("routeros", {"start_incl": "7.1", "end_excl": "7.19"})] and v.severity == "CRITICAL"
+    assert monitor.advice(v, {}) == "RouterOS 7.19 → 7.19"  # fixed release read from the record's range
+
+
+def test_mikrotik_names_owner_and_errors(cfg):
+    for name in ("CHR", "RouterBOARD", "MikroTik RouterOS", "ROS"):
+        assert monitor.norm_product(name) == "routeros" and monitor.product_owner(name) == "mikrotik"
+    assert monitor.product_owner("SwOS") == "mikrotik" and monitor.product_owner("The Dude") == "mikrotik"
+    assert monitor.norm_product("Dude") == "thedude"
+    with pytest.raises(monitor.SourceError, match="MikroTik RSS is not valid XML"):
+        monitor.fetch_mikrotik(cfg, now=NOW,
+                               session=FakeSession({monitor.MIKROTIK_RSS_URL: FakeResponse(content=b"<x")}))
+    bad = mikrotik_rss([("cve-2099-1409", "No date", "not a date", "x")]).replace(
+        b"</channel>",
+        b"<item><title>No link</title><pubDate>Fri, 09 Jan 2099 00:00:00 +0000</pubDate></item></channel>")
+    session = FakeSession({monitor.MIKROTIK_RSS_URL: FakeResponse(content=bad)})
+    assert monitor.fetch_mikrotik(cfg, now=NOW, session=session) == []
+
+
+def test_mikrotik_whole_feed_in_window_warns(cfg, capsys):
+    one = mikrotik_rss([("cve-2099-1410", "CVE-2099-1410", "Fri, 09 Jan 2099 00:00:00 +0000", MIKROTIK_LIST)])
+    session = FakeSession({monitor.MIKROTIK_RSS_URL: FakeResponse(content=one),
+                           "https://cveawg.mitre.org/": FakeResponse(404)})
+    assert len(monitor.fetch_mikrotik(cfg, now=NOW, session=session)) == 1
+    assert "the 1 advisories of the feed all fall in the look-back window" in capsys.readouterr().out
+
+
+def test_run_mikrotik_and_nvd_fallback(cfg):
+    cfg.vendors = ["mikrotik"]
+    session = FakeSession(mikrotik_routes())
+    assert monitor.run(cfg, session=session, now=NOW) == 0
+    alerts = [p["embeds"][0] for p in session.posts if "embeds" in p]
+    assert alerts and alerts[0]["footer"]["text"] == "MikroTik Security Monitor"
+    item = make_nvd_item(cve_id="CVE-2099-1420", desc="A flaw in MikroTik RouterOS.")
+    item["cve"]["references"] = [{"url": "https://mikrotik.com/supportsec/cve-2099-1420/"}]
+    session = FakeSession({monitor.MIKROTIK_RSS_URL: requests.ConnectionError("down"),
+                           monitor.NVD_URL: FakeResponse(payload={"totalResults": 1, "vulnerabilities": [item]})})
+    vulns = monitor.collect(cfg, now=NOW, session=session)
+    assert vulns[0].advisory == ("cve-2099-1420", "https://mikrotik.com/supportsec/cve-2099-1420/")
+
+
+def test_mikrotik_parsers_mini_fuzz():
+    import random
+    rng = random.Random(2099)
+    pieces = ["<li>", "</li>", "<p>", "fixed, since ", "Fixed in ", "7.24", ".2", " (stable)", " (long-term)", " and ",
+              ", ", "6.49.21", "introduced in ", "versions before ", "and up", "upgrade to RouterOS ", " or any later",
+              "beta5", "9" * 40, "CVE-2099-1", "é", "\x00", "<", ">", "v7 stable - "]
+    for _ in range(300):
+        text = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 30)))
+        v = monitor.vuln_from_mikrotik("cve-2099-1499", "CVE-2099-1499", text, "2099-01-09")
+        for _product, rng_ in v.affected:
+            assert isinstance(monitor.in_range("7.24.1", rng_), bool)
+        assert isinstance(monitor.advice(v, {"routeros": "7.24.1"}), str)

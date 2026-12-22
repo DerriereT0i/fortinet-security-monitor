@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "security-monitor"
 dynamic = ["version"]
-description = "Watches the security advisories of Fortinet, Palo Alto Networks, Cisco, Synology, QNAP and 10 more vendors (with CISA KEV and EPSS) and sends alerts to Discord, WhatsApp, e-mail, Slack, Teams and more."
+description = "Watches the security advisories of Fortinet, Palo Alto Networks, Cisco, Synology, QNAP and 11 more vendors (with CISA KEV and EPSS) and sends alerts to Discord, WhatsApp, e-mail, Slack, Teams and more."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
 dependencies = ["requests>=2.33.0", "defusedxml>=0.7.1"]
-keywords = ["fortinet", "fortigate", "fortios", "cve", "nvd", "vulnerability", "security", "discord", "kev", "epss", "ubiquiti", "unifi", "synology", "dsm", "palo-alto", "pan-os", "stormshield", "cisco", "cohesity", "netbackup", "qnap", "sophos", "citrix", "netscaler", "check-point", "zyxel", "watchguard", "vmware", "veeam"]
+keywords = ["fortinet", "fortigate", "fortios", "mikrotik", "routeros", "cve", "nvd", "vulnerability", "security", "discord", "kev", "epss", "ubiquiti", "unifi", "synology", "dsm", "palo-alto", "pan-os", "stormshield", "cisco", "cohesity", "netbackup", "qnap", "sophos", "citrix", "netscaler", "check-point", "zyxel", "watchguard", "vmware", "veeam"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",

@@ -5,11 +5,11 @@ title: Home
 
 # Security Monitor
 
-Get an alert **the day your vendor publishes a vulnerability** (Fortinet, Palo Alto Networks, Cisco, Synology, QNAP and 10 more) that affects *your* products and versions,
+Get an alert **the day your vendor publishes a vulnerability** (Fortinet, Palo Alto Networks, Cisco, Synology, QNAP and 11 more) that affects *your* products and versions,
 on the messaging app you already use: WhatsApp, Telegram, ntfy, Discord, e-mail, Slack, Teams,
 Signal, Home Assistant… Free, open source, no server needed.
 
-*Recevez une alerte **le jour où votre éditeur publie une vulnérabilité** (Fortinet, Palo Alto Networks, Cisco, Synology, QNAP et 10 autres) qui touche vos produits et vos versions,
+*Recevez une alerte **le jour où votre éditeur publie une vulnérabilité** (Fortinet, Palo Alto Networks, Cisco, Synology, QNAP et 11 autres) qui touche vos produits et vos versions,
 sur la messagerie que vous utilisez déjà. Gratuit, open source, sans serveur.*
 
 <div class="cards">
@@ -32,7 +32,7 @@ sur la messagerie que vous utilisez déjà. Gratuit, open source, sans serveur.*
 
 ## What you get
 
-- Alerts from each vendor's own advisories, with the exact affected versions: **Check Point**, **Cisco**, **Citrix (NetScaler)**, **Cohesity (NetBackup)**, **Fortinet**, **Palo Alto Networks**, **QNAP**, **Sophos**, **Stormshield**, **Synology**, **Ubiquiti UniFi**, **Veeam**, **VMware by Broadcom**, **WatchGuard** and **Zyxel**.
+- Alerts from each vendor's own advisories, with the exact affected versions: **Check Point**, **Cisco**, **Citrix (NetScaler)**, **Cohesity (NetBackup)**, **Fortinet**, **MikroTik**, **Palo Alto Networks**, **QNAP**, **Sophos**, **Stormshield**, **Synology**, **Ubiquiti UniFi**, **Veeam**, **VMware by Broadcom**, **WatchGuard** and **Zyxel**.
   Pick the ones you use with `VENDORS`. Vendors without a public feed are read from the CVE records they publish.
 - Only what concerns you: filter by product, by **your installed version**, and by severity.
 - A clear flag when a vulnerability is **known to be exploited** (CISA KEV), and its exploitation probability (EPSS).

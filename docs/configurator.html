@@ -463,7 +463,7 @@ footer { color: var(--muted); font-size: .85rem; text-align: center; padding: 1r
   <button type="button" class="btn" id="dock-go" data-i18n="dockGo">View settings</button>
 </div>
 
-<footer><span data-i18n="footer">Configurator v2.1 · MIT License · Not affiliated with any of the vendors it watches.</span></footer>
+<footer><span data-i18n="footer">Configurator v2.2 · MIT License · Not affiliated with any of the vendors it watches.</span></footer>
 
 <script>
 "use strict";
@@ -521,6 +521,13 @@ const VENDORS = [
             fr: "Fortinet : sur un FortiGate, voyez System Information → Firmware, ou lancez « get system status ». Un FortiGate fonctionne sous FortiOS." },
     sample: { source: "FortiGuard PSIRT", id: "FG-IR-99-001", title: "Out-of-bounds write in the web interface",
               product: "FortiOS", version: "7.4.3", label: { en: "FortiGuard advisory", fr: "Avis FortiGuard" } } },
+  { key: "mikrotik", name: "MikroTik", brand: "MikroTik", everything: true,
+    sub: { en: "RouterOS, CHR, SwOS, WinBox…", fr: "RouterOS, CHR, SwOS, WinBox…" },
+    products: ["RouterOS", "SwOS", "WinBox", "The Dude"],
+    help: { en: "MikroTik: give the RouterOS version shown in System → Packages or by /system resource print, for example RouterOS 7.24.1 (a CHR or a RouterBOARD runs RouterOS).",
+            fr: "MikroTik : indiquez la version de RouterOS affichée dans System → Packages ou par /system resource print, par exemple RouterOS 7.24.1 (un CHR ou un RouterBOARD fonctionne sous RouterOS)." },
+    sample: { source: "MikroTik Security Advisories", id: "CVE-2099-0001", title: "Example buffer overflow in RouterOS",
+              product: "RouterOS", version: "7.24.1", label: { en: "MikroTik advisory", fr: "Avis MikroTik" } } },
   { key: "paloalto", name: "Palo Alto Networks", brand: "Palo Alto Networks", everything: false,
     sub: { en: "PAN-OS, GlobalProtect, Prisma…", fr: "PAN-OS, GlobalProtect, Prisma…" },
     products: ["PAN-OS", "Panorama", "GlobalProtect", "Prisma Access", "Prisma Access Agent", "Prisma Browser",
@@ -655,7 +662,7 @@ const I18N = {
     varsTitle: "Variables", varsHint: "Même page, onglet Variables → New repository variable.",
     copy: "Copier", download: "Télécharger .env", dockGo: "Voir les réglages",
     envHint: "Enregistrez ceci dans un fichier nommé .env à côté de docker-compose.yml (ne le commitez jamais).",
-    footer: "Configurateur v2.1 · Licence MIT · Sans lien avec les éditeurs surveillés.",
+    footer: "Configurateur v2.2 · Licence MIT · Sans lien avec les éditeurs surveillés.",
     copied: "Copié dans le presse-papiers.", copiedShort: "Copié ✓",
     copyFailed: "Copie impossible : sélectionnez le texte et copiez-le à la main.",
     none: "(rien)", noSecrets: "Aucun pour l'instant : choisissez une application à l'étape 4.",
